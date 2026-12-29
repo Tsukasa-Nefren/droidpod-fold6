@@ -475,6 +475,58 @@ public class KeyboardInsertTest {
         }
     }
 
+    /**
+     * Several lines at the end of a line in Lexical: it keeps the first one, takes back what the browser has made of the others and
+     * has the cursor before that first line again, where the text was typed.
+     */
+    @Test public void theFirstLineAloneIsBehindTheCursor() throws Exception {
+        for (String what : new String[] {"at the end", "above others", "late", "cursor stays"}) {
+            for (String how : new String[] {"append", "at_cursor"}) {
+                boolean above = what.equals("above others"), late = what.equals("late"), stays = what.equals("cursor stays");
+                if (above && how.equals("append")) continue; // that is always the end
+                kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+                String after = above ? "\n\nBye" : "";
+                web("Dear Anna" + after, true);
+                editor.start = editor.end = "Dear Anna".length();
+                editor.selects = !stays;
+                Node box = field;
+                int[] reads = {0};
+                editor.onStep = () -> {
+                    String last = editor.steps.get(editor.steps.size() - 1);
+                    if (last.contains("\n")) {
+                        editor.text = "Dear Anna, one" + after;
+                        editor.start = editor.end = "Dear Anna".length();
+                        reads[0] = 1;
+                    }
+                    box.text(flat(editor.text));
+                };
+                editor.onRead = () -> {
+                    if (!late || reads[0] == 0 || ++reads[0] != 3) return;
+                    editor.text = "Dear Anna, one\ntwo\n\nthree";
+                    editor.start = editor.end = editor.text.length();
+                    box.text(flat(editor.text));
+                };
+                JSONObject r = type("{\"text\":\", one\\ntwo\\n\\nthree\",\"" + how + "\":true}");
+                String told = what + " " + how + r + editor.steps;
+                assertFalse(told, sent.contains("action " + AccessibilityNodeInfo.ACTION_SET_TEXT));
+                int enters = java.util.Collections.frequency(editor.steps, "" + KeyEvent.KEYCODE_ENTER);
+                if (stays) {
+                    // The next line would go before the first one.
+                    assertEquals(told, "unknown", r.getString("outcome"));
+                    assertTrue(told, r.getString("error").startsWith("Only a part of the text was typed"));
+                    assertEquals(told, "Dear Anna, one", editor.text);
+                    assertEquals(told, 0, enters);
+                    continue;
+                }
+                assertEquals(told, "Dear Anna, one\ntwo\n\nthree" + after, editor.text);
+                assertEquals(told, "sent", r.getString("outcome"));
+                assertTrue(told, r.getBoolean("value_matches"));
+                assertEquals(told, late ? 0 : 3, enters);
+                assertEquals(told, editor.text.length() - after.length(), editor.start);
+            }
+        }
+    }
+
     /** An editor for code gives the lines on screen, and the next ones once those are deleted: the answer has them all. */
     @Test public void allThatWasDeletedIsInTheAnswer() throws Exception {
         for (boolean ends : new boolean[] {true, false}) {
