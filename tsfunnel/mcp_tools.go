@@ -57,11 +57,13 @@ var toolActions = map[string]toolSpec{
 	"phone_notification_action": {"notification_action", true, screenNone, false},
 	// Touches no screen itself, but ends with a restart: whoever is using the
 	// phone holds the lease and keeps others from pulling it away.
-	"phone_update":     {"update", true, screenControl, false},
-	"phone_script":     {"", false, screenControl, true},
-	"phone_run_script": {"", false, screenControl, true},
-	"phone_scripts":    {"", false, screenNone, true},
-	"phone_lock":       {"", true, screenNone, true},
+	"phone_update": {"update", true, screenControl, false},
+	// Leads to no other screen, but covers all of it for whoever looks at the phone.
+	"phone_black_screen": {"black_screen", true, screenControl, false},
+	"phone_script":       {"", false, screenControl, true},
+	"phone_run_script":   {"", false, screenControl, true},
+	"phone_scripts":      {"", false, screenNone, true},
+	"phone_lock":         {"", true, screenNone, true},
 }
 
 // publishedTools is mcpTools as tools/list sends it. Every client pays for that
@@ -174,9 +176,9 @@ func regexProp() map[string]any {
 
 var screenshotIDProp = nonblank("JPEG id (requires coord_space:\"screenshot\").")
 var returnTreeProp = withDefault(prop("boolean", ""), true)
-var settleProp = enumProp("Default normal when returning a tree. Explicit settle also waits without a tree.", "normal", "fast", "none")
+var settleProp = enumProp("Default normal with a tree; if given, waits without one too.", "normal", "fast", "none")
 var returnScreenshotProp = withDefault(prop("boolean", "Attach a JPEG of the window or full screen after sent action (Android 11+). Never repeat action on screenshot_error."), false)
-var coordSpaceProp = enumProp("With coordinates only. Default screen; window counts from the corner of the named window.", "screen", "window", "screenshot")
+var coordSpaceProp = enumProp("With coordinates only. Default screen; window counts from the named window's corner.", "screen", "window", "screenshot")
 var areaSpaceProp = enumProp("Default screen (no image pixels); window counts from its corner.", "screen", "window")
 
 // windowProp picks one window of a split screen (or any non-active window).
@@ -187,7 +189,7 @@ var windowProp = func() map[string]any {
 		"package": nonblank(""),
 	})
 	p["type"] = []string{"integer", "string", "object"}
-	p["description"] = "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply."
+	p["description"] = "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies."
 	p["minimum"], p["maximum"] = 0, math.MaxInt32
 	// required applies only to objects, so the id and text forms stay valid.
 	p["anyOf"] = windowCondition.schema["anyOf"]
@@ -600,6 +602,13 @@ var mcpTools = []map[string]any{
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
+		"name":        "phone_black_screen",
+		"description": "Cover the phone in black while you work, or uncover it. Only if the user asks, and allowed it in DroidPod (phone_status.agent_black_screen). All tools work behind it. off ends only what an agent started. Do not turn it on again after the user uncovered the phone.",
+		"inputSchema": schema([]string{"action"}, map[string]any{
+			"action": enumProp("", "on", "off"),
+		}),
+	},
+	{
 		"name":        "phone_get_pixels",
 		"description": "Sample RGB colors without a full screenshot: points [{x,y}] (max 64) or region {x,y,width,height} with step/max_samples (grid samples[] or unique color counts). Works for canvas games and color checks.",
 		"inputSchema": schema(nil, map[string]any{
@@ -638,7 +647,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_script",
-		"description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), exists, waitGone, pixel, pixels, matchPixel, waitPixel, ocr, dismissAd, globalAction, openApp, openUrl, apps, notifications, replyNotification, notificationAction, readList, sleep, log/console.log, output, args. Arguments of each: resource droidpod://script-api. Steps take settle:\"fast\"|\"none\". Pass `window` when you use one app of several: it reserves only that window for the script and is the default for steps that accept window. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, owner stop, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Use plain JS options. Stop if a target value is undefined.",
+		"description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), exists, waitGone, pixel, pixels, matchPixel, waitPixel, ocr, dismissAd, blackScreen, globalAction, openApp, openUrl, apps, notifications, replyNotification, notificationAction, readList, sleep, log/console.log, output, args. Arguments of each: resource droidpod://script-api. Steps take settle:\"fast\"|\"none\". Pass `window` when you use one app of several: it reserves only that window for the script and is the default for steps that accept window. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, owner stop, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Use plain JS options. Stop if a target value is undefined.",
 		"inputSchema": schema([]string{"code"}, map[string]any{
 			"code":        scriptCodeProp,
 			"args":        scriptArgsProp,

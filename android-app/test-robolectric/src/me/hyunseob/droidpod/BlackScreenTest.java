@@ -7,6 +7,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -15,6 +16,7 @@ import android.graphics.Rect;
 import android.graphics.Region;
 import android.media.AudioManager;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
@@ -30,6 +32,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -323,7 +326,7 @@ public class BlackScreenTest {
 
     /** Android refuses to take away a listener that it never got. */
     @Test public void aBlackScreenThatCouldNotStartIsTakenAwayWithoutAnError() {
-        new BlackScreen(service).remove();
+        new BlackScreen(service, false).remove();
     }
 
     @Test public void aCallUncoversThePhone() {
@@ -448,11 +451,11 @@ public class BlackScreenTest {
     }
 
     /**
-     * An app hangs before it has said its name: it may be protected, so no light is drawn over it. But only one that is
-     * known to be ends the black screen, whether an agent leaves the app or an input led to it.
+     * An app hangs before it has said its name: it may be protected, so no light is drawn over it. Neither that nor a
+     * protected app beside it ends the black screen, whether an agent leaves the app or an input led to it.
      */
     @Test @Config(shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
-    public void anAppThatDoesNotSayItsNameDoesNotUncoverThePhone() throws Exception {
+    public void aSilentOrAProtectedAppDoesNotUncoverThePhone() throws Exception {
         SlowApps.startClock();
         try {
             for (String kind : new String[] {"unknown", "protected beside it"}) {
@@ -462,7 +465,7 @@ public class BlackScreenTest {
                     windows.app("App", Node.of("com.example.app", "FrameLayout", 0, 0, 320, 470)
                             .add(Node.of("com.example.app", "Button", 0, 100, 320, 150).text("Go").click()));
                     publish();
-                    if (service.blackScreen == null) start();
+                    BlackScreen screen = service.blackScreen == null ? start() : service.blackScreen;
                     Runnable opens = () -> {
                         windows.clear();
                         windows.app("Other", Node.of("com.example.other", "FrameLayout", 0, 0, 320, 470));
@@ -484,8 +487,7 @@ public class BlackScreenTest {
                     shadowOf(Looper.getMainLooper()).idle();
                     boolean unknown = "unknown".equals(kind);
                     if (unknown || !"back".equals(input)) assertEquals(kind + input + reply, "sent", reply.optString("outcome"));
-                    // A click ends with the look at the first app, which gave no answer: only names known from before count.
-                    if (unknown || !"click".equals(input)) assertEquals(kind + input, unknown, service.blackScreen != null);
+                    assertSame(kind + input, screen, service.blackScreen);
                 }
             }
         } finally {
@@ -494,21 +496,217 @@ public class BlackScreenTest {
         }
     }
 
-    @Test public void lockAndSecondaryProtectedWindowStopSession() {
-        start();
-        KeyguardManager keyguard = service.getSystemService(KeyguardManager.class);
-        shadowOf(keyguard).setKeyguardLocked(true);
+    private void event() {
         service.onAccessibilityEvent(AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED));
-        assertNull(service.blackScreen);
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    @Test public void theOwnerCannotStartItOverALockOrBesideAProtectedApp() {
+        locked(true);
         assertFalse(service.startBlackScreen());
-        shadowOf(keyguard).setKeyguardLocked(false);
-        start();
+        locked(false);
+        protectedBeside();
+        assertFalse(service.startBlackScreen());
+        assertNull(service.blackScreen);
+    }
+
+    private void protectedBeside() {
         windows.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Other", new Rect(0, 0, 80, 100),
                 Node.of("com.private.app", "View", 0, 0, 80, 100));
         publish();
-        service.onAccessibilityEvent(AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED));
-        assertNull(service.blackScreen);
-        assertFalse(service.startBlackScreen());
+    }
+
+    /** It shows nothing of the app, and agents are refused there as ever: no tree, no picture, no input. */
+    @Test public void aProtectedAppStaysUnderTheBlackScreenAndClosedToAgents() throws Exception {
+        for (boolean alone : new boolean[] {false, true}) {
+            BlackScreen screen = start();
+            if (alone) front("com.private.app");
+            else protectedBeside();
+            event();
+            assertSame(screen, service.blackScreen);
+            int captured = service.captured.size();
+            for (String action : new String[] {"get_tree", "screenshot", "ocr", "click", "key", "scroll"}) {
+                JSONObject p = new JSONObject();
+                if ("click".equals(action)) p.put("x", 100).put("y", 200);
+                if ("key".equals(action)) p.put("key", "enter");
+                if ("scroll".equals(action)) p.put("direction", "down");
+                JSONObject reply = call(action, p);
+                assertEquals(action + reply, "blocked_app", reply.optString("error_code"));
+                shadowOf(Looper.getMainLooper()).idle();
+                assertSame(action, screen, service.blackScreen);
+            }
+            assertEquals("nothing was captured", captured, service.captured.size());
+            assertTrue(shadowOf(service).getGesturesDispatched().isEmpty());
+            front("com.example.app");
+            event();
+            assertSame("and when the app has gone", screen, service.blackScreen);
+            service.dismissBlackScreen(screen);
+        }
+    }
+
+    // ------------------------------------------------------------ a phone that sleeps
+
+    private void locked(boolean locked) {
+        shadowOf(service.getSystemService(KeyguardManager.class)).setKeyguardLocked(locked);
+    }
+
+    /** As the receiver in BridgeService does it. */
+    private void display(boolean on) {
+        shadowOf(service.getSystemService(PowerManager.class)).setIsInteractive(on);
+        if (on) PhoneAccessibilityService.displayCameOn();
+        else PhoneAccessibilityService.displayWentOffNow();
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private void assertAsleep(String why) {
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull(why, service.blackScreen);
+    }
+
+    @Test public void itComesBackOnceTheDisplayIsOnAndNoLockIsUp() {
+        BlackScreen first = start();
+        display(false);
+        assertAsleep("nothing covers a phone that sleeps");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofHours(8));
+        display(true);
+        assertNotNull(service.blackScreen);
+        assertNotSame(first, service.blackScreen);
+        assertFalse("still the owner's", service.blackScreen.byAgent);
+
+        // With a lock the phone sleeps in either order, and what tells that the lock has gone is either of these.
+        for (boolean lockFirst : new boolean[] {false, true}) {
+            for (boolean told : new boolean[] {false, true}) {
+                String what = "lock first " + lockFirst + ", told " + told;
+                if (lockFirst) {
+                    locked(true);
+                    event();
+                    assertAsleep(what);
+                }
+                display(false);
+                locked(true);
+                display(true);
+                event();
+                assertAsleep(what + ": the lock screen is up");
+                assertFalse(service.startBlackScreen());
+                locked(false);
+                if (told) PhoneAccessibilityService.displayCameOn();
+                else event();
+                shadowOf(Looper.getMainLooper()).idle();
+                assertNotNull(what, service.blackScreen);
+            }
+        }
+    }
+
+    @Test public void theReceiverOfTheBridgeTellsOfTheDisplay() {
+        BridgeService bridge = TestApp.service();
+        ReflectionHelpers.callInstanceMethod(bridge, "registerPowerReceivers");
+        BroadcastReceiver receiver = ReflectionHelpers.getField(bridge, "powerReceiver");
+        try {
+            start();
+            shadowOf(service.getSystemService(PowerManager.class)).setIsInteractive(false);
+            send(bridge, Intent.ACTION_SCREEN_OFF);
+            assertNull(service.blackScreen);
+            shadowOf(service.getSystemService(PowerManager.class)).setIsInteractive(true);
+            locked(true);
+            send(bridge, Intent.ACTION_SCREEN_ON);
+            assertNull(service.blackScreen);
+            locked(false);
+            send(bridge, Intent.ACTION_USER_PRESENT);
+            assertNotNull(service.blackScreen);
+        } finally {
+            bridge.unregisterReceiver(receiver);
+        }
+    }
+
+    private static void send(BridgeService bridge, String action) {
+        bridge.sendBroadcast(new Intent(action));
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    @Test public void whatTheOwnerEndedDoesNotComeBack() throws Exception {
+        try (FakeTsfunnel server = new FakeTsfunnel().status("{\"paused\":true,\"client_count\":0}")) {
+            server.answer("/control/revoke_all", 200, "{\"ok\":true,\"revoked_clients\":1}");
+            Map<String, Callable<?>> ends = new LinkedHashMap<>();
+            ends.put("double tap", () -> {
+                long now = SystemClock.uptimeMillis();
+                tap(service.blackScreen, now, 3);
+                tap(service.blackScreen, now + 150, 3);
+                return null;
+            });
+            ends.put("Volume Down twice", () -> {
+                pressTwice();
+                return null;
+            });
+            ends.put("pause", () -> {
+                BridgeService.setPaused(service, true);
+                return null;
+            });
+            ends.put("revoke all", () -> ControlClient.revokeAll(service));
+            ends.put("DroidPod turned off", () -> {
+                PhoneAccessibilityService.dismissBlackScreenNow();
+                return null;
+            });
+            for (Map.Entry<String, Callable<?>> end : ends.entrySet()) {
+                for (boolean asleep : new boolean[] {false, true}) {
+                    String what = end.getKey() + ", asleep " + asleep;
+                    if (asleep && (end.getKey().startsWith("double") || end.getKey().startsWith("Volume"))) continue;
+                    start();
+                    if (asleep) display(false);
+                    end.getValue().call();
+                    shadowOf(Looper.getMainLooper()).idle();
+                    assertNull(what, service.blackScreen);
+                    BridgeService.setPaused(service, false);
+                    display(false);
+                    display(true);
+                    event();
+                    assertNull(what, service.blackScreen);
+                }
+            }
+            TestApp.settle();
+        }
+    }
+
+    @Test public void aCallOrAnAlarmOfTheSleepingPhoneIsSeen() {
+        AudioManager audio = service.getSystemService(AudioManager.class);
+        for (int mode : new int[] {AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL}) {
+            start();
+            display(false);
+            audio.setMode(mode);
+            display(true);
+            assertEndedForGood("mode " + mode);
+        }
+        start();
+        display(false);
+        PhoneAccessibilityService.uncoverFor(notification(Notification.CATEGORY_ALARM, true));
+        display(true);
+        assertEndedForGood("alarm");
+        start();
+        display(false);
+        PhoneAccessibilityService.uncoverFor(notification(Notification.CATEGORY_MESSAGE, true));
+        display(true);
+        assertNotNull("a message is no reason", service.blackScreen);
+    }
+
+    /** What the watchdog of a phone that hangs relies on, too: a new start of the service never finds it covered. */
+    @Test public void aServiceThatStartsAnewCoversNothing() {
+        for (String how : new String[] {"connected", "interrupted", "unbound"}) {
+            start();
+            display(false);
+            if ("interrupted".equals(how)) service.onInterrupt();
+            if ("unbound".equals(how)) service.onUnbind(new Intent());
+            if (!"interrupted".equals(how)) service.onServiceConnected();
+            display(true);
+            event();
+            assertNull(how, service.blackScreen);
+        }
+    }
+
+    @Test public void itComesBackOverAProtectedAppAsWell() {
+        start();
+        display(false);
+        front("com.private.app");
+        display(true);
+        assertNotNull(service.blackScreen);
     }
 
     @Test public void unbindingEndsTheSessionBeforeDestruction() {

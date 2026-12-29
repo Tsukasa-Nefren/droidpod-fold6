@@ -37,6 +37,7 @@ phone_read_list | read_list | yes | control
 phone_get_pixels | get_pixels | no | read
 phone_ocr | ocr | no | read
 phone_update | update | yes | control
+phone_black_screen | black_screen | yes | control
 phone_script | - | no | control
 phone_run_script | - | no | control
 phone_scripts | - | no | none

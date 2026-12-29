@@ -19,6 +19,7 @@
       {"target":{"text":"A","index":0,"within":{"clickable":false}}}
     ],
     "phone_clipboard": [{"action":"read"},{"action":"write","text":""}],
+    "phone_black_screen": [{"action":"on"},{"action":"off"}],
     "phone_files": [
       {"action":"copy","source":"file_a","destination":"gallery","filename":"a.jpg","operation_id":"copy"},
       {"action":"write","filename":"a.txt","mime_type":"text/plain","destination":"downloads","data_base64":"YWJj","operation_id":"write","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
@@ -122,6 +123,11 @@
     {"name":"phone_drag","args":{"from":"A","x2":1,"y2":2,"via":[{"x":3,"y":3}]}},
     {"name":"phone_scroll","args":{"x1":1,"x2":2,"y1":0,"y2":0,"direction":"down"}},
     {"name":"phone_clipboard","args":{"action":"read","text":""}},
+    {"name":"phone_black_screen","args":{}},
+    {"name":"phone_black_screen","args":{"action":true}},
+    {"name":"phone_black_screen","args":{"action":"toggle"}},
+    {"name":"phone_black_screen","args":{"action":""}},
+    {"name":"phone_black_screen","args":{"action":"on","window":"left"}},
     {"name":"phone_files","args":{"action":"write","filename":"test.txt","destination":"downloads","mime_type":"text/plain","data_base64":"YWJj"}},
     {"name":"phone_files","args":{"action":"list","encoding":"metadata"}},
     {"name":"phone_get_tree","args":{"window":{}}},

@@ -177,11 +177,13 @@
     <string name="settings_display_title">디스플레이</string>
     <string name="black_screen_title">AMOLED 블랙 스크린</string>
     <string name="black_screen_start">시작</string>
-    <string name="black_screen_detail">화면이 꺼질 때까지 원격 제어가 계속됩니다. 두 번 탭하거나 전화 또는 알람이 울리면 검은 화면이 해제되고, 볼륨 낮추기 버튼을 두 번 누르면 원격 접근도 일시정지됩니다.</string>
+    <string name="black_screen_detail">화면이 꺼질 때까지 원격 제어가 계속됩니다. 화면이 다시 켜지고 잠금이 풀려 있으면 검은 화면이 돌아옵니다. 두 번 탭하거나 전화 또는 알람이 울리면 검은 화면이 해제되고, 볼륨 낮추기 버튼을 두 번 누르면 원격 접근도 일시정지됩니다.</string>
     <string name="black_screen_idle">DroidPod · 대기 중</string>
     <string name="black_screen_hint">두 번 탭하여 해제\n볼륨 낮추기 두 번으로 일시정지</string>
     <string name="black_screen_unavailable">블랙 스크린을 시작할 수 없습니다. DroidPod 접근성 서비스가 켜져 있고 원격 접근이 일시정지되지 않았는지 확인하세요.</string>
     <string name="black_screen_stayed">DroidPod이 앞에 남아 있어 검은 화면을 해제했습니다. DroidPod을 전체 화면으로 열고 다시 시작하세요.</string>
+    <string name="black_screen_agents_title">에이전트의 블랙 스크린 사용 허용</string>
+    <string name="black_screen_agents_desc">연결된 에이전트가 검은 화면을 켜고 다시 끌 수 있습니다. 직접 시작한 검은 화면은 에이전트가 끌 수 없습니다. 기본값은 꺼짐입니다.</string>
     <string name="hardware_pause_title">볼륨 낮추기 버튼으로 일시정지</string>
     <string name="hardware_pause_desc">0.4초 안에 볼륨 낮추기 버튼을 두 번 누르면 원격 접근이 일시정지됩니다. 볼륨은 평소처럼 줄어듭니다. 다른 키 입력은 무시됩니다. 화면이 꺼져 있으면 이 기능이 작동하지 않을 수 있습니다.</string>
     <string name="overlay_title">제어 표시기</string>
@@ -494,6 +496,7 @@
     <string name="update_confirm_title">DroidPod 업데이트를 확인하세요</string>
     <string name="update_confirm_body">에이전트가 시작했으며 Android가 확인을 기다립니다. DroidPod를 열고 계속을 누르세요.</string>
     <string name="activity_tool_update">DroidPod 업데이트</string>
+    <string name="activity_tool_black_screen">검은 화면 켜기 또는 끄기</string>
     <!-- Share Inbox -->
     <string name="share_inbox_label">DroidPod 수신함</string>
     <string name="share_inbox_title">DroidPod 수신함에 추가</string>

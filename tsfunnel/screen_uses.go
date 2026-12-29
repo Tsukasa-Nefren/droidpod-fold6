@@ -58,7 +58,7 @@ func goesByScreen(action string, params map[string]any) bool {
 // changesScreen reports whether a call can leave another screen behind. A
 // notification does when it opens an app: it has the screen then (leased).
 func changesScreen(action string, params map[string]any, leased bool) bool {
-	return action == "notification_action" && leased && params["action"] != "dismiss" || actionScreenUse(action) == screenControl && !wakes(action, params) && action != "clipboard" && action != "update"
+	return action == "notification_action" && leased && params["action"] != "dismiss" || actionScreenUse(action) == screenControl && !wakes(action, params) && action != "clipboard" && action != "update" && action != "black_screen"
 }
 
 // opensPlace reports whether a call that was sent leads to a place its agent

@@ -181,11 +181,13 @@
     <string name="settings_display_title">Pantalla</string>
     <string name="black_screen_title">Pantalla negra AMOLED</string>
     <string name="black_screen_start">Iniciar</string>
-    <string name="black_screen_detail">El control remoto continúa hasta que la pantalla se apague. Toca dos veces para salir; una llamada o una alarma también la quitan. Pulsa dos veces Bajar volumen para pausar el acceso.</string>
+    <string name="black_screen_detail">El control remoto continúa hasta que la pantalla se apague. La pantalla negra vuelve cuando la pantalla está encendida y desbloqueada de nuevo. Toca dos veces para salir; una llamada o una alarma también la quitan. Pulsa dos veces Bajar volumen para pausar el acceso.</string>
     <string name="black_screen_idle">DroidPod · En espera</string>
     <string name="black_screen_hint">Toca dos veces para salir\nPulsa dos veces Bajar volumen para pausar</string>
     <string name="black_screen_unavailable">No se pudo iniciar la pantalla negra. Comprueba que la accesibilidad de DroidPod esté activada y el acceso no esté en pausa.</string>
     <string name="black_screen_stayed">DroidPod seguía delante, así que se quitó la pantalla negra. Abre DroidPod a pantalla completa e iníciala de nuevo.</string>
+    <string name="black_screen_agents_title">Permitir que los agentes usen la pantalla negra</string>
+    <string name="black_screen_agents_desc">Un agente conectado puede cubrir el teléfono con ella y volver a quitarla. Nunca puede quitar una pantalla negra que hayas iniciado tú. Desactivado de forma predeterminada.</string>
     <string name="overlay_title">Indicador de control</string>
     <string name="overlay_desc">Muestra un borde luminoso en la pantalla, una etiqueta de estado y un cursor que se desliza hasta cada toque y deslizamiento mientras un agente tiene el control. La luz del borde se mueve mientras el agente trabaja y se queda quieta cuando solo retiene la pantalla. La entrada espera al cursor hasta 0,3 s.</string>
     <string name="overlay_controlling">%1$s tiene el control</string>
@@ -502,6 +504,7 @@
     <string name="update_confirm_title">Confirma la actualización de DroidPod</string>
     <string name="update_confirm_body">La inició un agente y Android espera tu confirmación. Abre DroidPod y toca Continuar.</string>
     <string name="activity_tool_update">Actualizó DroidPod</string>
+    <string name="activity_tool_black_screen">Activó o quitó la pantalla negra</string>
     <!-- Share Inbox -->
     <string name="share_inbox_label">Bandeja de DroidPod</string>
     <string name="share_inbox_title">Añadir a la bandeja de DroidPod</string>

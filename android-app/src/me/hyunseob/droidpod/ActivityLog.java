@@ -148,6 +148,8 @@ final class ActivityLog {
                 return ctx.getString(R.string.activity_tool_read_list);
             case "phone_update":
                 return ctx.getString(R.string.activity_tool_update);
+            case "phone_black_screen":
+                return ctx.getString(R.string.activity_tool_black_screen);
             case "phone_script":
             case "phone_run_script":
                 return ctx.getString(R.string.activity_tool_run_script);

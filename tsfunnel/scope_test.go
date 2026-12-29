@@ -71,6 +71,7 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 	}
 
 	args := map[string]map[string]any{
+		"phone_black_screen":       {"action": "on"},
 		"phone_click":              {"node_id": "n1"},
 		"phone_clipboard":          {"action": "read"},
 		"phone_files":              {"action": "copy", "source": "file_example", "destination": "gallery"},

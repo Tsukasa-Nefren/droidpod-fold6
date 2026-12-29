@@ -54,6 +54,7 @@ final class Prefs {
     static final String KEY_UPDATE_CHECKS = "update_checks";
     /** Whether a paired client with control access may start an update, on by default. */
     static final String KEY_AGENT_UPDATES = "agent_updates";
+    static final String KEY_AGENT_BLACK_SCREEN = "agent_black_screen";
     /** What the last check found: a version newer than the app had then, or empty. */
     static final String KEY_UPDATE_LATEST = "update_latest";
     static final String KEY_UPDATE_CHECKED_AT = "update_checked_at";
@@ -260,6 +261,18 @@ final class Prefs {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AGENT_UPDATES, enabled).commit();
         Log.i(TAG, "agent_updates=" + enabled);
         if (!enabled) Updater.cancelAgentUpdate(null);
+    }
+
+    /** Whether agents may cover the phone with the black screen, and uncover it again. */
+    static boolean agentBlackScreenEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AGENT_BLACK_SCREEN, false);
+    }
+
+    /** Only the app's own screen calls this, so no client can give itself the right. */
+    static void setAgentBlackScreen(Context ctx, boolean enabled) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AGENT_BLACK_SCREEN, enabled).commit();
+        Log.i(TAG, "agent_black_screen=" + enabled);
+        if (!enabled) PhoneAccessibilityService.endAgentsBlackScreen();
     }
 
     public static String webhookUrl(Context ctx) {

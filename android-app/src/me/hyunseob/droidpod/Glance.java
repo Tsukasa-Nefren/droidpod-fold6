@@ -42,7 +42,7 @@ final class Glance {
         long now = SystemClock.uptimeMillis();
         if (unknownSince == 0) unknownSince = now;
         boolean stays = now - unknownSince >= UNKNOWN_MS;
-        if (stays) ax.endedByUnknown();
+        if (stays) ax.endedByProtected();
         main.postDelayed(again, stays ? LATER_MS : AGAIN_MS);
         return false;
     }

@@ -167,6 +167,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   another app's notification counts as protected, too. What can still slip through: a notification with a fully
   custom layout, a media player while the listener is disconnected, and what another part of Android shows of
   notifications, such as the notification history in the phone's settings.
+- **AMOLED black screen.** It hides what happens on the phone from whoever is near it, so only you decide who may use it. Agents
+  can cover and uncover the phone only after you turn on **Settings → Display → Let agents use the black screen**, which is
+  off by default and can be changed only on the phone. They can never end one that you started, and a double tap ends theirs.
+  Protected apps stay closed to agents behind it.
 - **No backups.** DroidPod's data (the Tailscale node key, the paired clients' token hashes, the pairing
   code, the webhook secret) is kept out of cloud backups and device-to-device transfers. On a new or
   restored phone DroidPod starts empty: set it up and pair your clients again.

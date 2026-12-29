@@ -183,11 +183,13 @@
     <string name="settings_display_title">Display</string>
     <string name="black_screen_title">AMOLED black screen</string>
     <string name="black_screen_start">Start</string>
-    <string name="black_screen_detail">Remote control continues until the screen sleeps. Double-tap to exit; a call or an alarm ends it, too. Press Volume Down twice to pause access while the screen is black.</string>
+    <string name="black_screen_detail">Remote control continues until the screen sleeps. The black screen returns once the screen is on and unlocked again. Double-tap to exit; a call or an alarm ends it, too. Press Volume Down twice to pause access while the screen is black.</string>
     <string name="black_screen_idle">DroidPod · Standby</string>
     <string name="black_screen_hint">Double-tap to exit\nVolume Down twice to pause</string>
     <string name="black_screen_unavailable">Could not start black screen. Check that DroidPod Accessibility is on and access is not paused.</string>
     <string name="black_screen_stayed">DroidPod stayed in front, so the black screen was ended. Open DroidPod full screen and start it again.</string>
+    <string name="black_screen_agents_title">Let agents use the black screen</string>
+    <string name="black_screen_agents_desc">A connected agent can cover the phone with it, and uncover it again. It can never end a black screen that you started. Off by default.</string>
     <string name="overlay_title">Control indicator</string>
     <string name="overlay_desc">Shows a glowing screen border, a status label, and a cursor that glides to each tap and swipe while an agent is in control. The light on the border moves while the agent works and rests while it only holds the screen. Inputs wait up to 0.3 s for the cursor.</string>
     <string name="overlay_controlling">%1$s is controlling</string>
@@ -517,6 +519,7 @@
     <string name="update_confirm_title">Confirm the DroidPod update</string>
     <string name="update_confirm_body">An agent started it, and Android wants your OK. Open DroidPod and tap Continue.</string>
     <string name="activity_tool_update">Updated DroidPod</string>
+    <string name="activity_tool_black_screen">Turned the black screen on or off</string>
     <!-- Share Inbox -->
     <string name="share_inbox_label">DroidPod Inbox</string>
     <string name="share_inbox_title">Add to DroidPod Inbox</string>

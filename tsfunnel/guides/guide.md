@@ -98,6 +98,7 @@ Scripts have no default deadline or input count limit. Set a positive `timeout_m
 | `matchPixel(x, y, color, opts)` / `waitPixel(x, y, color, opts)` | `matchPixel` compares with `tolerance` (default 16); `waitPixel` polls every `interval_ms` (default 200, slower when Android limits captures) up to `timeout_ms` (default 5000, max 10000), `present:false` waits until it stops matching, throws `wait_timeout`. |
 | `ocr(opts)` | `phone_ocr` (`window`, `region`, `coord_space`). |
 | `dismissAd(opts)` | Only when you see an advert: presses a close, skip or "not now" button, else taps the window's top-right corner, whatever is there (not with `allow_corner:false`). Returns `{dismissed, method, attempts, match?}`; with `dismissed:null` look yourself. |
+| `blackScreen(action)` | `"on"`, `"off"`, as `phone_black_screen`. |
 | `globalAction(name, opts)` | `back`, `home`, `recents`, `notifications`, `quick_settings`, `dismiss_notifications`, `wake`, `lock`; `opts`: `{return_tree, settle, window}`. |
 | `openApp(app, opts)` / `openUrl(url, opts)` | Same as `phone_open_app` / `phone_open_url`. |
 | `apps(query)` / `notifications(opts)` / `replyNotification(opts)` / `notificationAction(opts)` / `readList(opts)` | Same as the matching MCP tools (pass an object for `opts`, never a bare string). |
@@ -137,6 +138,10 @@ Match the app, sender and conversation in `phone_notifications`. If the user ask
 - An app acknowledgement means the notification changed. It does not prove the recipient read the message. Never send again just because acknowledgement is missing.
 
 To open or dismiss a notification or press one of its buttons, use `phone_notification_action` with the current `notification_key` instead of the notification shade, where a tap on a stack may only spread it out. Buttons can pay, delete or call: press only what the user asked for, with a new unique `operation_id`.
+
+## Black screen
+
+`phone_black_screen` covers the phone in black while you work (`"on"`) or uncovers it (`"off"`). Use it only when the user asks. `phone_status.agent_black_screen` tells whether the user allows it; on `black_screen_agents_off`, ask them to turn on **Settings → Display → Let agents use the black screen** in DroidPod. `off` never ends one that the user started (`black_screen_by_user`): work on behind it. It comes back by itself after the display was off. If the user uncovers the phone, leave it so.
 
 ## Update DroidPod
 

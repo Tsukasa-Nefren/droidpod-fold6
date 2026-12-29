@@ -47,10 +47,11 @@ final class RpcDispatcher {
     static final String PARAM_COORDS_APPS = "_coords_apps";
     private static final Set<String> MUTATING = new HashSet<>(Arrays.asList(
             "click", "type", "clipboard", "files", "scroll", "drag", "pinch", "key", "global_action", "open_app",
-            "open_url", "share", "reply_notification", "notification_action", "read_list", "update"));
+            "open_url", "share", "reply_notification", "notification_action", "read_list", "update",
+            "black_screen"));
     private static final Set<String> OVERLAY_ACTIONS = new HashSet<>(Arrays.asList(
             "get_tree", "screenshot", "wait", "click", "type", "clipboard", "scroll", "drag", "pinch", "key", "global_action",
-            "open_app", "open_url", "share", "read_list", "update", "get_pixels", "ocr"));
+            "open_app", "open_url", "share", "read_list", "update", "black_screen", "get_pixels", "ocr"));
 
     /** Actions that capture or touch whatever is on screen right now. */
     private static final Set<String> SCREEN_INPUTS = new HashSet<>(Arrays.asList(
@@ -409,13 +410,13 @@ final class RpcDispatcher {
      */
     private static int startOverlay(PhoneAccessibilityService ax, String callerName, String action, JSONObject p) {
         if (ax == null) return -1;
-        if (LegacyScreenCapture.consentPending() || ax.sensitiveOnScreen() != null) {
+        if (LegacyScreenCapture.consentPending()) {
             ax.screenHold.cancel();
             ax.hideOverlay();
             return -1;
         }
-        if (!Ask.passed().isEmpty()) {
-            // An app that does not say who it is: no light over it, but it is no reason to end the owner's black screen.
+        if (ax.sensitiveOnScreen() != null || !Ask.passed().isEmpty()) {
+            // A protected app, or one that does not say who it is: no light over it, but it is no reason to end a black screen.
             ax.screenHold.cancel();
             ax.hideIndicator();
             return -1;
@@ -452,14 +453,14 @@ final class RpcDispatcher {
         String code = result != null ? result.optString("error_code", "") : "";
         if ("paused".equals(code) || InputPauseGuard.blocked(ctx) || offLimits(ax, code)) {
             ax.screenHold.cancel();
-            // Agents are kept off DroidPod's own screen too, but opening it must not end the owner's black screen.
-            if (LegacyScreenCapture.consentPending() || InputPauseGuard.blocked(ctx) || showsProtected(ax)) ax.hideOverlay();
+            // Agents are kept off DroidPod's own screen and protected apps, but neither ends a black screen.
+            if (LegacyScreenCapture.consentPending() || InputPauseGuard.blocked(ctx)) ax.hideOverlay();
             else ax.hideIndicator();
             return;
         }
         if (!ax.isScreenOn()) {
             // Its lease would stand still with the sleeping phone (see the receiver in BridgeService).
-            ax.hideOverlay();
+            ax.displayWentOff();
             return;
         }
         ax.overlayActionEnd(indicator, p.optString(PARAM_CALLER_ID, ""), leaseTtlMs);
@@ -487,15 +488,6 @@ final class RpcDispatcher {
             return ax.sensitiveOnScreen() != null;
         } catch (Ask.AppSlow e) {
             return true;
-        }
-    }
-
-    /** Whether a protected app is known to be on the screen: one that does not say who it is ends no black screen. */
-    private static boolean showsProtected(PhoneAccessibilityService ax) {
-        try {
-            return ax.sensitiveOnScreen() != null;
-        } catch (Ask.AppSlow e) {
-            return ax.isProtectedListed();
         }
     }
 
@@ -845,6 +837,7 @@ final class RpcDispatcher {
                         + " max_scrolls=" + p.optInt("max_scrolls", 10)
                         + (p.has("item_res_id") ? " item_res_id=" + shorten(p.optString("item_res_id")) : "");
             case "global_action":
+            case "black_screen":
                 return p.optString("action");
             case "open_app":
                 return p.optString("app") + (p.has("beside") ? " beside " + shorten(p.optString("beside")) : "")
@@ -1129,6 +1122,9 @@ final class RpcDispatcher {
         }
         if ("read_list".equals(action)) {
             return ax.readList(p, deadline);
+        }
+        if ("black_screen".equals(action)) {
+            return AgentCurtain.call(ax, p);
         }
 
         throw BridgeException.notSent("unknown_action", "Unknown action: " + action);

@@ -85,6 +85,9 @@ var errorHints = map[string]string{
 	"update_permission_missing":      "Android does not let DroidPod install its updates yet. Ask the user to open the DroidPod app > Settings > Updates and tap Allow, then call phone_update.",
 	"update_cancelled":               "Nothing was installed. The owner paused DroidPod or took this access away while the call ran. Do not start the update again unless the user asks for it.",
 	"update_agents_off":              "Nothing was installed. The owner keeps updates to themselves: let the user know that they can update in the DroidPod app.",
+	"black_screen_agents_off":        "Nothing was changed. Only the user can allow it: DroidPod app > Settings > Display > Let agents use the black screen.",
+	"black_screen_by_user":           "Nothing was changed. Leave it on: the user ends it with a double tap on the phone. You can go on working behind it.",
+	"black_screen_failed":            "Read phone_status, then retry once.",
 	"update_not_official":            "Nothing was installed. This copy does not come from the official releases, so the user has to update it the way they installed it.",
 	"paused":                         "DroidPod is paused on the phone. Ask the user to tap Resume in the DroidPod app.",
 	"screenshot_consent":             "On Android 10 and older, screenshots need the user's consent in the DroidPod app. Ask the user to open DroidPod on the phone and tap Enable screenshots, then retry. While that consent dialog is showing, remote reads and inputs are refused (protected_ui) until the user answers it.",
@@ -103,12 +106,12 @@ const hiddenProtectedNote = "content of an app protected by Sensitive App Guard 
 // Sensitive App Guard does not let the client see.
 const blockedScreenNote = "an app protected by Sensitive App Guard is on this screen, so nothing of the screen is shown. " + leaveOrWait
 
-// curtainNote goes with the status and the trees of a phone whose owner covered it with the black screen. Agents work
+// curtainNote goes with the status and the trees of a phone that the owner, or an agent the owner lets do so, covered with the black screen. Agents work
 // behind it as ever, but one that sees such a phone in the room, or is asked about it, must not call it off.
 const curtainNote = "DroidPod's black screen covers the phone for the user. The screen is on, and everything works as usual behind it."
 
 // behindNote goes with a picture, and with pixels and text read from one, that was taken while it stood.
-const behindNote = "The user's black screen is on, so this is put together from the windows behind it, without the wallpaper."
+const behindNote = "The black screen is on, so this is put together from the windows behind it, without the wallpaper."
 
 // leftBlackNote explains the empty part of a picture from behind it.
 const leftBlackNote = "Android hands out no window for left_black, as behind a dialog. It is empty here, not black on the phone."

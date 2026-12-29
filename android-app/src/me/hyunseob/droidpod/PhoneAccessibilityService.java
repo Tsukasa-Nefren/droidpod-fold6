@@ -27,6 +27,7 @@ import android.graphics.RectF;
 import android.graphics.Region;
 import android.hardware.HardwareBuffer;
 import android.hardware.display.DisplayManager;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -228,11 +229,24 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private volatile long curtainGoneAt;
     private static final long CURTAIN_GONE_MS = 200;
 
-    /** Only MainActivity's local action starts this session. Never restore it on reconnect. */
+    /**
+     * The one that the sleeping or locked phone ended, and that comes back with the display. Only the main thread changes it,
+     * like {@link #blackScreen}, and it is nowhere but in memory: nothing comes back once Android has started the service anew.
+     */
+    private volatile BlackScreen asleep;
+    /** So often every black screen was ended for good: what an agent asked for before that is off. */
+    private final AtomicInteger curtainEnds = new AtomicInteger();
+
+    /** The owner's own start, from MainActivity alone. */
     boolean startBlackScreen() {
-        if (Build.VERSION.SDK_INT < 33 || blackScreen != null || overlay == null || !isScreenOn() || !canCover()
-                || glance.look()) return false;
-        BlackScreen screen = new BlackScreen(this);
+        return blackScreen == null && isScreenOn() && canCover() && !glance.look() && cover(false);
+    }
+
+    /** Never on reconnect: only a start and the end of a sleep lead here. */
+    private boolean cover(boolean byAgent) {
+        asleep = null;
+        if (Build.VERSION.SDK_INT < 33 || overlay == null) return false;
+        BlackScreen screen = new BlackScreen(this, byAgent);
         try {
             screen.show();
         } catch (RuntimeException unavailable) {
@@ -295,12 +309,123 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** Whether a black screen may stand, apart from what app is in front. */
     private boolean canCover() {
-        return instance == this && BridgeState.get().serviceRunning && !Prefs.isPaused(this)
-                && !LockScreen.isShowing(this) && !LockScreen.needsCredential(this) && !LegacyScreenCapture.consentPending();
+        return mayCover() && !isLockUp();
     }
 
+    /** The same on a phone that is not locked. */
+    private boolean mayCover() {
+        return instance == this && BridgeState.get().serviceRunning && !Prefs.isPaused(this) && !LegacyScreenCapture.consentPending();
+    }
+
+    private boolean isLockUp() {
+        return LockScreen.isShowing(this) || LockScreen.needsCredential(this);
+    }
+
+    int curtainEnds() {
+        return curtainEnds.get();
+    }
+
+    /**
+     * An agent's start, on the main thread.
+     *
+     * @param ends what {@link #curtainEnds} said when the call came in
+     * @return false when one is there already, whoever started it
+     */
+    boolean coverForAgent(int ends) throws BridgeException {
+        if (blackScreen != null) return false;
+        if (!Prefs.agentBlackScreenEnabled(this)) throw AgentCurtain.agentsOff();
+        if (!isScreenOn()) throw BridgeException.notSent("screen_off", "The screen is off.");
+        if (isLockUp()) throw LockScreen.refusal(this);
+        if (ends != curtainEnds.get()) throw AgentCurtain.failed("It was ended on the phone at the same moment.");
+        // One that is about to come back stays whose it was.
+        bringBlackScreenBack();
+        if (blackScreen != null) return false;
+        if (!mayCover() || !cover(true)) throw AgentCurtain.failed("Android or DroidPod did not let it start.");
+        return true;
+    }
+
+    /**
+     * An agent's end of what an agent started, on the main thread; the owner's is refused.
+     *
+     * @return false when there was none
+     */
+    boolean uncoverForAgent() throws BridgeException {
+        BlackScreen screen = blackScreen != null ? blackScreen : asleep;
+        if (screen == null) return false;
+        if (!screen.byAgent) throw AgentCurtain.byUser();
+        closeBlackScreen(screen, true);
+        return true;
+    }
+
+    /** The owner took the right away: what agents did with it goes as well. */
+    static void endAgentsBlackScreen() {
+        PhoneAccessibilityService ax = instance;
+        if (ax != null) ax.onMain(() -> {
+            for (BlackScreen screen : new BlackScreen[] {ax.asleep, ax.blackScreen}) {
+                if (screen != null && screen.byAgent) ax.closeBlackScreen(screen, true);
+            }
+        });
+    }
+
+    private void onMain(Runnable what) {
+        if (Looper.myLooper() == getMainLooper()) what.run();
+        else new Handler(getMainLooper()).post(what);
+    }
+
+    /** Takes down what covers the phone while its display is off or locked, and remembers it for {@link #bringBlackScreenBack}. */
+    private void sleepBlackScreen(BlackScreen screen) {
+        if (screen == null) return;
+        onMain(() -> {
+            if (screen != blackScreen) return; // ended for good by now
+            closeBlackScreen(screen, false);
+            asleep = screen;
+        });
+    }
+
+    /** The display went off, or the phone sleeps when an answer is on its way. */
+    void displayWentOff() {
+        sleepBlackScreen(blackScreen);
+        hideIndicator();
+    }
+
+    /**
+     * Covers the phone again once its display is on and no lock is up: at once on a phone without one, else when the lock has
+     * gone. On the main thread, for whatever tells of either.
+     */
+    void bringBlackScreenBack() {
+        BlackScreen was = asleep;
+        if (was == null || !isScreenOn() || !canCover()) return;
+        int mode = getSystemService(AudioManager.class).getMode();
+        if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL
+                || was.byAgent && !Prefs.agentBlackScreenEnabled(this)) {
+            asleep = null; // whoever answers the phone has to see it
+            return;
+        }
+        cover(was.byAgent);
+    }
+
+    static void displayWentOffNow() {
+        PhoneAccessibilityService ax = instance;
+        if (ax != null) ax.displayWentOff();
+    }
+
+    static void displayCameOn() {
+        PhoneAccessibilityService ax = instance;
+        if (ax != null) ax.bringBlackScreenBack();
+    }
+
+    /** Ends this one for good. */
     void dismissBlackScreen(BlackScreen screen) {
         closeBlackScreen(screen, false);
+    }
+
+    /** Ends whichever there is for good, also one that would come back with the display. */
+    private void endBlackScreens(boolean restoreIndicator) {
+        curtainEnds.incrementAndGet();
+        onMain(() -> {
+            asleep = null;
+            closeBlackScreen(blackScreen, restoreIndicator);
+        });
     }
 
     /** After the start and once more after that: while the page goes, it can still be listed. */
@@ -331,11 +456,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     void closeBlackScreen(BlackScreen screen, boolean restoreIndicator) {
-        if (screen == null || screen != blackScreen) return;
+        if (screen == null) return;
         if (Looper.myLooper() != getMainLooper()) {
-            new Handler(getMainLooper()).post(() -> closeBlackScreen(screen, restoreIndicator));
+            onMain(() -> closeBlackScreen(screen, restoreIndicator));
             return;
         }
+        if (screen == asleep) asleep = null;
+        if (screen != blackScreen) return;
         curtainGoneAt = now();
         blackScreen = null;
         screen.remove();
@@ -348,7 +475,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     static void dismissBlackScreenNow() {
         PhoneAccessibilityService ax = instance;
-        if (ax != null) ax.dismissBlackScreen(ax.blackScreen);
+        if (ax != null) ax.endBlackScreens(false);
     }
 
     /** Ends the black screen for a call, an alarm or a timer that would fill a locked phone's screen. Nothing of it is kept or logged. */
@@ -357,7 +484,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // Android's own timer names no category.
         if (ax != null && n != null && n.fullScreenIntent != null && (n.category == null
                 || Notification.CATEGORY_CALL.equals(n.category) || Notification.CATEGORY_ALARM.equals(n.category))) {
-            ax.closeBlackScreen(ax.blackScreen, true);
+            ax.endBlackScreens(true);
         }
     }
 
@@ -365,7 +492,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     @Override
     protected void onServiceConnected() {
-        dismissBlackScreen(blackScreen);
+        endBlackScreens(false);
         blackLayer = null;
         super.onServiceConnected();
         leftApps.clear();
@@ -459,7 +586,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
         // Android tells of a new notification here even without notification access.
-        if (blackScreen != null && type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+        if ((blackScreen != null || asleep != null) && type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
                 && event.getParcelableData() instanceof Notification) {
             uncoverFor((Notification) event.getParcelableData());
         }
@@ -485,7 +612,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (!look) followProtected(event.getWindowId());
             // A protected secondary window can appear without changing the foreground package.
             if (look && glance.look()) endedByProtected();
-            else if (blackScreen != null && isScreenOn() && !canCover()) dismissBlackScreen(blackScreen); // else when the display is off
+            if (blackScreen != null && isScreenOn() && !canCover()) { // else when the display is off
+                // The lock can be up a moment before the display is off.
+                if (mayCover()) sleepBlackScreen(blackScreen);
+                else endBlackScreens(false);
+            } else if (asleep != null) bringBlackScreenBack();
             screenHold.checkWindow(pkg, true);
         }
     }
@@ -523,19 +654,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return ov != null && ov.isShown() || blackScreen != null || screenHold.isHeld();
     }
 
-    /** Whether there is anything that a protected app ends when it comes up. */
+    /** Whether there is anything that a protected app ends or changes when it comes up. */
     boolean isGlanceNeeded() {
         return isAnythingUp() || images.size() > 0;
     }
 
-    /** No agent sees or touches what is there now, so none is shown to be at work in it. */
+    /**
+     * No agent sees or touches what is there now, or it does not say what it is, so none is shown to be at work in it. A black
+     * screen stays: it shows nothing of the app, and the owner ends it with a double tap.
+     */
     void endedByProtected() {
-        screenHold.cancel();
-        hideOverlay();
-    }
-
-    /** The same for an app that does not say its name, but that is no reason to end the owner's black screen. */
-    void endedByUnknown() {
         screenHold.cancel();
         hideIndicator();
     }
@@ -560,14 +688,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
-        dismissBlackScreen(blackScreen);
+        endBlackScreens(false);
         screenHold.cancel();
         LegacyScreenCapture.release(this);
         volumePause.reset();
     }
 
     private void disconnected(Diagnostics.Event event) {
-        dismissBlackScreen(blackScreen);
+        endBlackScreens(false);
         Diagnostics.record(this, event);
         // Android can destroy an old one after it connected the next.
         if (instance == this) instance = null;
@@ -610,9 +738,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
-    /** Nobody works here any more, or on something the owner has to see: this ends a black screen too. */
+    /** Nobody works here any more, or on something the owner has to see: this ends a black screen for good, too. */
     public void hideOverlay() {
-        dismissBlackScreen(blackScreen);
+        endBlackScreens(false);
         hideIndicator();
     }
 
@@ -3159,17 +3287,6 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return listsApp(ws) && !isAsked(ws);
     }
 
-    /** Whether a listed window is known to be a protected app's. This asks no app, so nothing can hold it up. */
-    boolean isProtectedListed() {
-        if (!Prefs.sensitiveGuardEnabled(this)) return false;
-        SensitiveApps apps = Prefs.sensitiveApps(this);
-        for (AccessibilityWindowInfo w : listedWindows()) {
-            String app = nameOf(w.getId());
-            if (app != null && apps.covers(app) && !isAccessoryBarWindow(w)) return true;
-        }
-        return false;
-    }
-
     /**
      * Refuses to read or touch the screen while a protected app is on it.
      *
@@ -3654,7 +3771,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         JSONArray silent = new JSONArray();
         for (AccessibilityWindowInfo w : ws) if (isUnnamed(w)) silent.put(w.getId());
         if (silent.length() > 0) out.put("windows_not_answering", silent);
-        if (blackScreen != null) out.put("black_screen", true);
+        BlackScreen curtain = blackScreen;
+        if (curtain != null) out.put("black_screen", true).put("black_screen_by", curtain.byAgent ? "agent" : "user");
+        if (Build.VERSION.SDK_INT >= 33) out.put("agent_black_screen", Prefs.agentBlackScreenEnabled(this));
         out.put("ime_visible", imeBounds(ws) != null);
         int[] size = screenSize();
         out.put("screen_size", new JSONArray().put(size[0]).put(size[1]));

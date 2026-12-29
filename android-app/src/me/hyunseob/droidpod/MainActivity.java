@@ -858,6 +858,9 @@ public class MainActivity extends Activity {
             Button start = button(getString(R.string.black_screen_start), false);
             start.setOnClickListener(v -> startBlackScreen());
             displayCard.addView(settingRow(getString(R.string.black_screen_title), detail, start), topMargin(14));
+            addDivider(displayCard, 14);
+            displayCard.addView(switchRow(R.string.black_screen_agents_title, R.string.black_screen_agents_desc,
+                    Prefs.agentBlackScreenEnabled(this), on -> Prefs.setAgentBlackScreen(this, on)), topMargin(14));
         }
         container.addView(displayCard, topMargin(14));
 

@@ -1333,6 +1333,9 @@ func (s *scriptRun) install() error {
 			s.mergeOpts("globalAction", true, p, s.objArg("globalAction", true, call.Argument(1)))
 			return p
 		}, nil),
+		"blackScreen": phone("blackScreen", "black_screen", true, func(call goja.FunctionCall) map[string]any {
+			return s.selectorArg("blackScreen", true, call.Argument(0), "action", false)
+		}, nil),
 		"openApp": phone("openApp", "open_app", true, func(call goja.FunctionCall) map[string]any {
 			p := s.selectorArg("openApp", true, call.Argument(0), "app", false)
 			s.mergeOpts("openApp", true, p, s.objArg("openApp", true, call.Argument(1)))

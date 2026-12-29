@@ -37,7 +37,7 @@
               "type": "boolean"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -64,7 +64,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -121,7 +121,7 @@
               "type": "integer"
             },
             "coord_space": {
-              "description": "With coordinates only. Default screen; window counts from the corner of the named window.",
+              "description": "With coordinates only. Default screen; window counts from the named window's corner.",
               "enum": [
                 "screen",
                 "window",
@@ -152,7 +152,7 @@
               ],
               "properties": {
                 "coord_space": {
-                  "description": "With coordinates only. Default screen; window counts from the corner of the named window.",
+                  "description": "With coordinates only. Default screen; window counts from the named window's corner.",
                   "enum": [
                     "screen",
                     "window",
@@ -238,7 +238,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -427,7 +427,7 @@
               "type": "boolean"
             },
             "coord_space": {
-              "description": "With coordinates only. Default screen; window counts from the corner of the named window.",
+              "description": "With coordinates only. Default screen; window counts from the named window's corner.",
               "enum": [
                 "screen",
                 "window",
@@ -487,7 +487,7 @@
               "type": "string"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -703,7 +703,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -1442,7 +1442,7 @@
               "type": "boolean"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -1657,7 +1657,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -1819,7 +1819,7 @@
           },
           "properties": {
             "coord_space": {
-              "description": "With coordinates only. Default screen; window counts from the corner of the named window.",
+              "description": "With coordinates only. Default screen; window counts from the named window's corner.",
               "enum": [
                 "screen",
                 "window",
@@ -1868,7 +1868,7 @@
               "type": "string"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -1900,7 +1900,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -2082,7 +2082,7 @@
           },
           "properties": {
             "coord_space": {
-              "description": "With coordinates only. Default screen; window counts from the corner of the named window.",
+              "description": "With coordinates only. Default screen; window counts from the named window's corner.",
               "enum": [
                 "screen",
                 "window",
@@ -2301,7 +2301,7 @@
               "type": "string"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -2538,7 +2538,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -2780,7 +2780,7 @@
               "type": "integer"
             },
             "coord_space": {
-              "description": "With coordinates only. Default screen; window counts from the corner of the named window.",
+              "description": "With coordinates only. Default screen; window counts from the named window's corner.",
               "enum": [
                 "screen",
                 "window",
@@ -2823,7 +2823,7 @@
               "type": "string"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -2850,7 +2850,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -3022,7 +3022,7 @@
               "type": "boolean"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -3054,7 +3054,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -3203,7 +3203,7 @@
               "type": "boolean"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -3251,7 +3251,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -3592,7 +3592,7 @@
               "type": "boolean"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -3619,7 +3619,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -3713,7 +3713,7 @@
               "type": "boolean"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -3758,7 +3758,7 @@
               "type": "boolean"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -3865,7 +3865,7 @@
               "type": "string"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -3982,7 +3982,7 @@
               "type": "boolean"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -4167,7 +4167,7 @@
               "type": "boolean"
             },
             "settle": {
-              "description": "Default normal when returning a tree. Explicit settle also waits without a tree.",
+              "description": "Default normal with a tree; if given, waits without one too.",
               "enum": [
                 "normal",
                 "fast",
@@ -4205,7 +4205,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -4356,6 +4356,26 @@
         "name": "phone_update"
       },
       {
+        "description": "Cover the phone in black while you work, or uncover it. Only if the user asks, and allowed it in DroidPod (phone_status.agent_black_screen). All tools work behind it. off ends only what an agent started. Do not turn it on again after the user uncovered the phone.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "enum": [
+                "on",
+                "off"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "phone_black_screen"
+      },
+      {
         "description": "Sample RGB colors without a full screenshot: points [{x,y}] (max 64) or region {x,y,width,height} with step/max_samples (grid samples[] or unique color counts). Works for canvas games and color checks.",
         "inputSchema": {
           "additionalProperties": false,
@@ -4461,7 +4481,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -4612,7 +4632,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -4717,7 +4737,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -4798,7 +4818,7 @@
         "name": "phone_lock"
       },
       {
-        "description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), exists, waitGone, pixel, pixels, matchPixel, waitPixel, ocr, dismissAd, globalAction, openApp, openUrl, apps, notifications, replyNotification, notificationAction, readList, sleep, log/console.log, output, args. Arguments of each: resource droidpod://script-api. Steps take settle:\"fast\"|\"none\". Pass `window` when you use one app of several: it reserves only that window for the script and is the default for steps that accept window. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, owner stop, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Use plain JS options. Stop if a target value is undefined.",
+        "description": "Run sync JS (ES5.1+, no async) in one call; `return` sets result. Globals: status, read (unwrapped JSON nodes[].node_id), find, readField, click, type (selector in target), scroll, drag, pinch, key, wait (return_tree:false; throws wait_timeout), exists, waitGone, pixel, pixels, matchPixel, waitPixel, ocr, dismissAd, blackScreen, globalAction, openApp, openUrl, apps, notifications, replyNotification, notificationAction, readList, sleep, log/console.log, output, args. Arguments of each: resource droidpod://script-api. Steps take settle:\"fast\"|\"none\". Pass `window` when you use one app of several: it reserves only that window for the script and is the default for steps that accept window. Non-fatal errors throw catchable Error; timeout, pause, unknown outcome, owner stop, and guards abort immediately. `outcome` tracks inputs only (not_sent on read-only success). On approval_url, share link and retry with approval_id. Use plain JS options. Stop if a target value is undefined.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -4842,7 +4862,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {
@@ -4925,7 +4945,7 @@
                   ]
                 }
               ],
-              "description": "Target window: id, slot, package name, or {id, slot, package}. Coordinates stay screen pixels, as in every reply.",
+              "description": "Window: id, slot, package, or {id, slot, package}. Coordinates stay screen pixels, as in replies.",
               "minimum": 0,
               "properties": {
                 "id": {

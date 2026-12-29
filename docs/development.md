@@ -149,10 +149,17 @@ catch brief flashes.
 5. Repeat captures while it is on, with each half of a split screen, a keyboard and a dialog, and compare them with
    captures of the uncovered phone. `adb exec-out screencap` shows what the display has: black, except for the label.
    Expect `unsupported` on Android 13.
-6. In separate sessions, press Volume Down twice, lock the phone, let it sleep, open a protected app, let a call and an alarm ring
-   (with and without notification access), turn the Accessibility service off and kill DroidPod's process. Check that the phone is never left black and that the black
-   screen stays off on return. The shortcut must leave access paused until the owner resumes it. Check that the
-   previous hardware shortcut setting still applies after exit.
+6. In separate sessions, press Volume Down twice, let a call and an alarm ring (with and without notification access), turn
+   the Accessibility service off and kill DroidPod's process. Check that the phone is never left black and that the black
+   screen stays off, also after the display was off and on again. The shortcut must leave access paused until the owner
+   resumes it. Check that the previous hardware shortcut setting still applies after exit.
+7. Let the display go off, by the power key and by its timeout, and turn it on again: without a lock, with Swipe, and with a
+   PIN. The black screen may only come back when no lock screen is up. Repeat with a call, an alarm, **Pause** and **Revoke
+   All** while the display is off: then it must stay away.
+8. Open a protected app while it is on, alone and as one half of a split screen. The phone must stay black, and
+   `phone_get_tree`, `phone_screenshot` and `phone_click` must answer `blocked_app`.
+9. Call `phone_black_screen` with the switch off, then with it on. End the owner's with it: it must answer
+   `black_screen_by_user`, also after the display was off and on again.
 
 ## Build from source
 

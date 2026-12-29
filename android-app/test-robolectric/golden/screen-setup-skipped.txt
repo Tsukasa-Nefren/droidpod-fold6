@@ -177,8 +177,14 @@ ScrollView
           LinearLayout top=14
             LinearLayout
               Text "AMOLED black screen" color=#FFF1F3F5 size=14
-              Text "Remote control continues until the screen sleeps. Double-tap to exit; a call or an alarm ends it, too. Press Volume Down twice to pause access while the screen is black." color=#FF9AA4B0 size=12 top=2
+              Text "Remote control continues until the screen sleeps. The black screen returns once the screen is on and unlocked again. Double-tap to exit; a call or an alarm ends it, too. Press Volume Down twice to pause access while the screen is black." color=#FF9AA4B0 size=12 top=2
             Button "Start" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+          View bg=#FF2A3038 top=14
+          LinearLayout top=14
+            LinearLayout
+              Text "Let agents use the black screen" color=#FFF1F3F5 size=14
+              Text "A connected agent can cover the phone with it, and uncover it again. It can never end a black screen that you started. Off by default." color=#FF9AA4B0 size=12 top=2
+            Switch "" color=#FFFFFFFF size=14 off desc="Let agents use the black screen"
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout
             Text "Notification webhook" color=#FFF1F3F5 size=16
@@ -296,9 +302,18 @@ ScrollView
 -           Button "Connection diagnostics" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=12 tappable
 -           View bg=#FF2A3038 top=16
 -           Text "Tailscale hostname" color=#FF9AA4B0 size=13 top=14
+-           LinearLayout top=8
+-             Field "droidpod" hint="" color=#FFF1F3F5 size=14 bg=#FF141619 stroke=#FF353D47/1 pad=12,0,12,0
+-             Button "Save & Restart" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-           View bg=#FF2A3038 top=16
+-           LinearLayout top=14
 +         LinearLayout bg=#FF16281E stroke=#FF274835/1 pad=18,16,18,16
 +           LinearLayout
-+             LinearLayout
+  ...
+              LinearLayout
+-               Text "Tailscale node" color=#FFF1F3F5 size=14
+-               Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions, paired clients, saved scripts and recent activity stay saved." color=#FF9AA4B0 size=12 top=2
+-             Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 +               View bg=#FF56D364
 +               Text "Live · Public Funnel" color=#FF56D364 size=16
 +             Text "Checking clients… · TLS active" color=#FF9AA4B0 size=13 top=3
@@ -307,10 +322,7 @@ ScrollView
 +           LinearLayout
 +             Text "Setup incomplete · 1/5 ready" color=#FFF0B072 size=13
 +             Button "Checks" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
-  ...
-            LinearLayout top=8
--             Field "droidpod" hint="" color=#FFF1F3F5 size=14 bg=#FF141619 stroke=#FF353D47/1 pad=12,0,12,0
--             Button "Save & Restart" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
++           LinearLayout top=8
 +             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 tappable
 +               Text "Accessibility service" color=#FFF1F3F5 size=13
 +               Text "Open" color=#FF6CB6FF size=13
@@ -323,7 +335,14 @@ ScrollView
 +             LinearLayout bg=#FF141619 stroke=#FF543D1D/1 pad=12,8,12,8 top=6 tappable
 +               Text "Battery optimization" color=#FFF1F3F5 size=13
 +               Text "Allow" color=#FF6CB6FF size=13
-+         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+  ...
+          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
+-           Text "Display" color=#FFF1F3F5 size=16
+-           LinearLayout top=14
+-             LinearLayout
+-               Text "Keep screen on while controlling" color=#FFF1F3F5 size=14
+-               Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
+-             Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
 +           LinearLayout
 +             Text "Pairing code" color=#FF9AA4B0 size=13
 +             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
@@ -332,11 +351,6 @@ ScrollView
 +           Text "Enter this code on the browser consent page when connecting a new client." color=#FF9AA4B0 size=12 top=6
   ...
             View bg=#FF2A3038 top=16
--           LinearLayout top=14
--             LinearLayout
--               Text "Tailscale node" color=#FFF1F3F5 size=14
--               Text "Clears local Tailscale sign-in state and cached certificates to recover from login errors. Permissions, paired clients, saved scripts and recent activity stay saved." color=#FF9AA4B0 size=12 top=2
--             Button "Reset" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 +           LinearLayout top=10
 +             Text "MCP URL" color=#FF9AA4B0 size=13
 +             Text "Copy" color=#FF6CB6FF size=13 pad=10,8,10,8 tappable
@@ -347,25 +361,21 @@ ScrollView
 +             View bg=#FF2A3038 top=16
 +             Text "Paste the setup prompt into Muse, Grok Bot or another agent. If needed, add the MCP URL in connector settings." color=#FF9AA4B0 size=13 top=12
 +             Button "Copy setup prompt" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 top=10 tappable
-  ...
-          LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
--           Text "Display" color=#FFF1F3F5 size=16
++         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 +           Text "Access & Protection" color=#FFF1F3F5 size=16
   ...
               LinearLayout
--               Text "Keep screen on while controlling" color=#FFF1F3F5 size=14
--               Text "Keeps an unlocked screen on for up to 30 seconds after each control action. Reading does not extend it. Pause releases it immediately." color=#FF9AA4B0 size=12 top=2
--             Switch "" color=#FFFFFFFF size=14 on desc="Keep screen on while controlling"
--           View bg=#FF2A3038 top=16
+-               Text "AMOLED black screen" color=#FFF1F3F5 size=14
+-               Text "Remote control continues until the screen sleeps. The black screen returns once the screen is on and unlocked again. Double-tap to exit; a call or an alarm ends it, too. Press Volume Down twice to pause access while the screen is black." color=#FF9AA4B0 size=12 top=2
+-             Button "Start" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
 +               Text "Connected clients" color=#FFF1F3F5 size=14
 +               Text "Checking…" color=#FF9AA4B0 size=13 top=2
 +             Button "Revoke All" color=#FFF87171 size=13 bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 disabled alpha=0.4 tappable
-+           View bg=#FF2A3038 top=14
   ...
               LinearLayout
--               Text "AMOLED black screen" color=#FFF1F3F5 size=14
--               Text "Remote control continues until the screen sleeps. Double-tap to exit; a call or an alarm ends it, too. Press Volume Down twice to pause access while the screen is black." color=#FF9AA4B0 size=12 top=2
--             Button "Start" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+-               Text "Let agents use the black screen" color=#FFF1F3F5 size=14
+-               Text "A connected agent can cover the phone with it, and uncover it again. It can never end a black screen that you started. Off by default." color=#FF9AA4B0 size=12 top=2
+-             Switch "" color=#FFFFFFFF size=14 off desc="Let agents use the black screen"
 -         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
 -           LinearLayout
 -             Text "Notification webhook" color=#FFF1F3F5 size=16

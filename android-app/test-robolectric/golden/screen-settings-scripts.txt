@@ -50,8 +50,14 @@ ScrollView
           LinearLayout top=14
             LinearLayout
               Text "AMOLED black screen" color=#FFF1F3F5 size=14
-              Text "Remote control continues until the screen sleeps. Double-tap to exit; a call or an alarm ends it, too. Press Volume Down twice to pause access while the screen is black." color=#FF9AA4B0 size=12 top=2
+              Text "Remote control continues until the screen sleeps. The black screen returns once the screen is on and unlocked again. Double-tap to exit; a call or an alarm ends it, too. Press Volume Down twice to pause access while the screen is black." color=#FF9AA4B0 size=12 top=2
             Button "Start" color=#FFF1F3F5 size=13 plain bg=#FF262C34 stroke=#FF353D47/1 pad=14,0,14,0 tappable
+          View bg=#FF2A3038 top=14
+          LinearLayout top=14
+            LinearLayout
+              Text "Let agents use the black screen" color=#FFF1F3F5 size=14
+              Text "A connected agent can cover the phone with it, and uncover it again. It can never end a black screen that you started. Off by default." color=#FF9AA4B0 size=12 top=2
+            Switch "" color=#FFFFFFFF size=14 off desc="Let agents use the black screen"
         LinearLayout bg=#FF1C2026 stroke=#FF2A3038/1 pad=18,18,18,18 top=14
           LinearLayout
             Text "Notification webhook" color=#FFF1F3F5 size=16

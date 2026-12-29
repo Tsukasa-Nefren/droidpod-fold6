@@ -100,7 +100,7 @@ public class GlanceTest {
 
     /** The black screen ends the process when the main thread stands still for five seconds, twice in a row. */
     @Test
-    public void theBlackScreenStaysUntilTheAppSaysThatItIsProtected() {
+    public void theBlackScreenStaysOverAnAppThatSaysLateThatItIsProtected() {
         for (String pkg : new String[] {NEW, VAULT}) {
             fresh();
             assertTrue(service.startBlackScreen());
@@ -109,10 +109,10 @@ public class GlanceTest {
             for (int i = 0; i < 5; i++) changed(pkg);
             assertEquals("one question for all of them", 1, SlowApps.asked(pkg));
             pass(20_000);
-            assertNotNull("not known to be protected", service.blackScreen);
+            assertNotNull("not known yet", service.blackScreen);
             SlowApps.reset(); // the app answers again, and no event tells
             pass(1500);
-            assertEquals(pkg, VAULT.equals(pkg), service.blackScreen == null);
+            assertNotNull(pkg, service.blackScreen);
         }
     }
 
@@ -124,7 +124,8 @@ public class GlanceTest {
         assertTrue("the tap waited", SystemClock.uptimeMillis() - at < 1000);
         SlowApps.reset();
         pass(300);
-        assertNull(service.blackScreen);
+        assertNotNull("it stays when the app has said that it is protected", service.blackScreen);
+        service.dismissBlackScreen(service.blackScreen);
         assertFalse("known by now", service.startBlackScreen());
     }
 

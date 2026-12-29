@@ -7,7 +7,7 @@ line per node.
 
 | Tool | What it does |
 | --- | --- |
-| `phone_status` | Screen / lock / keyboard state (`credential_required` while only the user can unlock), `screen_size`, `panel` (`inner` unfolded, `cover` folded), `rotation` (0, 90, 180 or 270), `foreground_package`, top windows (`windows_not_answering`: ids of those whose app hangs; what depends on such a window, as `foreground_package` and `sensitive_app_active`, is then `null`: not known), service health ([accessibility connection](#accessibility-connection), `battery_optimization_ignored`, `post_notifications_granted`, `notification_listener_enabled` for a connected listener, `notification_listener_granted: true` only when access is granted but Android has not connected it, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `screenshot_consent` (`granted`/`not_granted`, Android 10 and older only), `last_actions` (your 5 most recent inputs with their outcome; `last_actions_note` tells when DroidPod started, as long as the list goes back to there: an input from before is missing, not unsent), `update` (see [updating DroidPod](#updating-droidpod)) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
+| `phone_status` | Screen / lock / keyboard state (`credential_required` while only the user can unlock), `screen_size`, `panel` (`inner` unfolded, `cover` folded), `rotation` (0, 90, 180 or 270), `foreground_package`, top windows (`windows_not_answering`: ids of those whose app hangs; what depends on such a window, as `foreground_package` and `sensitive_app_active`, is then `null`: not known), service health ([accessibility connection](#accessibility-connection), `battery_optimization_ignored`, `post_notifications_granted`, `notification_listener_enabled` for a connected listener, `notification_listener_granted: true` only when access is granted but Android has not connected it, `issues[]` when setup needs attention), `network_mode`, `sensitive_app_active`, `agent_black_screen` and, while the phone is covered, `black_screen` and `black_screen_by` (see [AMOLED black screen](#amoled-black-screen)), `screenshot_consent` (`granted`/`not_granted`, Android 10 and older only), `last_actions` (your 5 most recent inputs with their outcome; `last_actions_note` tells when DroidPod started, as long as the list goes back to there: an input from before is missing, not unsent), `update` (see [updating DroidPod](#updating-droidpod)) and `scripts` (`policy`, `effective_policy`, `temp_policy_until`, `saved_count`) |
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
 | `phone_screenshot` | Visual fallback for canvases, maps and images (web pages and WebView apps are in the tree): a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`, plus a short-lived `file_id` for `phone_files`. See [image coordinates](#image-coordinates). An app that forbids screenshots comes out black although the call succeeds: use `phone_get_tree` instead. On Android 10 and older the user has to enable it first, as described below |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `editable`, `clickable`, `within`), then return the screen. Use instead of polling |
@@ -33,6 +33,7 @@ line per node.
 | `phone_ocr` | On-device lightweight Latin/digit OCR (no network, no Hangul) of a `window` or `region`: returns `text`, `lines[]` with screen bounds and confidence (below 0.9: partly guessed) |
 | `phone_lock` | Session lock on the screen or one `window`: `{"action":"acquire","window":...,"label":...,"ttl_ms":...}`, `"release"`, `"status"`. Blocks other clients' tools for that scope while held |
 | `phone_update` | Update the DroidPod app itself to its latest release. Takes no arguments. See [updating DroidPod](#updating-droidpod) |
+| `phone_black_screen` | `{"action":"on"}` covers the phone with the [AMOLED black screen](#amoled-black-screen), `{"action":"off"}` uncovers it. Only if the owner has allowed it in the app; never ends one that the owner started |
 | `phone_script` | Run synchronous JavaScript on the phone in one call. See [Scripts](#scripts) |
 | `phone_run_script` | Run a saved script by `name`, with `args` |
 | `phone_scripts` | `list`, `get`, `save` or `delete` saved scripts |
@@ -512,12 +513,33 @@ On Android 13 and later the owner can cover the phone in black while agents work
 screen → Start**. A dim label names the agent in control or says that the phone is on standby. It takes a new place every
 30 seconds, and nothing else is drawn. A double tap uncovers the phone. Volume Down twice within 0.4 seconds uncovers it
 and pauses remote access, even if that shortcut is off in the settings. A phone call, an alarm and a timer uncover it like
-a double tap, so that whoever holds it can answer; so does one that an agent starts. Screen-off, locking, **Pause**, revoking all
-clients, a protected app on the screen and a stop of DroidPod end it too, and only the owner can start it again: no tool
-starts or ends it. The phone goes back to the screen DroidPod was opened from, so to have a split screen under it, open
-DroidPod full screen from there and not from the home screen. If its page stays in front all the same, where every agent is
-refused, the black screen ends after about three seconds with a message. The phone stays unlocked, and a touch at the exact start point of an agent's gesture can reach the app
-during that gesture.
+a double tap, so that whoever holds it can answer; so does one that an agent starts. **Pause**, revoking all
+clients and a stop of DroidPod end it too. The phone goes back to the screen DroidPod was opened from, so to have a split
+screen under it, open DroidPod full screen from there and not from the home screen. If its page stays in front all the same,
+where every agent is refused, the black screen ends after about three seconds with a message. The phone stays unlocked, and a
+touch at the exact start point of an agent's gesture can reach the app during that gesture.
+
+When the display goes off or the lock screen comes up, the black screen goes with it, and it comes back once the display is
+on and no lock screen is up: at once on a phone without a lock, else when the owner has unlocked it. Whatever ended it for
+good meanwhile, such as **Pause**, revoking all clients, a call, an alarm or a restart of DroidPod or its Accessibility
+service, keeps it off.
+
+A protected app that comes up leaves the black screen where it is. It shows nothing of that app, and agents are refused there
+as without it: no tree, no picture, no input. The owner cannot start it while a protected app is on the screen.
+
+**Agents** can cover the phone themselves if the owner allows it under **Settings → Display → Let agents use the black
+screen**. The switch is off by default and can be changed only there: `phone_status.agent_black_screen` tells how it stands.
+`phone_black_screen` with `{"action":"on"}` or `{"action":"off"}`, or `blackScreen("on")` in a script, answers with `state`,
+`changed` and, for `on`, `started_by`. `phone_status.black_screen_by` says the same while the phone is covered.
+
+- `off` ends what any agent has started. One that the owner started answers `black_screen_by_user` and stays.
+- `on` while the phone is covered changes nothing (`changed: false`): the owner's stays the owner's.
+- While the switch is off, both answer `black_screen_agents_off`. Turning it off ends what an agent has started.
+- `on` is refused where agents may not work: `blocked_app`, `protected_ui`, `device_locked`, `screen_off`, `paused`. Before
+  Android 13 both are `unsupported`.
+- It takes the whole screen like other input, so it is `busy` while another client works.
+- Everything that ends the owner's black screen ends an agent's as well. An agent does not start it again after the owner has
+  uncovered the phone, unless the owner asks for it.
 
 Agents work as on an uncovered phone. `screen_on` stays true, and `phone_status` and every tree say with `black_screen`
 that the phone is covered. The black screen is in no tree and no list of windows. Android needs a moment to let a gesture
@@ -933,6 +955,7 @@ return {total: total, count: items.length};
 | `drag(opts)`, `pinch(scale or opts, opts)`, `key(name, opts)` | Compound gestures and special keys, as the tools of the same name (`pinch(2.0)` zooms in; `key("backspace", {repeat: 3})` repeats; no `return_screenshot` in scripts) |
 | `wait(text or selector, opts)` | `phone_wait`; `wait("Done")` is `wait({text: "Done"})`, an object may hold selector keys, and `opts` adds `timeout_ms` / `settle`. Defaults to `return_tree: false` (unlike `phone_wait`'s `true`) and throws `wait_timeout` when the condition did not hold |
 | `globalAction(name, opts)`, `openApp(app, opts)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name (`opts` accepts e.g. `{return_tree: false, settle: "fast"}`) |
+| `blackScreen(action)` | As `phone_black_screen`: `blackScreen("on")`, `blackScreen("off")` |
 | `notifications(opts)`, `replyNotification(opts)`, `notificationAction(opts)`, `readList(opts)` | As the tools of the same name. In a script for one `window`, `notificationAction` opens no app (`needs_screen`) |
 | `exists(sel, opts)`, `waitGone(sel, opts)` | Boolean `find` (`max:1`; it throws `screen_off` in the dark) and wait for a match to disappear (`gone:true`); `waitGone` throws `wait_timeout` |
 | `pixel(x, y, opts)`, `pixels(opts)`, `matchPixel(x, y, color, opts)`, `waitPixel(x, y, color, opts)` | `phone_get_pixels` helpers for canvases/games: one color object, points/region grid, tolerance compare (default 16), and polling wait (`present:false` waits until it stops matching) |

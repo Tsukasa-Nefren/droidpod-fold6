@@ -322,6 +322,11 @@ public class BridgeService extends Service {
                 public void onReceive(Context context, Intent intent) {
                     if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
                         PhoneAccessibilityService.displayTurned(true);
+                        PhoneAccessibilityService.displayCameOn();
+                        return;
+                    }
+                    if (Intent.ACTION_USER_PRESENT.equals(intent.getAction())) {
+                        PhoneAccessibilityService.displayCameOn();
                         return;
                     }
                     if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
@@ -329,7 +334,7 @@ public class BridgeService extends Service {
                         PhoneAccessibilityService.releaseScreenHold();
                         PhoneAccessibilityService.clearScreenshotsNow();
                         // Its clock stands still while the phone sleeps: it would be there when the owner is back.
-                        PhoneAccessibilityService.hideOverlayNow();
+                        PhoneAccessibilityService.displayWentOffNow();
                         return;
                     }
                     refreshPowerAndDataState(context);
@@ -339,6 +344,7 @@ public class BridgeService extends Service {
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_SCREEN_OFF);
             filter.addAction(Intent.ACTION_SCREEN_ON);
+            filter.addAction(Intent.ACTION_USER_PRESENT);
             filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
             filter.addAction(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED);
             if (Build.VERSION.SDK_INT >= 33) {

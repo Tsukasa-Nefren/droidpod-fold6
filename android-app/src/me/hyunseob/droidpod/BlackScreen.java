@@ -24,12 +24,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
-/** A single owner-started session. Never holds or wakes the display. Android 13+. */
+/** A single session, which the owner or, where the owner allows it, an agent started. Never holds or wakes the display. Android 13+. */
 final class BlackScreen extends FrameLayout {
     private static final long STEP_MS = 30_000;
     private static final long PASS_MS = 500;
     private static final long HANG_MS = 5000;
     private final PhoneAccessibilityService service;
+    /** An agent started it, and so agents may end it. */
+    final boolean byAgent;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final LinearLayout label;
     private final TextView status;
@@ -44,9 +46,10 @@ final class BlackScreen extends FrameLayout {
     private volatile boolean removed;
     private final AudioManager.OnModeChangedListener audioMode = this::onAudioMode;
 
-    BlackScreen(PhoneAccessibilityService service) {
+    BlackScreen(PhoneAccessibilityService service, boolean byAgent) {
         super(service);
         this.service = service;
+        this.byAgent = byAgent;
         setBackgroundColor(Color.BLACK);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         label = new LinearLayout(service);

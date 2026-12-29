@@ -117,7 +117,6 @@ public class WindowNamesTest {
         a.service.guardScreen(true);
         shadowOf(w).setRoot(null);
         shadowOf(a.service).setWindows(Collections.singletonList(w));
-        assertTrue("before anything looked at the windows", a.service.isProtectedListed());
         refuses(a, "blocked_app");
     }
 
