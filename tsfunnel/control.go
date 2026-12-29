@@ -92,7 +92,7 @@ func (a *App) syncPause(paused bool, epoch *int64) bool {
 		a.cancelRunsLocked("", errScriptPaused)
 		a.take.interrupt()
 		a.mu.Lock()
-		clear(a.passkeyFlows)
+		a.forgetPasskeyFlowsLocked()
 		a.mu.Unlock()
 	}
 	if !changed {
@@ -189,7 +189,7 @@ func (a *App) revokeAll() (clients, tokens int, err error) {
 	// them go too: after Revoke All nothing issued before it works remotely.
 	a.state.OwnerSessions = make(map[string]OwnerSessionRecord)
 	clear(a.approvals)
-	a.passkeyFlows = nil
+	a.forgetPasskeyFlowsLocked()
 	a.state.Passkeys = nil
 	err = a.saveStateLocked()
 	a.mu.Unlock()

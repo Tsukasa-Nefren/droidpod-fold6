@@ -26,9 +26,11 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   The server accepts up to 256 open connections. In both network modes each HTTP/2
   connection can carry up to eight concurrent streams. Across both protocols the server runs at most 256
   request handlers at once. Idle connections close after 2 minutes, and when all places are taken the one idle
-  for longest makes room for a new connection. The server imposes no overall time
-  limit on the MCP event stream or running tool calls. At most 64 event streams (`GET /mcp`) stay open at
-  once, and at most four of them on one connection; further ones are answered `405`, so streams nobody
+  for longest makes room for a new connection. When no place is free and none is idle, an answer of which its
+  client has read nothing for 10 seconds is given up, the one stuck for longest first. While there is room, a
+  client may read as slowly as it likes, and a running tool call never makes room. The server imposes no
+  overall time limit on the MCP event stream or running tool calls. At most 64 event streams (`GET /mcp`) stay
+  open at once, and at most four of them on one connection; further ones are answered `405`, so streams nobody
   closed cannot keep commands out.
 - **Scopes are enforced.** A client asks for `phone:read`, `phone:control` or both, and the consent page says
   in words what it will be able to do. A token approved for `phone:read` alone can read the screen, apps and
@@ -123,8 +125,11 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   take over an unlocked phone from a separate browser. A remembered owner
   session grants this ability too. Signing in directly on `/take` with a pairing
   code or passkey starts a 30-day owner session for both Take Control and script
-  approvals. Using it does not extend the expiry. The viewer can see the pairing code, change
-  settings in DroidPod, and use apps and notifications protected from agents.
+  approvals. Using it does not extend the expiry. Anyone can ask for a passkey
+  challenge, so the server keeps none until it is used: the browser hands it
+  back sealed, and it is good for one sign-in within two minutes.
+  The viewer can see the pairing code, change settings
+  in DroidPod, and use apps and notifications protected from agents.
   Android still enforces the lock screen, capture consent and secure windows.
   Only the active viewer receives private frames. Agent reads, inputs, scripts
   and notification webhooks stay blocked until manual return or a verified

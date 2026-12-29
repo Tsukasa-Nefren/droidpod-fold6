@@ -78,7 +78,9 @@ type App struct {
 	takeSTUN        string
 	takeTailnetOnly bool
 	takeStatus      func(context.Context) (*ipnstate.Status, error)
-	passkeyFlows    map[string]passkeyFlow
+	passkeyFlows    map[string]passkeyFlow // registrations under way
+	passkeyKey      []byte                 // seals the sign-ins under way
+	passkeyUsed     map[string]time.Time   // challenges of recent sign-ins
 	mu              sync.Mutex
 	statePath       string
 	state           PersistedState

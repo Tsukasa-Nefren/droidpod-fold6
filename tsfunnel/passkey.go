@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"mime"
 	"net/http"
@@ -15,7 +18,9 @@ import (
 )
 
 const (
-	passkeyTTL      = 2 * time.Minute
+	passkeyTTL = 2 * time.Minute
+	// maxPasskeyFlows bounds what is kept in memory: the registrations under
+	// way, and the sign-ins that have succeeded in the last passkeyTTL.
 	maxPasskeyFlows = 64
 	maxPasskeys     = 10
 )
@@ -39,6 +44,67 @@ type passkeyFlow struct {
 	data         wa.SessionData
 	expires      time.Time
 	generation   uint64
+}
+
+// Anyone can ask for a sign-in, so nothing is kept for one until it succeeds:
+// a place in memory for each would let strangers push out the owner's. The
+// flow the browser hands back is the challenge itself, sealed with passkeyKey.
+type passkeyLogin struct {
+	Data       wa.SessionData
+	Expires    time.Time
+	Generation uint64
+}
+
+func (a *App) passkeyMACLocked(body string) string {
+	m := hmac.New(sha256.New, a.passkeyKey)
+	m.Write([]byte(body))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func (a *App) sealPasskeyLoginLocked(f passkeyFlow) string {
+	if a.passkeyKey == nil {
+		a.passkeyKey = make([]byte, 32)
+		_, _ = rand.Read(a.passkeyKey)
+	}
+	raw, _ := json.Marshal(passkeyLogin{f.data, f.expires, f.generation})
+	body := base64.RawURLEncoding.EncodeToString(raw)
+	return body + "." + a.passkeyMACLocked(body)
+}
+
+func (a *App) openPasskeyLoginLocked(sealed string) (passkeyFlow, bool) {
+	body, mac, _ := strings.Cut(sealed, ".")
+	if a.passkeyKey == nil || !hmac.Equal([]byte(mac), []byte(a.passkeyMACLocked(body))) {
+		return passkeyFlow{}, false
+	}
+	var l passkeyLogin
+	raw, err := base64.RawURLEncoding.DecodeString(body)
+	if err != nil || json.Unmarshal(raw, &l) != nil {
+		return passkeyFlow{}, false
+	}
+	return passkeyFlow{data: l.Data, expires: l.Expires, generation: l.Generation}, true
+}
+
+// usePasskeyLoginLocked lets a verified sign-in through once. Only the owner's
+// passkey gets this far, so no stranger can fill the list.
+func (a *App) usePasskeyLoginLocked(f passkeyFlow) bool {
+	for challenge, expires := range a.passkeyUsed {
+		if !a.now().Before(expires) {
+			delete(a.passkeyUsed, challenge)
+		}
+	}
+	if _, used := a.passkeyUsed[f.data.Challenge]; used || len(a.passkeyUsed) >= maxPasskeyFlows {
+		return false
+	}
+	if a.passkeyUsed == nil {
+		a.passkeyUsed = make(map[string]time.Time)
+	}
+	a.passkeyUsed[f.data.Challenge] = f.expires
+	return true
+}
+
+// forgetPasskeyFlowsLocked ends every registration and sign-in under way.
+func (a *App) forgetPasskeyFlowsLocked() {
+	a.passkeyFlows, a.passkeyUsed, a.passkeyKey = nil, nil, nil
 }
 
 type passkeyRequest struct {
@@ -168,36 +234,39 @@ func (a *App) beginPasskey(w http.ResponseWriter, rp *wa.WebAuthn, session strin
 		passkeyError(w, 401, "unauthorized")
 		return
 	}
-	if a.passkeyFlows == nil {
-		a.passkeyFlows = make(map[string]passkeyFlow)
-	}
-	// Bound unauthenticated begins without allowing them to evict an
-	// enrollment already in progress on the owner's personal browser.
-	var oldest string
-	for k, f := range a.passkeyFlows {
-		if !now.Before(f.expires) || (session != "" && f.ownerSession == session) {
-			delete(a.passkeyFlows, k)
-		} else if f.ownerSession == "" && (oldest == "" || f.expires.Before(a.passkeyFlows[oldest].expires)) {
-			oldest = k
+	flow := passkeyFlow{session, *data, now.Add(passkeyTTL), gen}
+	if session == "" {
+		id = a.sealPasskeyLoginLocked(flow)
+	} else {
+		if a.passkeyFlows == nil {
+			a.passkeyFlows = make(map[string]passkeyFlow)
 		}
-	}
-	if len(a.passkeyFlows) >= maxPasskeyFlows {
-		if oldest == "" {
+		for k, f := range a.passkeyFlows {
+			if !now.Before(f.expires) || f.ownerSession == session {
+				delete(a.passkeyFlows, k)
+			}
+		}
+		if len(a.passkeyFlows) >= maxPasskeyFlows {
 			a.mu.Unlock()
 			passkeyError(w, 429, "too_many_requests")
 			return
 		}
-		delete(a.passkeyFlows, oldest)
+		a.passkeyFlows[id] = flow
 	}
-	a.passkeyFlows[id] = passkeyFlow{session, *data, now.Add(passkeyTTL), gen}
 	a.mu.Unlock()
 	_ = json.NewEncoder(w).Encode(map[string]any{"flow": id, "publicKey": options})
 }
 
 func (a *App) finishPasskey(w http.ResponseWriter, r *http.Request, rp *wa.WebAuthn, session string, req passkeyRequest) {
 	a.mu.Lock()
-	flow, ok := a.passkeyFlows[req.Flow]
-	delete(a.passkeyFlows, req.Flow)
+	var flow passkeyFlow
+	var ok bool
+	if session == "" {
+		flow, ok = a.openPasskeyLoginLocked(req.Flow)
+	} else {
+		flow, ok = a.passkeyFlows[req.Flow]
+		delete(a.passkeyFlows, req.Flow)
+	}
 	owner := a.state.Passkeys
 	a.mu.Unlock()
 	if !ok || flow.ownerSession != session || !a.now().Before(flow.expires) || flow.generation != a.authGen.Load() || flow.data.RelyingPartyID != rp.Config.RPID {
@@ -216,7 +285,7 @@ func (a *App) finishPasskey(w http.ResponseWriter, r *http.Request, rp *wa.WebAu
 	if !a.unlessRevoked(flow.generation, func() {
 		a.mu.Lock()
 		if a.state.Passkeys == owner && !a.isPaused() && a.now().Before(flow.expires) &&
-			(session == "" || a.ownerSessionValidLocked(session)) {
+			(session != "" && a.ownerSessionValidLocked(session) || session == "" && a.usePasskeyLoginLocked(flow)) {
 			a.state.Passkeys = next
 			if a.saveStateLocked() == nil {
 				saved = true

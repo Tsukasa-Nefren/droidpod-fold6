@@ -120,7 +120,7 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body map[string]any
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRegisterBody)).Decode(&body)
+	_ = json.NewDecoder(limitBody(w, r, maxRegisterBody)).Decode(&body)
 	if body == nil {
 		body = map[string]any{}
 	}
