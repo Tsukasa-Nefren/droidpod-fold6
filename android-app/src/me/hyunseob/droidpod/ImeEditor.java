@@ -411,16 +411,29 @@ final class ImeEditor {
         if (!web || !multiline || EditorText.blank(rest)) return;
         // A blank first line looks the same whether it arrived or not: the text can also be on its way.
         int most = EditorText.blank(first) ? 6 : 2;
+        int end = -1;
         try {
             for (int looks = 0; looks < most; looks++) {
                 SystemClock.sleep(SETTLE_MS);
                 Spot n = look(LOOK_LIMIT);
-                if (!n.whole || !n.selected.isEmpty() || !EditorText.same(n.before, s.before + first) || !EditorText.same(n.after, s.after)) return;
+                end = endOfFirst(n, s, first);
+                if (end < 0) return;
+                if (end == n.before.length()) end = -1;
             }
         } catch (BridgeException e) {
             return; // the caller looks whether all of it is there
         }
         try {
+            if (end >= 0) {
+                // Lexical takes back what the browser has made of the line breaks, and the cursor is before the first line again.
+                check.check();
+                input.check();
+                connection.select(end, end);
+                SystemClock.sleep(SETTLE_MS);
+                if (!stands(s.before + first, "", s.after)) {
+                    throw BridgeException.unknown("ime_unverified", "The cursor does not go behind the first line. Read the screen before you type again.");
+                }
+            }
             String before = s.before + first;
             boolean started = false;
             for (String line : rest.substring(1).split("\n", -1)) {
@@ -439,16 +452,39 @@ final class ImeEditor {
         }
     }
 
+    /**
+     * Where first ends in an editor that has taken only this line of a text, or -1 when it holds anything else. The cursor can be
+     * behind the line, or still where the text was typed.
+     *
+     * @param s right before the text was typed
+     */
+    private static int endOfFirst(Spot n, Spot s, String first) {
+        String all = n.before + n.after;
+        if (!n.whole || !n.selected.isEmpty() || !EditorText.same(all, s.before + first + s.after)) return -1;
+        if (EditorText.same(n.before, s.before + first)) return n.before.length();
+        // What follows is as it was, but for the line break that an editor needs at the end.
+        int end = all.length() - s.after.length();
+        boolean word = !Character.isWhitespace(first.charAt(first.length() - 1));
+        while (word && end > n.before.length() && Character.isWhitespace(all.charAt(end - 1))) end--;
+        return EditorText.same(n.before, s.before) && end > n.before.length() && EditorText.same(all.substring(0, end), s.before + first)
+                ? end : -1;
+    }
+
     /** Waits a moment until before stands before the cursor and after behind it, with line, unless it is blank, in a line of its own. */
     private void requireLine(String before, String line, String after) throws BridgeException {
+        if (stands(before, line, after)) return;
+        throw BridgeException.unknown("ime_unverified", "The page has done something else with a line break, such as sending what was there."
+                + " Read the screen before you type again.");
+    }
+
+    private boolean stands(String before, String line, String after) throws BridgeException {
         for (int tries = 0; tries < 6; tries++) {
             if (tries > 0) SystemClock.sleep(60);
             Spot n = look(LOOK_LIMIT);
             if (n.whole && n.selected.isEmpty() && EditorText.same(n.before, before) && EditorText.same(n.after, after)
-                    && (EditorText.blank(line) || EditorText.same(n.before.substring(n.before.lastIndexOf('\n') + 1), line))) return;
+                    && (EditorText.blank(line) || EditorText.same(n.before.substring(n.before.lastIndexOf('\n') + 1), line))) return true;
         }
-        throw BridgeException.unknown("ime_unverified", "The page has done something else with a line break, such as sending what was there."
-                + " Read the screen before you type again.");
+        return false;
     }
 
     /**
