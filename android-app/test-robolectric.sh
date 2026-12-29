@@ -13,6 +13,8 @@
 #   JAVA_HOME                         JDK 17 or newer
 #   GOLDEN_UPDATE=1                   record what the app does now as the
 #                                     expected output (test-robolectric/golden)
+#   TEST_JOBS                         how many tests run side by side; 1 runs
+#                                     them one after the other
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -139,9 +141,30 @@ CLASSES="$(cd "$TESTS/src" && find . -name "*Test.java" | sed -e 's|^\./||' -e '
 # without it here too, app code that relies on it fails these tests.
 UPDATE=false
 [ "${GOLDEN_UPDATE:-}" = "1" ] && UPDATE=true
+# Most tests wait in real time, as the phone does, and leave the processor idle.
+# So several Java processes share them, each with the next few tests of a class.
+# With too many the processor is busy after all, and tests that look at the time
+# fail: two for each processor, and one for each 1.3 GB of free memory.
+if [ -z "${TEST_JOBS:-}" ]; then
+  if [ "$(uname -s)" = "Darwin" ]; then
+    CPUS="$(sysctl -n hw.ncpu)" MEMORY_MB="$(($(sysctl -n hw.memsize) / 1048576))"
+  else
+    CPUS="$(nproc)" MEMORY_MB="$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)"
+  fi
+  TEST_JOBS=$((CPUS * 2)) BY_MEMORY=$((MEMORY_MB / 1300))
+  [ "$TEST_JOBS" -le "$BY_MEMORY" ] || TEST_JOBS="$BY_MEMORY"
+  [ "$TEST_JOBS" -ge 1 ] || TEST_JOBS=1
+fi
+[ "$UPDATE" = true ] && TEST_JOBS=1
+RUN="$OUT/run"
+rm -rf "$RUN"
+mkdir -p "$RUN"
+echo "      with $TEST_JOBS Java processes; TEST_JOBS sets another number."
+# No test runs long enough to earn back what Java's second compiler costs: with it
+# the tests take nearly twice the processor time.
 # shellcheck disable=SC2086
-java -Dfile.encoding=UTF-8 \
+java -Xmx640m -XX:TieredStopAtLevel=1 -Dfile.encoding=UTF-8 \
   -Dgolden.dir="$TESTS/golden" -Dgolden.update="$UPDATE" -Dcontract.dir="$DIR/../contract" \
   -Ddroidpod.res.dir="$OUT/not-on-a-phone" \
   -cp "$OUT/config:$TESTS/resources:$OUT/test-classes:$OUT/classes:$OUT/lib/*:$ANDROID_JAR" \
-  org.junit.runner.JUnitCore $CLASSES
+  me.hyunseob.droidpod.RunTests "$TEST_JOBS" "$RUN" $CLASSES

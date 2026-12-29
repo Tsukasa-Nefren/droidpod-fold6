@@ -130,6 +130,12 @@ From the repository root, run `./android-app/test.sh` for JVM and local link tes
 Run `./android-app/test-robolectric.sh` for the activity and service tests. The second
 command also requires Maven and the Android build prerequisites below.
 
+Most of the time goes into waiting, as on a phone, so several Java processes run the activity and service tests side by
+side. `TEST_JOBS=2 ./android-app/test-robolectric.sh` sets how many; without it the processors and the free memory
+decide. Tests that look at the time can fail while something else keeps the computer busy. Up to five that failed run once
+more at the end, on their own, and `PASSED ONLY ON ITS OWN` names those that passed then. Failures, the time of each
+test (`results-*.tsv`) and the output of each process are in `android-app/build/robolectric/run`.
+
 ### Checking AMOLED black screen on a phone
 
 Test on Android 13 or 14 and on 15 or later: from 15 on a layer on the display itself covers the phone, before that only

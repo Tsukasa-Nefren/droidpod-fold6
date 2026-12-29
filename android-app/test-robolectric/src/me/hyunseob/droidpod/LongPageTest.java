@@ -78,9 +78,10 @@ public class LongPageTest {
         }
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
         ticking = true;
+        Thread app = Thread.currentThread();
         ticker = new Thread(() -> {
             while (ticking) {
-                ShadowSystemClock.advanceBy(Duration.ofMillis(4));
+                ShadowSystemClock.advanceBy(TestClock.step(app, 4, 1));
                 hear();
                 try {
                     Thread.sleep(1);

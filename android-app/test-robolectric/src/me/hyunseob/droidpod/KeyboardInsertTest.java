@@ -161,11 +161,12 @@ public class KeyboardInsertTest {
     }
 
     private JSONObject call(String action, String params) throws Exception {
+        Thread app = Thread.currentThread();
         Thread clock = new Thread(() -> {
             try {
                 while (!Thread.currentThread().isInterrupted()) {
                     Thread.sleep(5);
-                    ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(25));
+                    ShadowSystemClock.advanceBy(TestClock.step(app, 25, 5));
                 }
             } catch (InterruptedException done) {
                 Thread.currentThread().interrupt();

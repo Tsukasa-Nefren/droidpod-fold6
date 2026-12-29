@@ -1,7 +1,7 @@
 == nothing listens on the control port
 > revoke c1
-  throws: LinkException: local peer did not answer: Connection refused
+  throws: LinkException: local peer unreachable: Connection refused
 > revoke everyone
-  throws: LinkException: local peer did not answer: Connection refused
+  throws: LinkException: local peer unreachable: Connection refused
 > unlock pairing
-  throws: LinkException: local peer did not answer: Connection refused
+  throws: LinkException: local peer unreachable: Connection refused

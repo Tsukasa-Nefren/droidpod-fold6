@@ -55,12 +55,14 @@ public class BridgeSupervisorTest {
     private final TimeZone zone = TimeZone.getDefault();
 
     @After
-    public void zoneBack() {
+    public void zoneBack() throws Exception {
         TimeZone.setDefault(zone);
+        OnlyOne.give();
     }
 
     @Before
     public void freshInstall() throws Exception {
+        OnlyOne.take();
         TestApp.reset();
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Seoul"));
         for (File dir : new File[] {LIB, RUN}) {

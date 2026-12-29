@@ -44,9 +44,10 @@ public class ReadListLoopTest {
         // The service waits for screens to settle on the uptime clock, which
         // Robolectric only moves when told to: move it along in the background.
         ticking = true;
+        Thread app = Thread.currentThread();
         ticker = new Thread(() -> {
             while (ticking) {
-                ShadowSystemClock.advanceBy(Duration.ofMillis(25));
+                ShadowSystemClock.advanceBy(TestClock.step(app, 25, 1));
                 try {
                     Thread.sleep(1);
                 } catch (InterruptedException e) {

@@ -8,6 +8,7 @@ import android.app.AlertDialog;
 import android.os.SystemClock;
 import java.util.Arrays;
 import java.util.Collections;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -25,10 +26,17 @@ public class HomeScreenTest {
     private static final String STATUS_NO_CLIENTS = "{\"paused\":false,\"client_count\":0,\"clients\":[]}";
 
     @Before
-    public void installedAndSetUp() {
+    public void installedAndSetUp() throws Exception {
+        // What a request ends with also depends on whether anything listens on tsfunnel's port.
+        OnlyOne.take();
         TestApp.reset();
         TestApp.allow(true, true, true, true);
         TestApp.prefs().edit().putBoolean(Prefs.KEY_SETUP_COMPLETED, true).commit();
+    }
+
+    @After
+    public void portBack() throws Exception {
+        OnlyOne.give();
     }
 
     private static void live() {

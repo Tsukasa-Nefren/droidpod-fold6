@@ -36,9 +36,10 @@ public class RowOrderTest {
         A11y.reset();
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
         ticking = true;
+        Thread app = Thread.currentThread();
         ticker = new Thread(() -> {
             while (ticking) {
-                ShadowSystemClock.advanceBy(Duration.ofMillis(25));
+                ShadowSystemClock.advanceBy(TestClock.step(app, 25, 1));
                 try {
                     Thread.sleep(1);
                 } catch (InterruptedException e) {

@@ -109,6 +109,8 @@ final class TestApp {
         LegacyScreenCapture.setBackendForTest(null);
         ReflectionHelpers.setStaticField(BridgeService.class, "lastAlertKey", null);
         ReflectionHelpers.setStaticField(BridgeService.class, "instance", null);
+        // Nor has tsfunnel proved anything to the app yet: what a failed request says depends on that.
+        ReflectionHelpers.<java.util.Map<?, ?>>getField(BridgeService.localLink, "peers").clear();
         ReflectionHelpers.setStaticField(ControlClient.class, "webhookLastAt", -1L);
         InputLocks locks = ReflectionHelpers.getStaticField(RpcDispatcher.class, "inputLocks");
         locks.clear();

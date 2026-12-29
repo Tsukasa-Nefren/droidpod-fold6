@@ -112,8 +112,8 @@ public class ShadeRowsTest {
     private JSONObject call(String action, String params) throws Exception {
         FutureTask<JSONObject> task = new FutureTask<>(() -> rpc.dispatch(action,
                 new JSONObject(params), SystemClock.uptimeMillis() + 8000, "test", 0));
+        int done = gestures(); // before the call can have sent one
         new Thread(task).start();
-        int done = gestures();
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         while (!task.isDone() && System.nanoTime() < end) {
             List<GestureDispatch> all = shadowOf(a.service).getGesturesDispatched();

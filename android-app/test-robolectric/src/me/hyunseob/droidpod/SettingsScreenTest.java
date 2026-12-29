@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -15,7 +16,9 @@ public class SettingsScreenTest {
     private static final int WEBHOOK_APPS = 3;
 
     @Before
-    public void installedSetUpAndLive() {
+    public void installedSetUpAndLive() throws Exception {
+        // What a request ends with also depends on whether anything listens on tsfunnel's port.
+        OnlyOne.take();
         TestApp.reset();
         TestApp.allow(true, true, true, true);
         TestApp.prefs().edit().putBoolean(Prefs.KEY_SETUP_COMPLETED, true).commit();
@@ -25,6 +28,11 @@ public class SettingsScreenTest {
             e.lastStatus = "Serving MCP over Tailscale Funnel.";
             e.clientCount = 0;
         });
+    }
+
+    @After
+    public void portBack() throws Exception {
+        OnlyOne.give();
     }
 
     @Test

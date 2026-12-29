@@ -32,7 +32,14 @@ final class FakeTsfunnel implements AutoCloseable {
     static volatile FakeTsfunnel current;
 
     FakeTsfunnel() throws IOException {
-        server = new ServerSocket(CONTROL_PORT, 16, InetAddress.getByName("127.0.0.1"));
+        OnlyOne.take();
+        ServerSocket socket = null;
+        try {
+            socket = new ServerSocket(CONTROL_PORT, 16, InetAddress.getByName("127.0.0.1"));
+        } finally {
+            if (socket == null) OnlyOne.give();
+        }
+        server = socket;
         listener = new Thread(() -> {
             while (!closed) {
                 try {
@@ -149,6 +156,7 @@ final class FakeTsfunnel implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
+        if (closed) return;
         closed = true;
         if (current == this) current = null;
         release();
@@ -159,5 +167,6 @@ final class FakeTsfunnel implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        OnlyOne.give();
     }
 }

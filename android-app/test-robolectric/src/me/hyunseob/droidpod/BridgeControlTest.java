@@ -4,6 +4,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
 import org.json.JSONObject;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -19,9 +20,16 @@ public class BridgeControlTest {
             + "\"key_expired\":false,\"key_expiry_at\":0,\"key_expiring_soon\":false}";
 
     @Before
-    public void freshInstall() {
+    public void freshInstall() throws Exception {
+        // What a request ends with also depends on whether anything listens on tsfunnel's port.
+        OnlyOne.take();
         TestApp.reset();
         TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.x8bit.bitwarden").commit();
+    }
+
+    @After
+    public void portBack() throws Exception {
+        OnlyOne.give();
     }
 
     private static void poll(Transcript log, FakeTsfunnel tsfunnel, String what, String statusJson) {

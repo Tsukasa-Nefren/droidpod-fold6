@@ -978,7 +978,8 @@ public class WindowTargetTest {
             String summary = log.getJSONObject(log.length() - 1).getString("summary");
             if (c[1] != null) assertEquals(c[1], summary);
             else assertTrue(summary, summary.startsWith("set 6 chars desc=\"Post Post") && summary.length() < 80);
-            assertFalse(log.toString(), log.toString().contains("411"));
+            // Not the whole log: a time in it can have these digits.
+            for (int i = 0; i < log.length(); i++) assertFalse(log.toString(), log.getJSONObject(i).getString("summary").contains("411"));
         }
     }
 
