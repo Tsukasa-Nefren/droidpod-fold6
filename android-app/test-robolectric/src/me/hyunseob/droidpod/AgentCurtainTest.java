@@ -4,11 +4,18 @@ import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.KeyguardManager;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityEvent;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.FutureTask;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -244,6 +251,132 @@ public class AgentCurtainTest {
         }
         assertNull(service.blackScreen);
         assertTrue(service.coverForAgent(service.curtainEnds()));
+    }
+
+    /** A call that is under way while the owner acts on the main thread, which gets to the call only after that. */
+    private JSONObject duringACall(Runnable owner) throws Exception {
+        FutureTask<JSONObject> call = new FutureTask<>(() -> new RpcDispatcher(service).dispatch("black_screen",
+                new JSONObject().put("action", "on"), SystemClock.uptimeMillis() + 5000, "Agent", 0));
+        Thread rpc = new Thread(call);
+        rpc.start();
+        // It waits for the main thread then.
+        for (int i = 0; i < 500 && rpc.getState() != Thread.State.TIMED_WAITING; i++) Thread.sleep(10);
+        owner.run();
+        while (!call.isDone()) {
+            idle();
+            Thread.sleep(5);
+        }
+        return call.get();
+    }
+
+    private void doubleTap() {
+        BlackScreen screen = service.blackScreen;
+        long now = SystemClock.uptimeMillis();
+        for (long at : new long[] {now, now + 150}) {
+            for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                MotionEvent e = MotionEvent.obtain(at, at + action * 20, action, 100, 120, 1, 1, 0, 1, 1, 3, 0);
+                screen.onTouchEvent(e);
+                e.recycle();
+            }
+        }
+        assertNull("the double tap uncovers the phone", service.blackScreen);
+    }
+
+    /** The owner uncovers the phone while an agent's call to cover it is on its way: the phone stays uncovered. */
+    @Test public void aStartFromBeforeTheOwnerUncoveredThePhoneCoversNothing() throws Exception {
+        Prefs.setAgentBlackScreen(service, true);
+        AudioManager audio = service.getSystemService(AudioManager.class);
+        Map<String, Runnable> ends = new LinkedHashMap<>();
+        ends.put("double tap", this::doubleTap);
+        ends.put("call", () -> {
+            audio.setMode(AudioManager.MODE_RINGTONE);
+            idle();
+            audio.setMode(AudioManager.MODE_NORMAL); // hung up at once
+        });
+        for (Map.Entry<String, Runnable> end : ends.entrySet()) {
+            for (boolean byAgent : new boolean[] {true, false}) {
+                String what = end.getKey() + ", by agent " + byAgent;
+                if (byAgent) answered(turn("on"), "on", true, "agent");
+                else assertTrue(service.startBlackScreen());
+                JSONObject reply = duringACall(end.getValue());
+                assertNull(what + ": " + reply, service.blackScreen);
+                if (end.getKey().equals("call")) continue; // the call of the agent came first and found one there
+                refused("black_screen_failed", reply);
+                assertTrue(what + ": no retry, " + reply, reply.getString("hint").contains("unless the user asks"));
+            }
+        }
+    }
+
+    /** Whoever answers the phone, or stops an alarm, has to see it. */
+    @Test public void itDoesNotCoverACallOrAnAlarmThatRings() throws Exception {
+        Prefs.setAgentBlackScreen(service, true);
+        AudioManager audio = service.getSystemService(AudioManager.class);
+        for (int mode : new int[] {AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL}) {
+            audio.setMode(mode);
+            JSONObject reply = turn("on");
+            assertNull("mode " + mode + ": " + reply, service.blackScreen);
+            refused("black_screen_failed", reply);
+        }
+        audio.setMode(AudioManager.MODE_NORMAL);
+        for (int usage : new int[] {AudioAttributes.USAGE_ALARM, AudioAttributes.USAGE_NOTIFICATION_RINGTONE}) {
+            sounds(usage);
+            JSONObject reply = turn("on");
+            assertNull("usage " + usage + ": " + reply, service.blackScreen);
+            refused("black_screen_failed", reply);
+        }
+        sounds(AudioAttributes.USAGE_MEDIA);
+        answered(turn("on"), "on", true, "agent");
+    }
+
+    /** The clock can show its alarm in another way than the notification DroidPod looks for. */
+    @Test public void itDoesNotComeBackOverAnAlarmThatRings() throws Exception {
+        assertTrue(service.startBlackScreen());
+        display(false);
+        sounds(AudioAttributes.USAGE_ALARM);
+        display(true);
+        assertNull(service.blackScreen);
+        sounds();
+        display(false);
+        display(true);
+        assertNull("that ended it for good", service.blackScreen);
+        assertTrue(service.startBlackScreen());
+        display(false);
+        sounds(AudioAttributes.USAGE_MEDIA);
+        display(true);
+        assertNotNull(service.blackScreen);
+    }
+
+    private void sounds(int... usages) {
+        List<AudioAttributes> all = new ArrayList<>();
+        for (int usage : usages) all.add(new AudioAttributes.Builder().setUsage(usage).build());
+        shadowOf(service.getSystemService(AudioManager.class)).setActivePlaybackConfigurationsFor(all);
+    }
+
+    /** The request was there already when the owner took all access away or paused, but its work begins only after that. */
+    @Test public void aRequestFromBeforeTheOwnerEndedEverythingCoversNothing() throws Exception {
+        Prefs.setAgentBlackScreen(service, true);
+        JSONObject[] reply = new JSONObject[1];
+        Runnable request = InputPauseGuard.atArrival(service, () -> {
+            try {
+                reply[0] = turn("on");
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
+        PhoneAccessibilityService.hideOverlayNow(); // what Revoke All calls
+        request.run();
+        assertNull("" + reply[0], service.blackScreen);
+        refused("black_screen_failed", reply[0]);
+    }
+
+    /** A call ends while the display is off, but its word of that reaches the main thread when it is on again. */
+    @Test public void lateWordOfTheSleepDoesNotEndIt() throws Exception {
+        assertTrue(service.startBlackScreen());
+        Thread rpc = new Thread(service::displayWentOff);
+        rpc.start();
+        rpc.join();
+        idle();
+        assertNotNull("the display is on", service.blackScreen);
     }
 
     @Test @Config(sdk = 32) public void olderPhonesSayThatTheyHaveNone() throws Exception {

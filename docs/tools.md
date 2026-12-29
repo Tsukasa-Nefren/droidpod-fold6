@@ -535,6 +535,8 @@ screen**. The switch is off by default and can be changed only there: `phone_sta
 - `off` ends what any agent has started. One that the owner started answers `black_screen_by_user` and stays.
 - `on` while the phone is covered changes nothing (`changed: false`): the owner's stays the owner's.
 - While the switch is off, both answer `black_screen_agents_off`. Turning it off ends what an agent has started.
+- `on` answers `black_screen_failed` while a call, an alarm or a timer rings, and when the user uncovered the phone while the
+  call was under way.
 - `on` is refused where agents may not work: `blocked_app`, `protected_ui`, `device_locked`, `screen_off`, `paused`. Before
   Android 13 both are `unsupported`.
 - It takes the whole screen like other input, so it is `busy` while another client works.

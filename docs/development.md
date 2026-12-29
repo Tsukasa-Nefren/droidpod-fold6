@@ -158,7 +158,9 @@ catch brief flashes.
    All** while the display is off: then it must stay away.
 8. Open a protected app while it is on, alone and as one half of a split screen. The phone must stay black, and
    `phone_get_tree`, `phone_screenshot` and `phone_click` must answer `blocked_app`.
-9. Call `phone_black_screen` with the switch off, then with it on. End the owner's with it: it must answer
+9. While a call, an alarm and a timer ring, call `phone_black_screen` with `on`: it must answer `black_screen_failed` and
+   leave the phone as it is.
+10. Call `phone_black_screen` with the switch off, then with it on. End the owner's with it: it must answer
    `black_screen_by_user`, also after the display was off and on again.
 
 ## Build from source

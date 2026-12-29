@@ -234,8 +234,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * like {@link #blackScreen}, and it is nowhere but in memory: nothing comes back once Android has started the service anew.
      */
     private volatile BlackScreen asleep;
-    /** So often every black screen was ended for good: what an agent asked for before that is off. */
-    private final AtomicInteger curtainEnds = new AtomicInteger();
+    /** So often a black screen was ended for good, or would have been: what an agent asked for before that is off. */
+    private static final AtomicInteger curtainEnds = new AtomicInteger();
 
     /** The owner's own start, from MainActivity alone. */
     boolean startBlackScreen() {
@@ -321,14 +321,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return LockScreen.isShowing(this) || LockScreen.needsCredential(this);
     }
 
-    int curtainEnds() {
+    static int curtainEnds() {
         return curtainEnds.get();
     }
 
     /**
      * An agent's start, on the main thread.
      *
-     * @param ends what {@link #curtainEnds} said when the call came in
+     * @param ends what {@link #curtainEnds} said when the request came in
      * @return false when one is there already, whoever started it
      */
     boolean coverForAgent(int ends) throws BridgeException {
@@ -336,7 +336,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!Prefs.agentBlackScreenEnabled(this)) throw AgentCurtain.agentsOff();
         if (!isScreenOn()) throw BridgeException.notSent("screen_off", "The screen is off.");
         if (isLockUp()) throw LockScreen.refusal(this);
-        if (ends != curtainEnds.get()) throw AgentCurtain.failed("It was ended on the phone at the same moment.");
+        if (ends != curtainEnds.get()) throw AgentCurtain.failed("It was ended on the phone at the same moment.")
+                .put("hint", "Do not turn it on again unless the user asks for it.");
+        if (BlackScreen.rings(getSystemService(AudioManager.class))) {
+            asleep = null;
+            throw AgentCurtain.failed("A call or an alarm is on the phone.")
+                    .put("hint", "The user has to see it. Go on without the black screen, or turn it on when that is over.");
+        }
         // One that is about to come back stays whose it was.
         bringBlackScreenBack();
         if (blackScreen != null) return false;
@@ -379,6 +385,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (screen != blackScreen) return; // ended for good by now
             closeBlackScreen(screen, false);
             asleep = screen;
+            // This can come late, with the display on again already: nothing else would tell of it.
+            bringBlackScreenBack();
         });
     }
 
@@ -395,10 +403,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     void bringBlackScreenBack() {
         BlackScreen was = asleep;
         if (was == null || !isScreenOn() || !canCover()) return;
-        int mode = getSystemService(AudioManager.class).getMode();
-        if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL
-                || was.byAgent && !Prefs.agentBlackScreenEnabled(this)) {
-            asleep = null; // whoever answers the phone has to see it
+        if (BlackScreen.rings(getSystemService(AudioManager.class)) || was.byAgent && !Prefs.agentBlackScreenEnabled(this)) {
+            asleep = null; // whoever answers the phone, or stops an alarm, has to see it
             return;
         }
         cover(was.byAgent);
@@ -417,6 +423,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** Ends this one for good. */
     void dismissBlackScreen(BlackScreen screen) {
         closeBlackScreen(screen, false);
+    }
+
+    /** The owner has uncovered the phone with a double tap, or has to see it because of a call: that ends this one for good. */
+    void uncover(BlackScreen screen) {
+        if (screen == blackScreen) endBlackScreens(true);
     }
 
     /** Ends whichever there is for good, also one that would come back with the display. */

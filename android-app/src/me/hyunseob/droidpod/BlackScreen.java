@@ -4,7 +4,9 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Region;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -66,7 +68,7 @@ final class BlackScreen extends FrameLayout {
         taps = new GestureDetector(service, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public boolean onDoubleTapEvent(MotionEvent e) {
-                if (e.getActionMasked() == MotionEvent.ACTION_UP) service.closeBlackScreen(BlackScreen.this, true);
+                if (e.getActionMasked() == MotionEvent.ACTION_UP) service.uncover(BlackScreen.this);
                 return true;
             }
         });
@@ -200,7 +202,21 @@ final class BlackScreen extends FrameLayout {
 
     /** Somebody who does not know the double tap must be able to answer the phone. */
     private void onAudioMode(int mode) {
-        if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL) service.closeBlackScreen(this, true);
+        if (isCall(mode)) service.uncover(this);
+    }
+
+    private static boolean isCall(int mode) {
+        return mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL;
+    }
+
+    /** Whether a call, an alarm or a timer wants the owner now: none of them may begin under the black. */
+    static boolean rings(AudioManager audio) {
+        if (isCall(audio.getMode())) return true;
+        for (AudioPlaybackConfiguration sound : audio.getActivePlaybackConfigurations()) {
+            int usage = sound.getAudioAttributes().getUsage();
+            if (usage == AudioAttributes.USAGE_ALARM || usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE) return true;
+        }
+        return false;
     }
 
     // Android gives the window its id only here, a frame after show().

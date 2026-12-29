@@ -29,7 +29,8 @@ final class AgentCurtain {
         if (!on && !"off".equals(p.opt("action"))) throw BridgeException.notSent("invalid_args", "action must be on or off.");
         if (Build.VERSION.SDK_INT < 33) throw BridgeException.notSent("unsupported", "The black screen requires Android 13+ (API 33).");
         if (!Prefs.agentBlackScreenEnabled(ax)) throw agentsOff();
-        int ends = ax.curtainEnds();
+        // As it was when the request came in: it can have waited since, and nobody would be left to uncover the phone again.
+        int ends = InputPauseGuard.request(ax).curtainEnds;
         if (on && ax.blackScreen == null) {
             // Over a protected app or DroidPod's own screen the owner is at the phone. Uncovering is always possible.
             ax.guardInput(false);

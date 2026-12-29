@@ -26,6 +26,8 @@ final class InputPauseGuard {
     private static final int COUNTED = 200;
     final long epoch;
     final boolean pausedAtArrival;
+    /** See {@link PhoneAccessibilityService#curtainEnds}. */
+    final int curtainEnds = PhoneAccessibilityService.curtainEnds();
     private boolean attempted;
     /** The window this request may change and the client it is from; -1 and "" for everything. */
     private int window = -1;
