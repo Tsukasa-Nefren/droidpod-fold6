@@ -31,7 +31,7 @@ func roomServerWith(t *testing.T, n int, change func(*http.Server)) (ln *limited
 		t.Fatal(err)
 	}
 	release = make(chan struct{})
-	ln = limitListener(tls.NewListener(raw, funnelTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil })), n)
+	ln = limitListener(tls.NewListener(raw, publicTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil })), n)
 	srv := newPublicServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/wait" {
 			w.WriteHeader(http.StatusOK)

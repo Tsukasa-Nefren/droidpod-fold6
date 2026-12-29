@@ -500,7 +500,7 @@ func TestOnlyTheFunnelProvesTheWayFromOutside(t *testing.T) {
 		if funnel {
 			inner = funnelListener{raw}
 		}
-		public := limitListener(tls.NewListener(inner, funnelTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		public := limitListener(tls.NewListener(inner, publicTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 			return &seed.TLS.Certificates[0], nil
 		})), 2)
 		var serving atomic.Int32
@@ -585,7 +585,7 @@ func TestAFaultOnThePhoneItselfDoesNotRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public := limitListener(tls.NewListener(funnelListener{raw}, funnelTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	public := limitListener(tls.NewListener(funnelListener{raw}, publicTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		return nil, errors.New("no certificate")
 	})), 2)
 	srv := newPublicServer(http.NotFoundHandler())

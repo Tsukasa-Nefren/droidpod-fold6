@@ -154,6 +154,7 @@ public class MainActivity extends Activity {
     private TextView statusDetail;
     private Button statusActionBtn;
     private MainUi.Action statusButtonAction;
+    private Button endTakeControl;
     private LinearLayout warningBanner;
     private TextView warningText;
     private Button warningActionBtn;
@@ -286,6 +287,13 @@ public class MainActivity extends Activity {
         });
 
         contentColumn.addView(buildTopBar());
+        endTakeControl = button(getString(R.string.take_control_end), false);
+        endTakeControl.setOnClickListener(v -> askDanger(new AlertDialog.Builder(this)
+                .setTitle(R.string.take_control_end)
+                .setMessage(R.string.take_control_confirm)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.take_control_release, (dialog, which) -> releaseTakeControl())));
+        contentColumn.addView(endTakeControl, topMargin(12));
 
         setupContainer = buildSetupView();
         homeContainer = buildHomeView();
@@ -1073,6 +1081,7 @@ public class MainActivity extends Activity {
 
     /** Draws what {@link MainUi} worked out. */
     private void render(MainUi ui) {
+        endTakeControl.setVisibility(ui.st.takeBlocked || TakeControl.blocked(this) ? View.VISIBLE : View.GONE);
         setupContainer.setVisibility(ui.showFirstRunSetup ? View.VISIBLE : View.GONE);
         homeContainer.setVisibility(ui.activeTab == TAB_HOME && !ui.showFirstRunSetup ? View.VISIBLE : View.GONE);
         settingsContainer.setVisibility(ui.activeTab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
@@ -2433,6 +2442,22 @@ public class MainActivity extends Activity {
                 updateUi();
             });
         }, "droidpod-pairing-unlock").start();
+    }
+
+    private void releaseTakeControl() {
+        setEnabled(endTakeControl, false);
+        ControlClient.controlPool.execute(() -> {
+            try {
+                ControlClient.endTakeControl();
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, R.string.take_control_error, Toast.LENGTH_LONG).show());
+            }
+            ControlClient.pollControl(this);
+            runOnUiThread(() -> {
+                setEnabled(endTakeControl, true);
+                updateUi();
+            });
+        });
     }
 
     private void confirmRevokeAll() {

@@ -7,8 +7,8 @@ import (
 
 // Give clients the phone-side steps while they can still reach the server.
 // Some clients expose only tool descriptions, including read-only clients.
-const connectionHelp = "If reconnection keeps failing, ask the user to open Settings → Network → Connection diagnostics in DroidPod before restarting. " +
-	"Suggest “Check Public Funnel” if available. They can review the report, tap “Copy diagnostics” and paste what they choose."
+const connectionHelp = "If reconnecting keeps failing, ask the user for Settings → Network → Connection diagnostics in DroidPod before a restart: " +
+	"“Check Public Funnel” if shown, then “Copy diagnostics”, and to paste what they choose."
 
 // mcpInstructions is sent once at initialize; keep it within 150 words. A variable for useAppName.
 var mcpInstructions = "DroidPod drives a real Android phone. " +
@@ -23,13 +23,13 @@ type toolSpec struct {
 	action   string
 	mutating bool
 	screen   screenUse
-	// local tools run in tsfunnel (the script tools) instead of being one
-	// phone action. Their steps are checked one by one, so they are listed
-	// for read-only tokens too.
+	// Local tools run in tsfunnel. Script steps check their own scopes.
+	// An invitation requires control scope but sends no input.
 	local bool
 }
 
 var toolActions = map[string]toolSpec{
+	"phone_request_control":    {"", true, screenNone, true},
 	"phone_status":             {"status", false, screenNone, false},
 	"phone_get_tree":           {"get_tree", false, screenRead, false},
 	"phone_screenshot":         {"screenshot", false, screenRead, false},
@@ -273,6 +273,11 @@ func inputTargetProp() map[string]any {
 }
 
 var mcpTools = []map[string]any{
+	{
+		"name":        "phone_request_control",
+		"description": "Ask the owner to do a step by hand from a browser (Take Control). Give them the url and stop. Once phone_status shows neither take_control nor owner_control, read the screen again.",
+		"inputSchema": schema(nil, map[string]any{}),
+	},
 	{
 		"name":        "phone_status",
 		"description": "Phone & service state (screen/lock/IME/foreground/windows/issues/guard/lease/scripts/last_actions). Check last_actions after `unknown` before retrying. " + connectionHelp,
@@ -519,7 +524,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_open_url",
-		"description": "Open http(s) URL and return the settled tree. If the link ends in an app, pass wait_package: it may pass through a browser first, and the call then waits for that app (launched), so no phone_wait or phone_get_tree is needed after it. App schemes need allow_deep_link:true; intent:/file:/content: and DroidPod's own host are refused.",
+		"description": "Open http(s) URL and return the settled tree. If the link ends in an app, pass wait_package: the call then waits for that app (launched), also past a browser. App schemes need allow_deep_link:true; intent:/file:/content: and DroidPod's own host are refused.",
 		"inputSchema": schema([]string{"url"}, map[string]any{
 			"url":             nonblank(""),
 			"allow_deep_link": withDefault(prop("boolean", ""), false),
@@ -568,7 +573,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_notification_action",
-		"description": "Open or dismiss an active notification, or press one of its buttons, without the notification shade. Dismissing and buttons that open no app work with the screen off or locked and beside another client; the rest takes the whole screen and returns the settled tree. A button can pay, delete or call: press only what the user asked for, with a unique operation_id. Refuses notification_changed, notification_gone, button_not_found, not_dismissable.",
+		"description": "Open or dismiss an active notification, or press one of its buttons, without the notification shade. Dismissing and buttons that open no app work with the screen off or locked and beside another client; the rest takes the whole screen and returns the settled tree. A button can pay, delete or call: press only what the user asked for, with a unique operation_id.",
 		"inputSchema": schema([]string{"notification_key", "action"}, map[string]any{
 			"notification_key": nonblank("From phone_notifications."),
 			"action":           enumProp("", "open", "dismiss", "button"),

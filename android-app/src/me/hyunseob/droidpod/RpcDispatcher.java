@@ -143,12 +143,13 @@ final class RpcDispatcher {
     JSONObject dispatch(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs) {
         Ask.begin(deadline);
         try {
-            if (InputPauseGuard.attached() || !MUTATING.contains(action)) {
-                return unlessPaused(action, p, dispatchCaught(action, p, deadline, callerName, leaseTtlMs));
+            boolean owner = TakeControl.ACTIONS.contains(action);
+            if (InputPauseGuard.attached() || !MUTATING.contains(action) && !owner) {
+                return dispatchApart(action, p, deadline, callerName, leaseTtlMs, owner);
             }
             InputPauseGuard.begin(ctx);
             try {
-                return unlessPaused(action, p, dispatchCaught(action, p, deadline, callerName, leaseTtlMs));
+                return dispatchApart(action, p, deadline, callerName, leaseTtlMs, owner);
             } finally {
                 InputPauseGuard.end();
             }
@@ -156,6 +157,41 @@ final class RpcDispatcher {
             Diagnostics.called(ctx, action, Ask.times());
             Ask.end();
         }
+    }
+
+    /**
+     * Keeps the owner in Take Control and the agents apart: no read or write of an agent runs across a change of who has the
+     * phone, also none outside the screen lease and none that its client no longer waits for.
+     */
+    private JSONObject dispatchApart(String action, JSONObject p, long deadline, String callerName, long leaseTtlMs, boolean owner) {
+        if (owner) return TakeControl.dispatch(ctx, action, p, deadline);
+        // The consent page asks for the code, not an agent, and the owner signs in with it.
+        if ("pairing_code".equals(action)) return dispatchCaught(action, p, deadline, callerName, leaseTtlMs);
+        if (!TakeControl.enterAgent(ctx)) {
+            try {
+                if ("status".equals(action) && !InputPauseGuard.blocked(ctx)) return new JSONObject().put("take_blocked", true);
+            } catch (JSONException impossible) {
+                throw new AssertionError(impossible);
+            }
+            return BridgeException.guarded("owner_control", "The owner has control.").toJson(true);
+        }
+        try {
+            return unlessPaused(action, p, dispatchCaught(action, p, deadline, callerName, leaseTtlMs));
+        } finally {
+            TakeControl.exitAgent();
+        }
+    }
+
+    /** The whole screen, for one input of the owner; false while an input still runs or an update is installed. */
+    static boolean beginOwnerInput() {
+        if (!inputLocks.tryGlobal("take_control", "").ok) return false;
+        if (!Updater.installing()) return true;
+        endOwnerInput();
+        return false;
+    }
+
+    static void endOwnerInput() {
+        inputLocks.releaseGlobal();
     }
 
     /**

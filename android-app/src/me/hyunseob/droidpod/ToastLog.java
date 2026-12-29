@@ -174,7 +174,7 @@ final class ToastLog {
         String text = ScreenTree.clip(b.toString().trim(), MAX_CHARS);
         String pkg = e.getPackageName().toString();
         // Beside a protected app, a message of the system can be about that app.
-        if (text.isEmpty() || Prefs.isPaused(ax) || hidden(ax, pkg, text)) return;
+        if (text.isEmpty() || Prefs.isPaused(ax) || TakeControl.blocked(ax) || hidden(ax, pkg, text)) return;
         ax.glance.ifHarmless(() -> {
             if (add(pkg, text)) new Handler(Looper.getMainLooper()).postDelayed(ToastLog::expire, KEEP_MS);
         });

@@ -9,6 +9,8 @@ final class ControlScreenHold {
     private final PhoneAccessibilityService service;
     private PowerManager.WakeLock lock;
     private long generation;
+    /** The last to renew it was the owner in Take Control, whom no protected app keeps out. */
+    private boolean ownerHold;
 
     ControlScreenHold(PhoneAccessibilityService service) {
         this.service = service;
@@ -26,6 +28,16 @@ final class ControlScreenHold {
 
     synchronized void sent(long ticket, long ttlMs) {
         acquire(ticket, ttlMs, true);
+    }
+
+    synchronized void ownerSent(long ticket, long ttlMs) throws BridgeException {
+        TakeControl.requireViewer(service);
+        if (acquire(ticket, ttlMs, true)) ownerHold = true;
+    }
+
+    /** A protected app came up. */
+    synchronized void endForAgent() {
+        if (!ownerHold) cancel();
     }
 
     // A pause, revoke, screen-off or service stop invalidates an in-flight request even after resume.
@@ -46,6 +58,7 @@ final class ControlScreenHold {
                 display.setReferenceCounted(false);
                 lock = display;
             }
+            ownerHold = false;
             lock.acquire(Math.min(ttlMs, MAX_MS));
             return true;
         } catch (RuntimeException unavailable) {
@@ -68,15 +81,15 @@ final class ControlScreenHold {
         try {
             synchronized (this) {
                 if (lock == null) return;
-                if (!lock.isHeld() || !allowed()
-                        || (Prefs.sensitiveGuardEnabled(service) && Prefs.sensitiveApps(service).covers(packageName))) {
+                if (!lock.isHeld() || !allowed() || !ownerHold && (Prefs.sensitiveGuardEnabled(service) && Prefs.sensitiveApps(service).covers(packageName))) {
                     cancel();
                     return;
                 }
+                if (ownerHold) return;
             }
             // Not while holding the monitor: a window of DroidPod itself answers on the main thread, and that one
             // may be waiting here with an event. Each look then lasted until Android gave up, 5 seconds a window.
-            if (!clear && service.sensitiveOnScreen() != null) cancel();
+            if (!clear && service.sensitiveOnScreen() != null) endForAgent();
         } catch (RuntimeException | Ask.AppSlow unavailable) {
             cancel();
         }
@@ -88,6 +101,7 @@ final class ControlScreenHold {
 
     synchronized void cancel() {
         generation++;
+        ownerHold = false;
         if (lock == null) return;
         try {
             if (lock.isHeld()) lock.release();

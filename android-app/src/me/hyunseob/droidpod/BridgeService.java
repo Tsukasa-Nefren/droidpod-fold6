@@ -216,6 +216,7 @@ public class BridgeService extends Service {
         InputPauseGuard.setPaused(app, paused);
         Log.i(TAG, "paused=" + paused);
         if (paused) {
+            TakeControl.freeze();
             PhoneAccessibilityService.releaseScreenHold();
             PhoneAccessibilityService.hideOverlayNow();
             LegacyScreenCapture.release(app);
@@ -603,6 +604,11 @@ public class BridgeService extends Service {
      * the state, and the status and the alert follow from that.
      */
     void handleTsEvent(String event) {
+        if ("TAKE_IDLE_RETURNED".equals(event)) {
+            // It grants nothing itself: what counts is the sealed status that is asked for now.
+            ControlClient.pollControl(this);
+            return;
+        }
         boolean tailnetOnly = Prefs.MODE_TAILNET.equals(Prefs.networkMode(this));
         long elapsedNow = SystemClock.elapsedRealtime();
         TsEvents.Outcome[] out = new TsEvents.Outcome[1];
@@ -753,6 +759,7 @@ public class BridgeService extends Service {
 
     @Override
     public void onDestroy() {
+        TakeControl.freeze();
         running = false;
         if (instance == this) instance = null;
         BridgeState.update(bs -> {

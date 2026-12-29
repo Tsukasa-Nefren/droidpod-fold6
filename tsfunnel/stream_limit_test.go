@@ -69,7 +69,7 @@ func streamServer(t *testing.T, h http.Handler, n int, patience time.Duration) (
 		t.Fatal(err)
 	}
 	ln := tls.NewListener(newImpatientListener(raw, patience),
-		funnelTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }))
+		publicTLSConfig(func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &cert, nil }))
 	srv := newPublicServer(h)
 	go srv.Serve(limitListener(ln, n))
 	t.Cleanup(func() { srv.Close() })

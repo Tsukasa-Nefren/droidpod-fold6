@@ -106,6 +106,11 @@ final class AppWindows {
         else inputs.remove(in);
     }
 
+    /** What the owner opens in Take Control is no client's doing. */
+    synchronized void forgetInputs() {
+        inputs.clear();
+    }
+
     synchronized void changed(int windowId, long now) {
         changes.remove(windowId);
         changes.put(windowId, now);

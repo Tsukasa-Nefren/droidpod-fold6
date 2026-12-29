@@ -90,6 +90,7 @@ func TestReadOnlyScopeCannotControl(t *testing.T) {
 		"phone_lock":               {"action": "acquire"},
 
 		"phone_notification_action": {"notification_key": "k~1", "action": "dismiss"},
+		"phone_request_control":    {},
 	}
 	for name, spec := range toolActions {
 		if !spec.mutating {

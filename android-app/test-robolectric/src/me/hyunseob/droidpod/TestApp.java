@@ -79,6 +79,8 @@ final class TestApp {
             e.accessibilityMissed = 0;
             e.clientCount = -1;
             e.ownerSessionCount = -1;
+            e.passkeyCount = 0;
+            e.takeBlocked = false;
             e.clientNames = "";
             e.connectedClients = Collections.<BridgeState.ConnectedClient>emptyList();
             e.pairingLockedUntilElapsed = 0L;

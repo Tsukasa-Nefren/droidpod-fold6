@@ -103,6 +103,9 @@ final class TsSupervisor {
                     env.put("DROIDPOD_PAUSE_EPOCH", Long.toString(pause.epoch));
                     if (pause.pausedAtArrival) env.put("DROIDPOD_PAUSED", "1");
                     else env.remove("DROIDPOD_PAUSED");
+                    // So does what the owner has taken and not returned yet.
+                    if (TakeControl.blocked(svc)) env.put("DROIDPOD_TAKE_BLOCKED", "1");
+                    else env.remove("DROIDPOD_TAKE_BLOCKED");
                     // Go does not know the phone's time zone; scripts ask for the hour and the day.
                     TimeZone zone = TimeZone.getDefault();
                     env.put("DROIDPOD_TIME_ZONE", zone.getID());

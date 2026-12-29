@@ -501,6 +501,64 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
+    // ---------------------------------------------------------------- Take Control
+
+    /** Goes up with every change of the screen. Only the accessibility thread writes it: a window can change and come back between two taps. */
+    private volatile long ownerLayout;
+
+    long ownerLayout() {
+        return ownerLayout;
+    }
+
+    // A click alone does not mean the app has changed its contents. Listen
+    // before dispatch so a fast app cannot beat the gesture completion callback.
+    // No node, text, or accessibility event is retained.
+    static final class OwnerUpdate {
+        final int window;
+        final long since = SystemClock.uptimeMillis();
+        final CountDownLatch changed = new CountDownLatch(1);
+        long until;
+
+        OwnerUpdate(int window) {
+            this.window = window;
+        }
+
+        void observe(AccessibilityEvent event, int type) {
+            if (event.getEventTime() < since) return;
+            if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    || (event.getWindowId() == window && (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                    || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED || type == AccessibilityEvent.TYPE_VIEW_SCROLLED
+                    || type == AccessibilityEvent.TYPE_VIEW_SELECTED))) {
+                changed.countDown();
+            }
+        }
+    }
+
+    private volatile OwnerUpdate ownerUpdate;
+
+    OwnerUpdate watchOwnerTap(int window) {
+        return ownerUpdate = new OwnerUpdate(window);
+    }
+
+    void clearOwnerUpdate() {
+        OwnerUpdate update = ownerUpdate;
+        ownerUpdate = null;
+        if (update != null) update.changed.countDown();
+    }
+
+    // Only a due stream capture waits. The input RPC and an outstanding
+    // platform cooldown never wait for a UI event or restart this timeout.
+    void awaitOwnerUpdate(long deadline) throws InterruptedException {
+        OwnerUpdate update = ownerUpdate;
+        if (update == null) return;
+        try {
+            long remaining = Math.min(update.until, deadline) - SystemClock.uptimeMillis();
+            if (remaining > 0) update.changed.await(remaining, TimeUnit.MILLISECONDS);
+        } finally {
+            clearOwnerUpdate();
+        }
+    }
+
     // ---------------------------------------------------------------- lifecycle
 
     @Override
@@ -563,6 +621,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || isCurtain(event.getWindowId())) return;
         int type = event.getEventType();
+        OwnerUpdate update = ownerUpdate;
+        if (update != null) update.observe(event, type);
+        if ((type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+                || type == AccessibilityEvent.TYPE_VIEW_SCROLLED || isStructuralContentChange(type, event)) && !isFocusMove(type, event)) {
+            ownerLayout++;
+        }
         if ((type & UI_EVENT_MASK) != 0) {
             long t = SystemClock.uptimeMillis();
             lastUiEventAt = t;
@@ -680,7 +744,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * screen stays: it shows nothing of the app, and the owner ends it with a double tap.
      */
     void endedByProtected() {
-        screenHold.cancel();
+        screenHold.endForAgent();
         hideIndicator();
     }
 
@@ -791,6 +855,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
         ax.submits.clear();
     }
 
+    /** Nothing an agent knew of the screen before a handoff counts after it, and nothing of the handoff is told. */
+    void invalidateScreenReferences() {
+        clearOwnerUpdate();
+        clearScreenshotsNow();
+        current = null;
+        scopedCurrent.clear();
+        seenApps.forgetInputs();
+        noteInput();
+        refreshCache();
+    }
+
     /** The same for one client, whose access ended: the others go on with theirs. */
     static void forgetClient(String client) {
         ToastLog.clearClient(client);
@@ -860,7 +935,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return mode == SettleMode.NORMAL;
     }
 
+    /** The owner in Take Control sees and touches what agents may not; everybody else is held to every guard. */
     private void recheckScreen() throws BridgeException {
+        if (TakeControl.isViewerThread()) {
+            TakeControl.requireViewer(this);
+            return;
+        }
         if (Prefs.isPaused(this)) {
             clearScreenshots();
             throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
@@ -1923,7 +2003,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         seenApps.ends(input, result == null || !BridgeException.NOT_SENT.equals(result.optString("outcome")), now());
     }
 
-    private Screenshot.ScreenContext screenContext() {
+    Screenshot.ScreenContext screenContext() {
         int[] size = screenSize();
         Snapshot snap = snapshot();
         return new Screenshot.ScreenContext(size[0], size[1], displayRotation(), snap.fgPkg, snap.windowId,
@@ -3640,17 +3720,21 @@ public class PhoneAccessibilityService extends AccessibilityService {
         int quality = p.optInt("quality", 75);
         long checked = now();
         List<Rect> bars = protectedBars();
+        Screenshot.Encoded encoded = captureLegacy(shot, quality, bars);
+        recheckFrame(checked, bars);
+        shot.checkContext(screenContextFor(targetWin));
+        JSONObject out = deliver(shot, encoded);
+        if (targetWin != null) out.put("window", windowInfoJson(targetWin, p));
+        recordScreenshot(p, shot);
+        return out;
+    }
+
+    private Screenshot.Encoded captureLegacy(Screenshot shot, int quality, List<Rect> bars) throws Exception {
         AgentOverlay ov = overlay;
         Bitmap soft;
         if (ov != null) ov.suppressForScreenshot(true);
         try {
-            soft = LegacyScreenCapture.capture(this, () -> {
-                if (Prefs.isPaused(this)) {
-                    throw BridgeException.guarded("paused", "DroidPod is paused on the phone.");
-                }
-                guardScreen(true);
-                guardPixels();
-            });
+            soft = LegacyScreenCapture.capture(this, this::recheckCapture);
         } finally {
             if (ov != null) ov.suppressForScreenshot(false);
         }
@@ -3673,12 +3757,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         } finally {
             soft.recycle();
         }
-        recheckFrame(checked, bars);
-        shot.checkContext(screenContextFor(targetWin));
-        JSONObject out = deliver(shot, encoded);
-        if (targetWin != null) out.put("window", windowInfoJson(targetWin, p));
-        recordScreenshot(p, shot);
-        return out;
+        return encoded;
     }
 
     /**
@@ -5828,7 +5907,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * @param leftOut is shown each visible node the walk leaves out (see {@link #isProtectedNode}); or null
      */
     private static Walked walked(AccessibilityNodeInfo root, Visitor v, long deadline, Visitor leftOut) {
-        if (root == null || isProtectedNode(root)) return Walked.PART;
+        return walked(root, v, deadline, leftOut, false);
+    }
+
+    /** @param owner only for the owner's own field in Take Control: also goes through what agents may not see, and nothing of it is told */
+    private static Walked walked(AccessibilityNodeInfo root, Visitor v, long deadline, Visitor leftOut, boolean owner) {
+        if (root == null || (!owner && isProtectedNode(root))) return Walked.PART;
         boolean complete = true;
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
         stack.push(root);
@@ -5851,7 +5935,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 AccessibilityNodeInfo c = nodes.child(n, i);
                 if (c == null) {
                     complete = false;
-                } else if (isProtectedNode(c)) {
+                } else if (!owner && isProtectedNode(c)) {
                     complete = false;
                     if (leftOut != null && c.isVisibleToUser() && !leftOut.visit(c)) return Walked.PART;
                 } else if (c.isVisibleToUser()) {
@@ -7694,12 +7778,25 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** Package-private so Robolectric tests can supply a software bitmap when HardwareBuffer is absent. */
     Bitmap screenshotBitmap(ScreenshotResult screenshot, Screenshot shot) throws BridgeException {
+        return readScreenshot(screenshot, shot, false);
+    }
+
+    /** @param scale whether it may come in the size of shot */
+    Bitmap readScreenshot(ScreenshotResult screenshot, Screenshot shot, boolean scale) throws BridgeException {
         HardwareBuffer hb = screenshot.getHardwareBuffer();
         Bitmap hw = null;
         try {
             hw = Bitmap.wrapHardwareBuffer(hb, screenshot.getColorSpace());
             if (hw == null) throw new IllegalStateException("Cannot wrap screenshot");
             shot.checkSize(hw.getWidth(), hw.getHeight());
+            if (scale && shot.width < shot.screenWidth) {
+                try {
+                    Bitmap small = OwnerFrameEncoder.downsample(hw, shot);
+                    if (small != null) return small;
+                } catch (RuntimeException | LinkageError ignored) {
+                    // Some devices cannot draw hardware pictures offscreen.
+                }
+            }
             Bitmap soft = hw.copy(Bitmap.Config.ARGB_8888, shot.drawOnSource());
             if (soft == null) throw new IllegalStateException("Cannot copy screenshot");
             return soft;
@@ -7749,10 +7846,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** How long a capture that Android refuses for following another too closely is tried again. */
     private static final long CAPTURE_RETRY_MS = 3000;
     private static final long CAPTURE_GAP_STEP_MS = 100;
+    private static final String TOO_SOON = "too_soon";
     private static final long CAPTURE_GAP_MAX_MS = 1200;
     private final ReentrantLock captureLock = new ReentrantLock(true);
     /** When Android took the last request, and the pause it wants after one: 333 ms since Android 12. */
-    private long lastCaptureAt, captureGapMs = 334;
+    private volatile long lastCaptureAt, captureGapMs = 334;
 
     /**
      * One frame of the whole display. Android refuses captures that follow
@@ -7763,6 +7861,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private <T> T captureDisplay(FrameReader<T> reader) throws Exception {
         sleep(curtainGoneAt == 0 ? 0 : curtainGoneAt + CURTAIN_GONE_MS - now());
         return captureTurn(frame -> captureOnce(reader, frame));
+    }
+
+    private void recheckCapture() throws BridgeException {
+        recheckScreen();
+        if (!TakeControl.isViewerThread()) guardPixels();
     }
 
     /** Takes one picture: 0 once it is in frame, or the errorCode of Android's refusal. */
@@ -7783,8 +7886,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (queued || wait > 0) {
                     if (wait > 0) sleep(wait);
                     // The caller checked the screen before it waited, here or for the lock.
-                    recheckScreen();
-                    guardPixels();
+                    recheckCapture();
                 }
                 long previous = lastCaptureAt;
                 AtomicReference<T> frame = new AtomicReference<>();
@@ -7794,14 +7896,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     requireLitWindows();
                     throw BridgeException.failed("screenshot_failed", "takeScreenshot failed with errorCode=" + refused);
                 }
-                if (now() >= giveUp) {
-                    throw BridgeException.failed("screenshot_failed",
-                            "Android refused the capture because it followed another too closely. Retry in a second.");
-                }
                 if (previous > 0) {
                     // The pause still counts from the last capture that was accepted.
                     lastCaptureAt = previous;
                     captureGapMs = Math.min(CAPTURE_GAP_MAX_MS, captureGapMs + CAPTURE_GAP_STEP_MS);
+                }
+                // The viewer asks again itself, and its owner can touch the phone until then.
+                boolean viewer = TakeControl.isViewerThread();
+                if (viewer || now() >= giveUp) {
+                    BridgeException e = BridgeException.failed("screenshot_failed",
+                            "Android refused the capture because it followed another too closely. Retry in a second.");
+                    throw viewer ? e.put(TOO_SOON, true) : e;
                 }
             }
         } finally {
@@ -7903,8 +8008,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             for (boolean again = false; ; again = true) {
                 if (again && !answered.get()) {
                     // The frame will be of a later moment than the one that was checked.
-                    recheckScreen();
-                    guardPixels();
+                    recheckCapture();
                 }
                 long previous = lastCaptureAt;
                 int asked = 0;
@@ -8277,6 +8381,163 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (targetWin != null) out.put("window", windowInfoJson(targetWin, p));
         recordScreenshot(p, shot);
         return out;
+    }
+
+    // ---------------------------------------------------------------- Take Control: picture and input
+
+    /** How long until Android takes the next picture. The viewer waits that long elsewhere, so that inputs get through meanwhile. */
+    long ownerCaptureDelay() {
+        long last = lastCaptureAt;
+        return last == 0 ? 0 : Math.max(0, last + captureGapMs - now());
+    }
+
+    /**
+     * One picture for the owner's viewer, also of what agents may not see. It enters neither the pictures agents can fetch
+     * nor what their coordinates refer to. Behind a black screen it is put together from the windows, as for agents.
+     */
+    JSONObject captureOwnerFrame(Screenshot shot, OwnerFrameEncoder stream) throws Exception {
+        TakeControl.requireViewer(this);
+        final int quality = 60;
+        Screenshot.Encoded encoded;
+        boolean covered = blackScreen != null || isCoveredByOther();
+        if (LegacyScreenCapture.isLegacy()) {
+            encoded = captureLegacy(shot, quality, Collections.emptyList());
+        } else if (covered) {
+            if (Build.VERSION.SDK_INT < 34) throw BridgeException.failed("screenshot_failed", "Android 14 is needed behind a black screen.");
+            Bitmap soft = captureBehind(shot.region()).bitmap;
+            try {
+                shot.checkSize(soft.getWidth(), soft.getHeight());
+                encoded = ownerFrame(soft, shot, stream, quality);
+            } finally {
+                soft.recycle();
+            }
+        } else {
+            try {
+                encoded = captureDisplay(screenshot -> {
+                    Bitmap soft = stream == null ? screenshotBitmap(screenshot, shot) : readScreenshot(screenshot, shot, true);
+                    try {
+                        return ownerFrame(soft, shot, stream, quality);
+                    } finally {
+                        soft.recycle();
+                    }
+                });
+            } catch (BridgeException e) {
+                if (!e.extra.has(TOO_SOON)) throw e;
+                return new JSONObject().put("ok", true).put("retry_ms", Math.max(CAPTURE_GAP_STEP_MS, ownerCaptureDelay()));
+            }
+        }
+        TakeControl.requireViewer(this);
+        shot.checkContext(screenContext());
+        // One that came meanwhile is what the picture shows, and not the phone behind it.
+        if (covered != (blackScreen != null || isCoveredByOther())) {
+            throw BridgeException.failed("stale_screenshot", "The black screen changed during the capture.");
+        }
+        if (stream != null && stream.hashes != null) return encoded.result;
+        return new JSONObject().put("base64", encoded.result.getString("base64"))
+                .put("image_width", shot.width).put("image_height", shot.height).put("screenshot_id", shot.id);
+    }
+
+    private static Screenshot.Encoded ownerFrame(Bitmap soft, Screenshot shot, OwnerFrameEncoder stream, int quality) throws Exception {
+        return stream == null ? shot.encode(soft, quality) : stream.encode(soft, shot, quality);
+    }
+
+    /**
+     * Whether the launcher is all there is to see: in front with the focus, and no app beside it, keyboard, dialog or shade
+     * over it. Asks the windows themselves, since the app that was seen last can be gone.
+     */
+    boolean onlyHomeVisible(String home, long deadline) {
+        refreshCache();
+        int[] size = screenSize();
+        Rect display = new Rect(0, 0, size[0], size[1]);
+        boolean found = false;
+        for (AccessibilityWindowInfo w : windowsSafe()) {
+            Rect b = boundsOf(w);
+            boolean front = w.isActive() || w.isFocused();
+            // A keyboard that was closed can stay on the list, below the display.
+            if (!front && !b.isEmpty() && !Rect.intersects(display, b)) continue;
+            String app = windowPackage(w);
+            if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                if (found || !w.isActive() || !w.isFocused() || !home.equals(app) || !Rect.intersects(display, b)) return false;
+                found = true;
+            } else if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM || front || !SYSTEM_UI.equals(app) || !isSystemBar(b, display)) {
+                return false;
+            }
+        }
+        return found && now() < deadline;
+    }
+
+    /** A status bar spans the top; a navigation bar or gesture handle lies in the middle of another edge. */
+    private static boolean isSystemBar(Rect bar, Rect display) {
+        if (bar.isEmpty() || !display.contains(bar)) return false;
+        if (bar.top == 0 && bar.width() == display.width()) return bar.height() <= display.height() / 8;
+        if (bar.bottom == display.bottom && bar.width() > bar.height()) {
+            return bar.height() <= display.height() / 8 && bar.contains(display.centerX(), bar.top);
+        }
+        return (bar.left == 0 || bar.right == display.right) && bar.height() > bar.width()
+                && bar.width() <= display.width() / 8 && bar.contains(bar.left, display.centerY());
+    }
+
+    // The owner touches the display as the picture shows it, with the keyboard, notifications and system bars. Neither an
+    // agent's tree nor its cursor has a say, and what is protected from agents is not protected from the owner.
+    private void checkOwnerLayout(long layout) throws BridgeException {
+        TakeControl.requireViewer(this);
+        if (layout != ownerLayout) throw BridgeException.notSent("stale_screenshot", "The screen changed before the input.");
+    }
+
+    private static final long OWNER_TAP_MS = 32;
+
+    void ownerPress(int x, int y, long layout, boolean longPress) throws BridgeException {
+        Path path = new Path();
+        path.moveTo(x, y);
+        checkOwnerLayout(layout);
+        requireCompleted(runGesture(path, longPress ? longPressMs() : OWNER_TAP_MS, null, x, y));
+    }
+
+    void ownerSwipe(int x1, int y1, int x2, int y2, long layout, int durationMs) throws BridgeException {
+        checkOwnerLayout(layout);
+        requireCompleted(swipe(x1, y1, x2, y2, Math.max(50, Math.min(durationMs, 3000)), null));
+    }
+
+    void ownerGlobal(int action) throws BridgeException {
+        TakeControl.requireViewer(this);
+        InputPauseGuard.beforeInput(this);
+        if (!sendGlobal(action)) throw BridgeException.notSent("global_action_failed", "The system refused the action.");
+    }
+
+    /** performGlobalAction is final: tests stand in here. */
+    boolean sendGlobal(int action) {
+        return performGlobalAction(action);
+    }
+
+    /** Replaces the text of the field that the owner has focused, and tells nothing of it. */
+    void ownerText(String text, long layout, long deadline) throws BridgeException {
+        checkOwnerLayout(layout);
+        AccessibilityNodeInfo field = focusedInput(true);
+        if (field == null || !field.isFocused() || !field.isEnabled() || now() >= deadline) {
+            throw BridgeException.notSent("no_focused_field", "Focus a field first.");
+        }
+        boolean secret = isPasswordNode(field);
+        // A page's own editor shows what is set there, and keeps none of it.
+        if (secret || !isPageEditor(field)) {
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            checkOwnerLayout(layout);
+            long[] at = new long[1];
+            if (perform(field, AccessibilityNodeInfo.ACTION_SET_TEXT, args, at)) return;
+            if (now() - at[0] > SLOW_ACTION_MS) {
+                throw BridgeException.unknown("action_timeout", "The edit may have been applied.");
+            }
+        }
+        ImeEditor editor = secret ? null : editorFor(field, null, 400);
+        if (editor == null || editor.password) throw BridgeException.notSent("set_text_failed", "The field declined the edit.");
+        int window = field.getWindowId();
+        editor.write(text, false, realText(field), () -> {
+            checkOwnerLayout(layout);
+            if (!isEditorOf(editor, window, false) || !Ask.refresh(field) || !field.isFocused() || !field.isVisibleToUser()
+                    || !field.isEnabled() || isPasswordNode(field) || !editor.pkg.equals(str(field.getPackageName())) || now() >= deadline) {
+                throw BridgeException.notSent("set_text_failed", "The focused field changed.");
+            }
+        });
     }
 
     // ---------------------------------------------------------------- click
@@ -8992,6 +9253,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
      */
     private boolean editorWindow(ImeEditor e, int windowId, boolean direct) throws BridgeException {
         guardEditor(e);
+        return isEditorOf(e, windowId, direct);
+    }
+
+    private boolean isEditorOf(ImeEditor e, int windowId, boolean direct) throws BridgeException {
         if (e.pkg == null || e.pkg.isEmpty() || windowId < 0 || currentEditor != e) return false;
         if (direct && SYSTEM_UI.equals(e.pkg)) return false;
         List<AccessibilityWindowInfo> windows = windowsSafe();
@@ -9220,6 +9485,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     private AccessibilityNodeInfo focusedInput() {
+        return focusedInput(false);
+    }
+
+    private AccessibilityNodeInfo focusedInput(boolean owner) {
         AccessibilityNodeInfo f = null;
         try {
             f = Ask.focus(this);
@@ -9230,7 +9499,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (root != null) f = Ask.focus(root);
         }
         if (f != null && f.isEditable() && f.isVisibleToUser()) return f;
-        return singleFocusedField();
+        return singleFocusedField(owner);
     }
 
     /** What has the focus, a field or not. */
@@ -9254,27 +9523,31 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return singleFocusedField(root);
     }
 
+    private AccessibilityNodeInfo singleFocusedField(boolean owner) {
+        return singleFocusedField(getActiveRoot(), owner);
+    }
+
     /**
      * Android 9–12 do not always report FOCUS_INPUT for a field that is plainly focused on
      * screen. The field on screen is then the answer, but only while there is exactly one such
      * field: two of them leave it unknown which one a keystroke would reach, and putting text
      * in the wrong field goes unnoticed.
      */
-    private AccessibilityNodeInfo singleFocusedField() {
-        return singleFocusedField(getActiveRoot());
+    private static AccessibilityNodeInfo singleFocusedField(AccessibilityNodeInfo root) {
+        return singleFocusedField(root, false);
     }
 
-    private static AccessibilityNodeInfo singleFocusedField(AccessibilityNodeInfo root) {
+    private static AccessibilityNodeInfo singleFocusedField(AccessibilityNodeInfo root, boolean owner) {
         if (root == null) return null;
         final AccessibilityNodeInfo[] found = {null};
         final int[] count = {0};
-        boolean complete = walk(root, n -> {
+        boolean complete = walked(root, n -> {
             if (n.isEditable() && n.isFocused() && n.isVisibleToUser()) {
                 count[0]++;
                 found[0] = n;
             }
             return count[0] < 2;
-        }, Long.MAX_VALUE);
+        }, now() + CAPTURE_BUDGET_MS, null, owner) == Walked.ALL;
         return complete && count[0] == 1 ? found[0] : null;
     }
 

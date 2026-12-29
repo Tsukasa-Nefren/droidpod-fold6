@@ -88,6 +88,9 @@ func otherWindow(a, b string) bool {
 // has used. A window named by id or package is found wherever it is; a slot
 // holds whatever app is there.
 func mayMeet(scope string, used screenPlace) bool {
+	if used.agent == ownerAgent {
+		return true // all of the phone
+	}
 	if scope != "" && used.scope != "" && slotsApart(scope, used.scope) {
 		return false
 	}
@@ -232,6 +235,16 @@ func (u *screenUses) usedLocked(at screenPlace, by rpcCaller, app string) {
 	}
 }
 
+// ownerAgent stands for the owner in Take Control. No client id looks like it.
+const ownerAgent = "\x00owner"
+
+// usedByOwner makes every agent look again: the phone was somebody else's for a while.
+func (u *screenUses) usedByOwner() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.usedLocked(screenPlace{agent: ownerAgent}, rpcCaller{ClientID: ownerAgent}, "")
+}
+
 func (u *screenUses) sawLocked(agent, scope string, at uint64) {
 	looks := u.seen[agent]
 	if looks == nil {
@@ -346,6 +359,9 @@ func (a *App) screenUsedAnswer(ctx context.Context, held *screenHeld, params map
 		how = ") has used the screen, and you have not looked at it yet. Nothing was sent."
 	}
 	m["error_code"], m["error"] = codeScreenUsed, who+" ("+held.by.displayName()+how
+	if held.by.ClientID == ownerAgent {
+		m["error"] = "The owner had the phone since you last saw it. Nothing was sent."
+	}
 	if shown && tree.Screen != nil && tree.Screen.Error == "" {
 		m["screen"] = answer["screen"]
 		a.uses.mu.Lock()

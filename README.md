@@ -136,6 +136,17 @@ and can request a screenshot when it needs visual context.
 
 [See the architecture and build instructions](docs/development.md)
 
+## Take Control
+
+When a task needs your input, ask the agent for a Take Control link or open
+`/take` on your phone’s DroidPod HTTPS host. Sign in on a personal browser,
+check the requesting client and take over the actual Android screen. You can
+tap, swipe, enter text and explicitly return control. The signed-in owner can
+also operate DroidPod and apps protected from agents. Android’s lock screen
+and capture restrictions still apply. After five minutes without input, DroidPod
+tries to go Home and restore agent access, even if you close the tab.
+[Set up a passkey and learn how to reconnect](docs/setup.md#take-control).
+
 ## Security and privacy
 
 - **Use a dedicated phone.** An agent with control access can read messages, operate apps
@@ -148,10 +159,11 @@ and can request a screenshot when it needs visual context.
 - **Keep screen on while controlling** is on by default in **Settings**. Each control action can
   hold an already unlocked display on for up to 30 seconds. Only a successful input renews
   the timer; reads and failed inputs do not. **Pause**, revoking access, screen-off, or a
-  protected app appearing in any window releases the hold. This does not unlock the phone
+  protected app appearing in any window releases an agent’s hold. Owner inputs
+  can hold the display for up to 15 seconds in protected apps too. This does not unlock the phone
   or change the system timeout.
 - **Stop access from the phone.** **Pause** blocks requests across restarts.
-  **Revoke All** removes paired clients and invalidates their tokens.
+  **Revoke All** removes paired clients, invalidates their tokens, signs out owner browsers and removes registered passkeys from DroidPod.
 - **See what agents did.** **Recent activity** on the Home tab lists tool calls, results and access
   changes, without screen content, typed text, app names or links. The record stays on the phone.
 - **Choose what to protect.** Sensitive App Guard is on by default and covers only your rules under
@@ -175,7 +187,7 @@ and can request a screenshot when it needs visual context.
 | Guide | Contents |
 | --- | --- |
 | [Setup and troubleshooting](docs/setup.md) | Permissions, Tailscale policy, client setup, Device Flow and updates |
-| [MCP tools](docs/tools.md) | All 29 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
+| [MCP tools](docs/tools.md) | All 31 tools, selectors, list reading, scripts, screen trees, action results and safety checks |
 | [Notification webhook](docs/webhook.md) | App filters, payloads and signature verification |
 | [Security and privacy](docs/security.md) | OAuth scopes, pairing, token lifetime and data protection |
 | [Development](docs/development.md) | Architecture, tests, APK builds, signing and releases |

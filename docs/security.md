@@ -23,7 +23,7 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
 - **Bounded requests.** The server limits request bodies to 64 KB for OAuth and 1 MB for MCP.
   It allows 30 seconds to receive a body, 10 seconds to read HTTP/1.x headers and 10 seconds for TLS
   handshake I/O. Certificate lookup has its own timeout and may outlast the socket deadline.
-  The server accepts up to 256 open connections. In Public Funnel mode each HTTP/2
+  The server accepts up to 256 open connections. In both network modes each HTTP/2
   connection can carry up to eight concurrent streams. Across both protocols the server runs at most 256
   request handlers at once. Idle connections close after 2 minutes, and when all places are taken the one idle
   for longest makes room for a new connection. The server imposes no overall time
@@ -119,6 +119,21 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   screenshots are refused (`protected_ui`). That is a second layer only: an agent can type the address, and
   an address bar that is scrolled away or belongs to another browser gives no sign. So never sign in to the
   owner pages in a browser on the DroidPod phone.
+- **[Take Control](setup.md#take-control).** A signed-in owner can explicitly
+  take over an unlocked phone from a separate browser. A remembered owner
+  session grants this ability too. Signing in directly on `/take` with a pairing
+  code or passkey starts a 30-day owner session for both Take Control and script
+  approvals. Using it does not extend the expiry. The viewer can see the pairing code, change
+  settings in DroidPod, and use apps and notifications protected from agents.
+  Android still enforces the lock screen, capture consent and secure windows.
+  Only the active viewer receives private frames. Agent reads, inputs, scripts
+  and notification webhooks stay blocked until manual return or a verified
+  automatic return. After five minutes without input, even with the tab
+  closed, DroidPod requires a valid owner session and an unlocked Home
+  screen to return automatically. Going Home leaves recent tasks, widgets
+  and notifications intact. Notifications stay private until the server
+  confirms the return. An invitation or an MCP token cannot grant
+  viewer access. Revoke All also removes registered passkeys on the phone.
 
 **What protects your data on the phone**
 
