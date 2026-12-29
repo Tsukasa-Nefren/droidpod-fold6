@@ -80,6 +80,13 @@ final class ImeEditor {
     private String behind = "";
     /** What {@link #typeOver} has deleted, piece by piece. */
     private final List<String> deleted = new ArrayList<>();
+    /**
+     * What an editor for code keeps behind its text, a copy of what was typed last: it gives the keyboard only the line of the
+     * cursor, and does not clean up after a longer one. Nothing of it is in the document.
+     */
+    private String stale = "";
+    /** All of the text was selected with the key and has the new one in it, though the keyboard sees only one line of it. */
+    private boolean proven;
     /** Android showed a text in the field that the keyboard did not find there, see {@link #lookBefore}. */
     private boolean unsure;
 
@@ -299,6 +306,7 @@ final class ImeEditor {
      * @param blankToo an editor without text is fine: a new note may show some advice as its text
      */
     private Spot lookAt(String shown, boolean blankToo, Check check) throws BridgeException {
+        proven = false; // that was the last text
         Spot s = look(check);
         if (shown == null || blankToo && EditorText.blank(s.before + s.selected + s.after)) return s;
         if (!EditorText.sameField(shown, s.before + s.selected + s.after, !s.whole && LongText.mayBeCut(shown))) {
@@ -340,9 +348,23 @@ final class ImeEditor {
      */
     String typeOver(String text, String shown, Check check) throws BridgeException {
         deleted.clear();
+        stale = "";
         Spot s = lookBefore(shown, check);
         String held = s.before + s.selected + s.after;
         if (!s.whole) throw BridgeException.notSent("ime_text_incomplete", "This text is too long to select all of it.");
+        if (web && multiline && held.isEmpty()) {
+            // An editor for code gives the line of the cursor alone. When that is blank, nobody has seen the others.
+            selectAllByKey();
+            SystemClock.sleep(SETTLE_MS);
+            s = look(check);
+            // Some do not tell that they have selected, and the next key would delete it.
+            pressEnd();
+            if (EditorText.blank(s.before + s.selected + s.after)) {
+                SystemClock.sleep(SETTLE_MS);
+                s = look(check);
+            }
+            if (!EditorText.blank(s.before + s.selected + s.after)) throw holdsText();
+        }
         // An editor for code gives only the lines on screen: the next ones come up then.
         for (int rounds = 0; !EditorText.blank(held) || rounds == 0 && held.indexOf('\ufffc') >= 0; rounds++) {
             if (rounds == 3) {
@@ -351,13 +373,52 @@ final class ImeEditor {
             }
             s = deleteAll(s, held, check);
             held = s.before + s.selected + s.after;
+            if (!stale.isEmpty() && held.equals(stale)) break;
         }
+        String after = stale.isEmpty() ? s.after : "";
         if (!text.isEmpty()) put(text);
         if (text.indexOf('\n') >= 0) {
             typeRest(s, text, check);
-            moveBehind(true, text, s.after);
+            moveBehind(true, s.before, text, s.after);
         }
-        return typed(s, text, s.after);
+        String around = typed(s, text, after);
+        prove(text, null, check);
+        return around;
+    }
+
+    /**
+     * An editor for code gives the keyboard one line. When the last line of the new text stands before the cursor there and the rest is
+     * not to be seen, the key that selects all shows the whole document for a moment. The cursor belongs at its end.
+     *
+     * @param around see {@link #typed}, or null when text has to be all that there is
+     */
+    private void prove(String text, String around, Check check) {
+        if (!web || !multiline || EditorText.blank(text)) return;
+        boolean pressed = false;
+        try {
+            SystemClock.sleep(SETTLE_MS);
+            Spot n = look(LOOK_LIMIT);
+            String all = n.before + n.selected + n.after, last = text.substring(text.lastIndexOf('\n') + 1);
+            if (EditorText.blank(last) || n.before.indexOf('\n') >= 0 || !n.selected.isEmpty() || !n.before.endsWith(last) || (around == null ? EditorText.isAll(all, text, was)
+                    : EditorText.shows(all, around, was))) return;
+            check.check();
+            pressed = true;
+            selectAllByKey();
+            for (int tries = 0; !proven && tries < 3; tries++) {
+                SystemClock.sleep(SETTLE_MS);
+                n = look(LOOK_LIMIT);
+                proven = n.before.isEmpty() && (around == null ? n.selected.equals(text) : n.selected.endsWith(text));
+            }
+        } catch (BridgeException ignored) {
+            // The text is in. Whether it is all there is for the caller to find out.
+        } finally {
+            if (pressed) {
+                try {
+                    pressEnd();
+                } catch (BridgeException ignored) {
+                }
+            }
+        }
     }
 
     /** @return what is left after a moment at the most */
@@ -371,6 +432,22 @@ final class ImeEditor {
                 s = look(check);
                 selected = !s.selected.isEmpty() && EditorText.same(s.selected, held) && EditorText.blank(s.before + s.after);
             }
+            // An editor for code draws its text itself. It has the key, and not what Android selects.
+            if (!selected && web && s.selected.isEmpty() && !EditorText.blank(held)) {
+                selectAllByKey();
+                for (int tries = 0; !selected && tries < 3; tries++) {
+                    SystemClock.sleep(SETTLE_MS);
+                    s = look(check);
+                    String line = held.endsWith(s.after) ? held.substring(0, held.length() - s.after.length()) : held;
+                    selected = s.before.isEmpty() && !s.selected.isEmpty() && s.selected.contains(line) && held.endsWith(s.after);
+                }
+                if (selected) {
+                    stale = s.after;
+                    held = s.selected;
+                } else {
+                    pressEnd(); // it can have selected without telling the keyboard
+                }
+            }
         } finally {
             if (!selected) unselect(held.length());
         }
@@ -383,7 +460,7 @@ final class ImeEditor {
         for (int tries = 0; tries < 5; tries++) {
             SystemClock.sleep(SETTLE_MS);
             s = look(check);
-            if (EditorText.blank(s.before + s.selected + s.after)) break;
+            if (EditorText.blank(s.before + s.selected + s.after) || !stale.isEmpty() && s.after.equals(stale) && (s.before + s.selected).isEmpty()) break;
         }
         return s;
     }
@@ -412,10 +489,17 @@ final class ImeEditor {
         // A blank first line looks the same whether it arrived or not: the text can also be on its way.
         int most = EditorText.blank(first) ? 6 : 2;
         int end = -1;
+        boolean dropped = false;
         try {
             for (int looks = 0; looks < most; looks++) {
                 SystemClock.sleep(SETTLE_MS);
                 Spot n = look(LOOK_LIMIT);
+                if (nothing(n, s, text)) {
+                    dropped = true;
+                    most = 6; // it can be on its way
+                    continue;
+                }
+                dropped = false;
                 end = endOfFirst(n, s, first);
                 if (end < 0) return;
                 if (end == n.before.length()) end = -1;
@@ -424,7 +508,12 @@ final class ImeEditor {
             return; // the caller looks whether all of it is there
         }
         try {
-            if (end >= 0) {
+            if (dropped) {
+                // The browser does what it gets in order: had the page kept any of the text, it would come before this and show here.
+                check.check();
+                put(first);
+                requireLine(s.before + first, "", s.after);
+            } else if (end >= 0) {
                 // Lexical takes back what the browser has made of the line breaks, and the cursor is before the first line again.
                 check.check();
                 input.check();
@@ -450,6 +539,17 @@ final class ImeEditor {
         } catch (BridgeException e) {
             throw BridgeException.unknown(e.code, "Only a part of the text was typed: " + e.getMessage());
         }
+    }
+
+    /**
+     * Whether an editor with text holds what it did before text was typed: Lexical drops all of several lines when they go in anywhere
+     * but at the end of a line. Not known where the keyboard sees one line only and the last one of text looks the same.
+     */
+    private static boolean nothing(Spot n, Spot s, String text) {
+        String was = s.before + s.after;
+        return n.whole && n.selected.isEmpty() && !EditorText.blank(was) && !EditorText.blank(text.substring(0, text.indexOf('\n')))
+                && n.before.equals(s.before) && n.after.equals(s.after)
+                && (was.indexOf('\n') >= 0 || !s.before.endsWith(text.substring(text.lastIndexOf('\n') + 1)));
     }
 
     /**
@@ -518,7 +618,9 @@ final class ImeEditor {
                 // The text is in, and a pause or a lost connection does not change that.
             }
         }
-        return typed(s, text, "");
+        String around = typed(s, text, "");
+        prove(text, around, check);
+        return around;
     }
 
     /** Chromium makes the Enter key of a line break that comes alone, and that sends the message in many chats. */
@@ -574,7 +676,7 @@ final class ImeEditor {
         if (rest.isEmpty()) press(KeyEvent.KEYCODE_DEL, 0);
         else if (!same && words) putWords(rest, check);
         else if (!same) put(rest);
-        if (to < place.end) moveBehind(true, text, after);
+        if (to < place.end) moveBehind(true, all.substring(0, place.start), text, after);
         behind = after;
         was = s.before + s.selected + s.after;
         return EditorText.around(all.substring(0, place.start), text, after);
@@ -690,16 +792,35 @@ final class ImeEditor {
         if (!text.isEmpty()) put(text);
         if (text.indexOf('\n') >= 0) {
             typeRest(s, text, check);
-            moveBehind(s.whole, text, s.after);
+            moveBehind(s.whole, s.before, text, s.after);
+            closeLine(s, text, check);
         }
         return typed(s, text, s.after);
     }
 
-    /** Puts the cursor behind text, which after follows, when the editor left it further up. The text is in, so nothing here is an error. */
-    private void moveBehind(boolean whole, String text, String after) {
+    /** Slate drops the line break at the end of a text, and what stands behind the cursor would go on in the last line of it. */
+    private void closeLine(Spot s, String text, Check check) throws BridgeException {
+        if (!web || !multiline || !text.endsWith("\n") || s.after.isEmpty() || s.after.charAt(0) == '\n') return;
         try {
             SystemClock.sleep(SETTLE_MS);
             Spot n = look(LOOK_LIMIT);
+            if (!n.whole || !n.selected.isEmpty() || n.before.endsWith("\n") || !n.after.equals(s.after) || !EditorText.same(n.before, s.before + text)) return;
+        } catch (BridgeException e) {
+            return; // the caller looks whether all of it is there
+        }
+        check.check();
+        press(KeyEvent.KEYCODE_ENTER, KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON);
+        requireLine(s.before + text, "", s.after);
+    }
+
+    /** Puts the cursor behind text, which after follows, when the editor left it further up. The text is in, so nothing here is an error. */
+    private void moveBehind(boolean whole, String before, String text, String after) {
+        try {
+            SystemClock.sleep(SETTLE_MS);
+            Spot n = look(LOOK_LIMIT);
+            // An editor for code gives one line, and the cursor is behind the new text in it already.
+            if (n.before.indexOf('\n') < 0 && n.before.endsWith(text.substring(text.lastIndexOf('\n') + 1))
+                    && !EditorText.bare(n.before + n.after).startsWith(EditorText.bare(before + text))) return;
             int end = n.before.length() + n.after.length() - after.length();
             if (!whole || !n.whole || !n.selected.isEmpty() || n.before.length() >= end
                     || !EditorText.same(n.after.substring(end - n.before.length()), after)) return;
@@ -730,6 +851,7 @@ final class ImeEditor {
 
     /** Whether the text at the cursor has around in it, the answer of one of the four above; for was see {@link EditorText#shows}. */
     boolean shows(String around, String was) {
+        if (proven) return true;
         try {
             Spot s = look(was == null || !EditorText.shows(was, around) ? 1000 : LOOK_LIMIT);
             return EditorText.shows(s.before + s.selected + s.after, around, was);
@@ -740,6 +862,7 @@ final class ImeEditor {
 
     /** Whether text is all that the editor holds, see {@link #typeOver}. */
     boolean holds(String text, String before) {
+        if (proven) return true;
         try {
             Spot s = look(LOOK_LIMIT);
             return EditorText.isAll(s.before + s.selected + s.after, text, before);
@@ -764,6 +887,11 @@ final class ImeEditor {
         } catch (RuntimeException e) {
             throw uncertain();
         }
+    }
+
+    /** What a page draws itself is not in the field: only the page can select that, and it hears of the keys. */
+    private void selectAllByKey() throws BridgeException {
+        press(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON);
     }
 
     private void pressEnd() throws BridgeException {
@@ -811,5 +939,13 @@ final class ImeEditor {
         } catch (RuntimeException e) {
             throw uncertain();
         }
+        if (!web || !multiline) return;
+        SystemClock.sleep(SETTLE_MS);
+        try {
+            if (!look(LOOK_LIMIT).selected.isEmpty()) return;
+        } catch (BridgeException e) {
+            return; // an editor that gives no text cannot tell either
+        }
+        selectAllByKey();
     }
 }

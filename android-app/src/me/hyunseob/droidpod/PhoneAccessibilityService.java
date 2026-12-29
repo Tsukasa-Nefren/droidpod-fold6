@@ -10046,7 +10046,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             return typeByKeyboard(target, null, false, previous, text, false, false, null, shown, deadline, sentAt, true, deleted);
         } catch (BridgeException e) {
-            if (!BridgeException.NOT_SENT.equals(e.outcome)) throw e;
+            // An editor for code that holds more than it shows is not to be written over in another way either.
+            if (!BridgeException.NOT_SENT.equals(e.outcome) || e.code.equals("replace_unsupported")) throw e;
             // That took a while, and what stopped it may have been a protected app.
             guardInput(false);
             recheckScreen();
@@ -10227,8 +10228,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 .put("error", e.getMessage().replaceFirst("\\.?$", ". The place around the field was touched, but no text was typed."));
     }
 
-    /** What a field held of which shown was to be seen: an editor for code shows the next lines only when those before are deleted. */
+    /** What a field held of which shown was to be seen: an editor for code shows one line, or the next ones only when those before are deleted. */
     private static String allBefore(String shown, List<String> deleted) {
+        if (!deleted.isEmpty() && EditorText.holds(deleted.get(0), shown) && !EditorText.same(deleted.get(0), shown)) return String.join("\n", deleted);
         return deleted.size() < 2 ? shown : shown + "\n" + String.join("\n", deleted.subList(1, deleted.size()));
     }
 
@@ -10815,7 +10817,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             unverified = password || endUnseen;
             // After a replacement or an addition that worked the old text is still in the field. Otherwise this may
             // be the only copy left of what the call replaced.
-            if (!password && (around == null || !deleted.isEmpty()) && !valueBefore.trim().isEmpty() && ((place == null && !append) || !matches)) {
+            if (!password && (around == null || !deleted.isEmpty()) && !allBefore(valueBefore, deleted).trim().isEmpty() && ((place == null && !append) || !matches)) {
                 putText(out, "value_before", allBefore(valueBefore, deleted), part || LongText.mayBeCut(valueBefore), append ? 2000 : 20000, null);
             }
             out.put("outcome", BridgeException.SENT);

@@ -44,7 +44,7 @@ public class KeyboardInsertTest {
     }
 
     /** The editor behind the keyboard's connection: it holds the text as it is, and knows no offsets, like Chromium. */
-    private final class Editor implements ImeEditor.Connection {
+    private class Editor implements ImeEditor.Connection {
         String text;
         int start, end, offset = -1;
         boolean endKey = true, selects = true, selectsAll, readable = true;
@@ -298,7 +298,8 @@ public class KeyboardInsertTest {
             assertEquals(what + r, opens || late, r.getBoolean("value_matches"));
             assertEquals(what + r, opens ? "ime_insert" : "set_text", r.getString("method"));
             assertEquals(what + r, !opens && !late, r.optString("hint").contains("at_cursor:true"));
-            assertEquals(what, opens ? "[Nice weather]" : "[]", editor.steps.toString());
+            // The key that selects all finds out whether the editor holds more than the one blank line it gives.
+            assertEquals(what, opens ? "[ctrl+29, ctrl+end, Nice weather]" : "[]", editor.steps.toString());
         }
         // One that holds text, too, but not where a link would be touched.
         for (String what : new String[] {"words", "links", "card", "stays closed"}) {
@@ -333,7 +334,7 @@ public class KeyboardInsertTest {
         shadowOf(a.service).getGesturesDispatched().clear();
         JSONObject r = type("{\"text\":\"Nice weather\"}");
         assertFalse(r.toString(), r.getBoolean("value_matches"));
-        assertEquals("it does not let its text be selected", "[select all, select]", editor.steps.toString());
+        assertEquals("it does not let its text be selected", "[select all, ctrl+29, ctrl+end, select]", editor.steps.toString());
         assertEquals(r.toString(), "Old words", r.getString("value_before"));
         assertTrue(r.toString(), r.getString("hint").contains("phone_key select_all"));
         assertTrue(shadowOf(a.service).getGesturesDispatched().isEmpty());
@@ -525,6 +526,199 @@ public class KeyboardInsertTest {
                 assertEquals(told, editor.text.length() - after.length(), editor.start);
             }
         }
+    }
+
+    /** Several lines at the start of a line or inside it: Lexical takes none of them. They go in line by line then, and never twice. */
+    @Test public void severalLinesInsideALineGoInOnce() throws Exception {
+        for (String what : new String[] {"dropped", "one line behind it", "late", "too late", "kept by an editor of one line"}) {
+            for (int at : new int[] {0, 4}) {
+                boolean late = what.equals("late"), tooLate = what.equals("too late"), one = what.startsWith("kept"), single = one || what.startsWith("one");
+                kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+                String old = single ? "Dear Anna" : "Dear Anna\n\nBye", before = old.substring(0, at), after = old.substring(at);
+                web(old, true);
+                editor.start = editor.end = at;
+                Node box = field;
+                int[] reads = {0};
+                // What a line of its own shows of it: the last line, which is the start of the old one again.
+                String last = one ? before : "three";
+                editor.onStep = () -> {
+                    if (editor.steps.get(editor.steps.size() - 1).contains("\n")) {
+                        editor.text = old;
+                        editor.start = editor.end = at;
+                        reads[0] = 1;
+                    }
+                    box.text(flat(editor.text));
+                };
+                editor.onRead = () -> {
+                    if (reads[0] == 0 || !late && !tooLate) return;
+                    if (tooLate ? !editor.steps.contains("one") : ++reads[0] != 6) return;
+                    reads[0] = 0;
+                    editor.text = before + "one\ntwo\n\nthree" + editor.text.substring(at);
+                    editor.start = editor.end = editor.text.length() - after.length();
+                    box.text(flat(editor.text));
+                };
+                JSONObject r = type(new JSONObject().put("text", "one\ntwo\n\n" + last).put("at_cursor", true).toString());
+                String told = what + " " + at + r + editor.steps;
+                assertFalse(told, sent.contains("action " + AccessibilityNodeInfo.ACTION_SET_TEXT));
+                int enters = java.util.Collections.frequency(editor.steps, "" + KeyEvent.KEYCODE_ENTER);
+                if (tooLate || one) {
+                    assertEquals(told, 0, enters);
+                    assertFalse(told, Boolean.TRUE.equals(r.opt("value_matches")));
+                    if (tooLate) assertEquals(told, "unknown", r.getString("outcome"));
+                    else assertEquals(told, old, editor.text);
+                    continue;
+                }
+                assertEquals(told, before + "one\ntwo\n\nthree" + after, editor.text);
+                assertEquals(told, "sent", r.getString("outcome"));
+                assertTrue(told, r.getBoolean("value_matches"));
+                assertEquals(told, late ? 0 : 3, enters);
+                assertEquals(told, editor.text.length() - after.length(), editor.start);
+            }
+        }
+    }
+
+    /** "one\ntwo\n" before other words: Slate drops the last line break, and "two" would stand in one line with them. */
+    @Test public void theLineBreakAtTheEndIsKept() throws Exception {
+        for (boolean drops : new boolean[] {true, false}) {
+            for (int at : new int[] {0, 4}) {
+                kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+                web("Dear Anna", true);
+                editor.start = editor.end = at;
+                Node box = field;
+                editor.onStep = () -> {
+                    if (drops && editor.steps.get(editor.steps.size() - 1).endsWith("two\n")) {
+                        editor.text = editor.text.substring(0, editor.start - 1) + editor.text.substring(editor.start);
+                        editor.start = --editor.end;
+                    }
+                    box.text(flat(editor.text));
+                };
+                JSONObject r = type("{\"text\":\"one\\ntwo\\n\",\"at_cursor\":true}");
+                String told = drops + " " + at + r + editor.steps;
+                assertEquals(told, "Dear Anna".substring(0, at) + "one\ntwo\n" + "Dear Anna".substring(at), editor.text);
+                assertTrue(told, r.getBoolean("value_matches"));
+                assertEquals(told, drops ? 1 : 0, java.util.Collections.frequency(editor.steps, "" + KeyEvent.KEYCODE_ENTER));
+            }
+        }
+    }
+
+    /** Monaco: the keyboard gets the line of the cursor, and behind it a copy of what was typed last, which is in no document. */
+    private final class Code extends Editor {
+        String doc, copy = "";
+        int from, to;
+        boolean key = true, tells = true, indents, deaf;
+
+        Code(String doc) {
+            super(doc);
+            this.doc = doc;
+            from = to = 0;
+        }
+        @Override public SurroundingText read(int limit) {
+            onRead.run();
+            if (!tells && from < to) return new SurroundingText("", 0, 0, 0);
+            int a = doc.lastIndexOf('\n', from - 1) + 1, z = doc.indexOf('\n', to);
+            return new SurroundingText(doc.substring(a, z < 0 ? doc.length() : z) + copy, from - a, to - a, 0);
+        }
+        @Override public void selectAll() {
+            steps.add("select all");
+        }
+        @Override public void select(int s, int e) {
+            steps.add("select");
+        }
+        @Override public void commit(String s) {
+            steps.add(s);
+            if (deaf) return;
+            String in = indents ? s.replace("\n", "\n  ") : s;
+            doc = doc.substring(0, from) + in + doc.substring(to);
+            from = to = from + in.length();
+            copy = s;
+            onStep.run();
+        }
+        @Override public void sendKey(KeyEvent e) {
+            if (e.getAction() != KeyEvent.ACTION_DOWN) return;
+            boolean all = e.getKeyCode() == KeyEvent.KEYCODE_A && e.isCtrlPressed();
+            steps.add(all ? "ctrl+a" : e.getKeyCode() == KeyEvent.KEYCODE_MOVE_END ? "end" : "" + e.getKeyCode());
+            if (all && key) {
+                from = 0;
+                to = doc.length();
+            } else if (e.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                doc = doc.substring(0, from) + doc.substring(to);
+                to = from;
+                onDelete.run();
+            } else if (e.getKeyCode() == KeyEvent.KEYCODE_MOVE_END) {
+                from = to = doc.length();
+            }
+        }
+    }
+
+    /**
+     * Such an editor hears nothing of Android's "select all", but has the key for it. The answer says that the new text is all there is
+     * only when that was to be seen.
+     */
+    @Test public void anEditorThatGivesOneLineIsTypedOver() throws Exception {
+        for (String what : new String[] {"clean", "blank line", "blank line, tells no selection", "typed before", "one line", "no key", "indents", "paused"}) {
+            boolean before = what.equals("typed before"), blank = what.startsWith("blank line"), none = what.equals("no key"), indents = what.equals("indents"), paused = what.equals("paused");
+            kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+            String old = "the first line\nline two\nline three", text = what.equals("one line") ? "new" : "new one\nnew two";
+            web(blank ? "" : "the first line", true);
+            if (blank) old = "\n" + old;
+            Code code = new Code(old);
+            code.key = !none;
+            code.tells = !what.endsWith("no selection");
+            code.indents = indents;
+            if (before) code.copy = "two";
+            Node box = field;
+            Runnable shows = () -> box.text(code.doc.substring(code.doc.lastIndexOf('\n', code.from - 1) + 1, code.from));
+            code.onStep = shows;
+            code.onDelete = () -> {
+                shows.run();
+                if (paused) TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+            };
+            EditorInfo info = new EditorInfo();
+            info.packageName = APP;
+            info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | kind;
+            editor = code;
+            ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, () -> InputPauseGuard.beforeInput(a.service), code));
+            JSONObject r = type(new JSONObject().put("text", text).toString());
+            TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, false).commit();
+            String told = what + r + code.steps;
+            assertEquals(told, code.from, code.to); // nothing stays selected for the next key
+            if (none || blank) {
+                assertEquals(told, old, code.doc);
+                assertEquals(told, code.doc.length(), code.from);
+                // Nobody has seen the other lines.
+                if (blank) assertEquals(told, "not_sent replace_unsupported", r.optString("outcome") + " " + r.optString("error_code"));
+                continue;
+            }
+            if (paused) {
+                assertEquals(told, "", code.doc);
+                assertEquals(told, "unknown", r.getString("outcome"));
+                continue;
+            }
+            assertEquals(told, indents ? "new one\n  new two" : text, code.doc);
+            assertEquals(told, !indents, r.optBoolean("value_matches"));
+            assertEquals(told, code.doc.length(), code.from);
+            assertTrue(told, r.getString("value_before").contains("line three"));
+            // That was seen of this text, and not of the next one.
+            code.deaf = true;
+            r = type("{\"text\":\"more\",\"at_cursor\":true}");
+            assertFalse(what + r + code.steps, r.optBoolean("value_matches"));
+        }
+    }
+
+    /** phone_key select_all in such an editor: the hint of the refusal above asks for it. */
+    @Test public void selectAllReachesAnEditorThatDrawsItsText() throws Exception {
+        EditorInfo info = new EditorInfo();
+        info.packageName = APP;
+        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+        for (String doc : new String[] {"line one\nline two", "\nline two"}) {
+            Code code = new Code(doc);
+            new ImeEditor(info, code).selectAllOnly();
+            assertEquals("0-" + doc.length(), code.from + "-" + code.to);
+        }
+        Editor other = new Editor("Old words");
+        other.selectsAll = true;
+        new ImeEditor(info, other).selectAllOnly();
+        assertEquals("[select all]", other.steps.toString());
     }
 
     /** An editor for code gives the lines on screen, and the next ones once those are deleted: the answer has them all. */

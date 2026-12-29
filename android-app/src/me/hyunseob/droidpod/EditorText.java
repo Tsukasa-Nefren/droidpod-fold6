@@ -24,7 +24,7 @@ final class EditorText {
     }
 
     /** s without anything that shows as space, or as nothing. */
-    private static String bare(CharSequence s) {
+    static String bare(CharSequence s) {
         StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
             if (counts(s.charAt(i))) sb.append(s.charAt(i));
