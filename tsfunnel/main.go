@@ -258,15 +258,31 @@ func setupAndroidNetworkEnv() {
 	}
 }
 
+// phoneIdleTimeout is shorter than the app waits for the next request on a connection (LocalLink.KEEP_ALIVE_MS). A
+// request that goes out just as the app closes it is lost, and nobody could tell the client what became of its input.
+const phoneIdleTimeout = 20 * time.Second
+
+// phoneTransport keeps the connections to the app open between calls. It is not the default one, whose connections
+// are closed whenever the phone changes networks and which waits longer than the app.
+func phoneTransport() *http.Transport {
+	return &http.Transport{
+		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     phoneIdleTimeout,
+		DisableCompression:  true,
+	}
+}
+
 func newApp(stateDir, localRPCURL, localSecret string) *App {
+	phone := phoneTransport()
 	a := &App{
 		statePath:      filepath.Join(stateDir, "mcp-state.json"),
 		devices:        make(map[string]*deviceGrant),
 		authCodes:      make(map[string]AuthCodeRecord),
 		localRPCURL:    localRPCURL,
 		link:           newLocalLink(localSecret),
-		httpClient:     &http.Client{Timeout: phoneRPCTimeout},
-		longHTTPClient: &http.Client{Timeout: longPhoneRPCTimeout},
+		httpClient:     &http.Client{Timeout: phoneRPCTimeout, Transport: phone},
+		longHTTPClient: &http.Client{Timeout: longPhoneRPCTimeout, Transport: phone},
 		now:            time.Now,
 		asleep:         suspended,
 		bodyTimeout:    publicBodyTimeout,

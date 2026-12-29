@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -386,5 +387,31 @@ func TestLocalLinkForgetsOldIdsButNeverLiveOnes(t *testing.T) {
 	}
 	if l.markSeen("one-more", later, later) {
 		t.Error("the link forgot a live id to make room")
+	}
+}
+
+// A connection that the app closes just as a request goes out on it loses that request, and nobody can tell the client what
+// became of its input. So tsfunnel has to be the first to let go of an idle one.
+func TestPhoneConnectionsEndBeforeTheAppDropsThem(t *testing.T) {
+	src, err := os.ReadFile("../android-app/src/me/hyunseob/droidpod/LocalLink.java")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`int KEEP_ALIVE_MS = ([0-9_]+);`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("LocalLink.KEEP_ALIVE_MS not found")
+	}
+	ms, err := strconv.Atoi(strings.ReplaceAll(string(m[1]), "_", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app := time.Duration(ms) * time.Millisecond; phoneIdleTimeout+5*time.Second > app {
+		t.Fatalf("tsfunnel keeps an idle connection for %v, the app for %v", phoneIdleTimeout, app)
+	}
+	a := newApp(t.TempDir(), "http://127.0.0.1:1/rpc", "secret")
+	for _, c := range []*http.Client{a.httpClient, a.longHTTPClient} {
+		if tr, ok := c.Transport.(*http.Transport); !ok || tr.IdleConnTimeout != phoneIdleTimeout || tr.DisableKeepAlives || tr.Proxy != nil {
+			t.Fatalf("transport to the app: %+v", c.Transport)
+		}
 	}
 }

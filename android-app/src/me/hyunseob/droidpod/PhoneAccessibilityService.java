@@ -178,6 +178,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private volatile long lastUiEventAt;
     private volatile long lastStructuralEventAt;
+    /** Wakes {@link #settleLayout} when an event arrives. */
+    private final Object settleLock = new Object();
     /**
      * When the on-screen keyboard reported that it opens, until it is there; when a field last reported a touch or the
      * focus, and when one last became the keyboard's. 0 is never.
@@ -570,6 +572,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 lastStructuralEventAt = t;
             }
             if (!isFocusMove(type, event)) windowEvents.note(event.getWindowId(), t, structural);
+            synchronized (settleLock) {
+                settleLock.notifyAll();
+            }
             if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && KEYBOARD_WINDOW.contentEquals(str(event.getClassName()))) {
                 keyboardWindow = event.getWindowId();
                 keyboardOpensAt = t;
@@ -919,6 +924,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
             Thread.sleep(ms);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Waits up to ms, but wakes as soon as an accessibility event arrives. */
+    private void awaitUi(long ms) {
+        if (ms <= 0) return;
+        synchronized (settleLock) {
+            try {
+                settleLock.wait(ms);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 
@@ -1480,10 +1497,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
 
             long sleepMs;
-            if (allQuiet || churnSettled) {
+            boolean layoutWait = allQuiet || churnSettled;
+            if (layoutWait) {
                 long sinceSample = prevSampleAt == Long.MIN_VALUE ? 0 : Math.max(0, t - prevSampleAt);
                 sleepMs = Math.max(15, pollMs - sinceSample);
-                sleptForLayout = true;
             } else {
                 long untilQuiet = quietMs - quietFor;
                 long untilChurn = Math.max(quietMs - structuralQuietFor, churnSettleMs - (t - actionAt));
@@ -1496,7 +1513,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             sleepMs = Math.min(sleepMs, Math.max(1, end - t));
             refreshed = false;
-            sleep(sleepMs);
+            long waitedFrom = now();
+            awaitUi(sleepMs);
+            // An event ends the wait early. Two looks right after each other do not tell that the layout stands still.
+            sleptForLayout = layoutWait && now() - waitedFrom >= sleepMs;
         }
     }
 

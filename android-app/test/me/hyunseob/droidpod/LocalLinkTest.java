@@ -84,6 +84,65 @@ final class LocalLinkTest {
         }
     }
 
+    /** Sends one request on an open connection and returns the status and whether the other side keeps it open. */
+    private static String keep(Socket s, String path, Map<String, String> headers, byte[] body) throws Exception {
+        StringBuilder req = new StringBuilder("POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+        for (Map.Entry<String, String> h : headers.entrySet()) req.append(h.getKey()).append(": ").append(h.getValue()).append("\r\n");
+        OutputStream out = s.getOutputStream();
+        out.write(req.append("Content-Length: ").append(body.length).append("\r\n\r\n").toString().getBytes(StandardCharsets.US_ASCII));
+        out.write(body);
+        out.flush();
+        InputStream in = s.getInputStream();
+        ByteArrayOutputStream head = new ByteArrayOutputStream();
+        int b;
+        while (!head.toString("US-ASCII").endsWith("\r\n\r\n")) {
+            if ((b = in.read()) == -1) return "closed";
+            head.write(b);
+        }
+        String h = head.toString("US-ASCII");
+        for (int left = Integer.parseInt(h.replaceAll("(?s).*Content-Length: (\\d+).*", "$1")); left > 0; left--) in.read();
+        return h.split(" ")[1] + (h.contains("Connection: keep-alive") ? " open" : " closing");
+    }
+
+    /**
+     * Any app on the phone can connect. Only one that has proved the key may keep a connection, and with it a thread,
+     * beyond a hello and the short timeout.
+     */
+    private static void keepsOnlyWhoProvedTheKey() throws Exception {
+        try (Receiver recv = new Receiver("secret")) {
+            int port = recv.server.getLocalPort();
+            LocalLink good = new LocalLink("secret");
+            Map<String, String> hello = new LinkedHashMap<>();
+            hello.put("X-Link-Nonce", LocalLink.randomHex(16));
+            try (Socket s = new Socket(InetAddress.getByName("127.0.0.1"), port)) {
+                s.setSoTimeout(3000);
+                Check.eq("200 open", keep(s, LocalLink.HELLO_PATH, hello, new byte[0]), "the hello before a request");
+                Check.eq("200 closing", keep(s, LocalLink.HELLO_PATH, hello, new byte[0]), "a second hello from one that proved nothing");
+                Check.eq(-1, s.getInputStream().read(), "and then the end");
+            }
+            try (Socket s = new Socket(InetAddress.getByName("127.0.0.1"), port)) {
+                s.setSoTimeout(3000);
+                for (int i = 0; i < 3; i++) {
+                    String id = LocalLink.randomHex(16), now = String.valueOf(System.currentTimeMillis());
+                    byte[] ok = good.seal(LocalLink.requestAad(recv.link.instance(), id, now, "POST", "/rpc"), utf8("{}"));
+                    Check.eq("200 open", keep(s, "/rpc", headers(id, now, "POST"), ok), "sealed request " + i + " on one connection");
+                    if (i < 2) continue;
+                    Check.eq("401 closing", keep(s, "/rpc", headers(id, now, "POST"), ok), "a replay on the same connection");
+                    Check.eq(-1, s.getInputStream().read(), "ends it");
+                }
+            }
+            Check.eq(3, recv.ran.get(), "each ran once");
+            // It waits in silence for as long as its caller gave it, not for as long as a proved one would.
+            long at = System.nanoTime();
+            try (Socket s = new Socket(InetAddress.getByName("127.0.0.1"), port)) {
+                s.setSoTimeout(10_000);
+                keep(s, LocalLink.HELLO_PATH, hello, new byte[0]);
+                Check.eq(-1, s.getInputStream().read(), "a silent stranger is let go");
+            }
+            Check.that(System.nanoTime() - at < 8_000_000_000L, "after the short timeout");
+        }
+    }
+
     private static Map<String, String> headers(String id, String ts, String method) {
         Map<String, String> h = new LinkedHashMap<>();
         h.put("X-Link-Id", id);
@@ -190,6 +249,8 @@ final class LocalLinkTest {
                 Check.eq(401, raw(open, LocalLink.HELLO_PATH, hello, new byte[0]), "hello without a secret");
             }
         }
+
+        keepsOnlyWhoProvedTheKey();
 
         // Ids are remembered while they could be replayed, and no longer.
         LocalLink l = new LocalLink("secret");

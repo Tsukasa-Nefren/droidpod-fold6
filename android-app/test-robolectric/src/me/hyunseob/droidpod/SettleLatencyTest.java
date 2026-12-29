@@ -1449,6 +1449,70 @@ public class SettleLatencyTest {
                 r.optBoolean("reached_end", false));
     }
 
+    /**
+     * A slow accessibility click (750 ms) whose pane arrives 50 ms after the click
+     * finishes must still be waited for when a text-only event wakes the first
+     * post-click wait early: that wake is not a 90 ms sampling interval.
+     */
+    @Test
+    public void slowClickWithEarlyTextEventWaitsForDelayedPaneUpdate() throws Exception {
+        for (int run = 0; run < 3; run++) {
+            A11y a = new A11y();
+            Node btn = Node.of(APP, "android.widget.Button", 20, 100, 200, 160).click().text("Refresh");
+            AtomicBoolean updated = new AtomicBoolean(false);
+            long[] doneAt = {0};
+            Thread[] earlyText = {null};
+            shadowOf(btn.info).setOnPerformActionListener((action, args) -> {
+                if (action != AccessibilityNodeInfo.ACTION_CLICK) return false;
+                try {
+                    Thread.sleep(750);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                doneAt[0] = SystemClock.uptimeMillis();
+                // A text-only event during the first post-click wait (~30 ms after the click).
+                earlyText[0] = new Thread(() -> {
+                    try {
+                        Thread.sleep(30);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                    a.service.onAccessibilityEvent(contentEvent());
+                });
+                earlyText[0].setDaemon(true);
+                earlyText[0].start();
+                onTick = () -> {
+                    if (!updated.get() && SystemClock.uptimeMillis() - doneAt[0] >= 50) {
+                        updated.set(true);
+                        // The new pane appears 50 ms after the click completed.
+                        a.clear();
+                        a.app("Live", Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470)
+                                .add(Node.of(APP, "android.widget.TextView", 20, 100, 300, 160).text("Loaded")));
+                    }
+                };
+                return true;
+            });
+            a.app("Live", Node.of(APP, "android.widget.FrameLayout", 0, 0, 320, 470).add(btn));
+
+            JSONObject r = a.service.click(new JSONObject("{\"text\":\"Refresh\"}"));
+            long elapsed = SystemClock.uptimeMillis() - doneAt[0];
+            String label = "run " + run;
+            earlyText[0].join(1000);
+            awaitFlag(updated);
+            assertEquals(label + ": " + r, BridgeException.SENT, r.optString("outcome"));
+            assertTrue(label + ": the pane updated", updated.get());
+            assertTrue(label + ": returned " + elapsed + "ms after the click, before the pane update: " + r,
+                    elapsed >= 50);
+            assertTrue(label + ": updated screen: " + r,
+                    r.getJSONObject("screen").optString("tree").contains("Loaded"));
+        }
+    }
+
+    private static void awaitFlag(AtomicBoolean flag) throws InterruptedException {
+        long until = System.currentTimeMillis() + 1500;
+        while (!flag.get() && System.currentTimeMillis() < until) Thread.sleep(10);
+    }
+
     @Test
     public void slowActionInFastModeStillGetsPostActionLayoutConfirmation() throws Exception {
         A11y a = new A11y();

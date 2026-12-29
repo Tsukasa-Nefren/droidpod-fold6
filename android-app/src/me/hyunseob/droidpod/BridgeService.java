@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.List;
@@ -490,7 +491,19 @@ public class BridgeService extends Service {
                     return PhoneFiles.handleBinaryDownload(this, PhoneAccessibilityService.instance, body);
                 }
                 return handleRpc(rpc::dispatch, body);
+            }, new LocalLink.RequestArrival() {
+                private boolean first = true;
+
+                @Override
+                public void begin() {
+                    // The first request keeps what was captured when the connection was accepted (atArrival): it may have
+                    // waited there since before a pause that is over by now. A later one arrived after the answer before it.
+                    if (!first) InputPauseGuard.begin(BridgeService.this);
+                    first = false;
+                }
             });
+        } catch (SocketTimeoutException idle) {
+            // Nothing more came through this connection: a normal end.
         } catch (Throwable e) { // an Error on this thread would end the process, and every client's call with it
             // The class name only: the message could quote the request.
             Log.e(TAG, "handleLocalHttp error: " + e.getClass().getSimpleName());
