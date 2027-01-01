@@ -419,6 +419,48 @@ public class TakeControlTest {
         }
     }
 
+    private void split(String left, String right) {
+        A11y w = screen();
+        AccessibilityWindowInfo front = w.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Left", new Rect(0, 0, 160, 470),
+                Node.of(left, "View", 0, 0, 160, 470));
+        shadowOf(front).setActive(true);
+        shadowOf(front).setFocused(true);
+        w.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Right", new Rect(160, 0, 320, 470), Node.of(right, "View", 160, 0, 320, 470));
+        shadowOf(service).setWindows(w.service.getWindows());
+        shadowOf(service).setRootInActiveWindow(front.getRoot());
+    }
+
+    /** Opening a page keeps an app busy for longer than a hurried question waits. What the owner does meanwhile still goes to it. */
+    @Test @Config(sdk = 33, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void anAppThatIsBusyForAMomentGetsEveryInput() throws Exception {
+        for (boolean two : new boolean[] {false, true}) {
+            SlowApps.reset();
+            try {
+                if (two) split("test.form", "test.other");
+                begin();
+                JSONObject args = tap(1);
+                assertEquals("sent", call("take_input", args).optString("outcome"));
+                SlowApps.takes("test.form", 600);
+                JSONObject again = call("take_input", args.put("seq", 2).put("x", 55));
+                assertEquals(two + again.toString(), "sent", again.optString("outcome"));
+                int seq = 2;
+                for (long takes : new long[] {600, SlowApps.NEVER}) {
+                    for (String action : new String[] {"swipe", "home"}) {
+                        SlowApps.takes("test.form", 0);
+                        args = tap(++seq).put("action", action).put("x2", 40).put("y2", 140);
+                        SlowApps.takes("test.form", takes);
+                        JSONObject r = call("take_input", args);
+                        assertEquals(two + action + takes + r, "sent", r.optString("outcome"));
+                    }
+                }
+                SlowApps.takes("test.form", 0);
+                assertTrue(call("take_end", viewer()).getBoolean("ok"));
+            } finally {
+                SlowApps.reset();
+            }
+        }
+    }
+
     @Test public void pendingAgentMustDrainBeforeOwnerCanSeeAnything() throws Exception {
         assertTrue(TakeControl.enterAgent(service));
         FutureTask<JSONObject> claim = new FutureTask<>(() -> call("take_begin", viewer()));
@@ -1338,6 +1380,26 @@ public class TakeControlTest {
     private StatusBarNotification posted(int id, Notification n, long at) {
         return new StatusBarNotification("test.form", "test.form", id, null, 10100, 1, 0, n,
                 UserHandle.getUserHandleForUid(Process.myUid()), at);
+    }
+
+    /** The app posts a conversation again with the owner's answer in it, and Android goes on showing what the other one wrote. */
+    @Test public void privateMessageStaysPrivateWhenTheOwnerAnswersIt() throws Exception {
+        NotificationBridgeService ns = Robolectric.buildService(NotificationBridgeService.class).create().get();
+        begin();
+        long during = System.currentTimeMillis(), after = during + 60000;
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        android.app.Person me = new android.app.Person.Builder().setName("Me").build();
+        android.app.Person anna = new android.app.Person.Builder().setName("Anna").build();
+        Notification.MessagingStyle chat = new Notification.MessagingStyle(me).addMessage("secret", during, anna)
+                .addMessage("ok", after, (android.app.Person) null);
+        ns.onNotificationPosted(posted(1, new Notification.Builder(service, "channel").setWhen(after).setStyle(chat).build(), after));
+        assertEquals(0, ns.getNotifications("", 20, false).getInt("count"));
+
+        chat.addMessage("later", after + 1000, anna);
+        ns.onNotificationPosted(posted(1, new Notification.Builder(service, "channel").setWhen(after).setStyle(chat).build(), after + 1000));
+        String seen = ns.getNotifications("", 20, false).getJSONArray("notifications").toString();
+        assertTrue(seen, seen.contains("later"));
+        assertFalse(seen, seen.contains("secret"));
     }
 
     /** An app posts its notification again for many reasons, and Android gives it a new time then. */

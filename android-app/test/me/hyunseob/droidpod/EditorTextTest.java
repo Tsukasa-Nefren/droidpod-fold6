@@ -21,6 +21,9 @@ final class EditorTextTest {
         Check.that(EditorText.start("Dear Anna one\n\nBye", " \n\nBye") == 13, "the space at the cursor is gone");
         Check.that(EditorText.start("one one\n\none", " \n\none") == 7, "the line below is equal");
         Check.that(EditorText.start("Dear Anna", "") == 9 && EditorText.start("Dear Anna", "\u200b") == 9, "nothing behind the cursor");
+        Check.that(EditorText.start("Dear one\ntwo\n\u00a0Anna", " Anna") == 13, "the page made another space of the one in front");
+        Check.that(EditorText.start("Dear Anna one\n\ufffc\n", "\n\ufffc") == 13, "a line break came behind a picture at the end");
+        Check.that(EditorText.start("Dear Anna, one\ntwo\n", "\u200b") == 19 && EditorText.start("Dear Anna, one\ntwo\n", " ") == 19, "the line break is the text's");
         Check.that(EditorText.start("", "") == 0 && EditorText.start("ye", "Bye") == 0, "less than there was");
     }
 

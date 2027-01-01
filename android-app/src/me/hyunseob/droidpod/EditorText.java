@@ -23,6 +23,11 @@ final class EditorText {
         return !Character.isWhitespace(c) && !Character.isSpaceChar(c) && !noWidth(c) && c != '\ufffc';
     }
 
+    /** A space of any kind, but no line break. */
+    private static boolean isSpace(char c) {
+        return Character.getType(c) == Character.SPACE_SEPARATOR;
+    }
+
     private static boolean noWidth(char c) {
         return c == '\u200b' || c == '\ufeff';
     }
@@ -105,7 +110,8 @@ final class EditorText {
 
     /**
      * Where after begins in all, which ends with it. A page can have a space or a character without width at the cursor that is
-     * gone once something is typed there, so what shows is counted, and before that only as much space as there is.
+     * gone once something is typed there, so what shows is counted, and before that only as much space as there is. A page can
+     * also make another kind of space of one, and put a line break behind a picture at the very end.
      */
     static int start(CharSequence all, CharSequence after) {
         int i = all.length(), lead = 0;
@@ -116,10 +122,13 @@ final class EditorText {
             if (i == 0) return 0;
             i--;
         }
+        if (lead > 0 && lead == after.length() && after.charAt(lead - 1) == '\ufffc') {
+            while (i > 0 && all.charAt(i - 1) == '\n') i--;
+        }
         for (int j = lead - 1; j >= 0; j--) {
             if (noWidth(after.charAt(j))) continue;
             while (i > 0 && noWidth(all.charAt(i - 1))) i--;
-            if (i == 0 || all.charAt(i - 1) != after.charAt(j)) break;
+            if (i == 0 || all.charAt(i - 1) != after.charAt(j) && !(isSpace(all.charAt(i - 1)) && isSpace(after.charAt(j)))) break;
             i--;
         }
         while (i > 0 && noWidth(all.charAt(i - 1))) i--;
