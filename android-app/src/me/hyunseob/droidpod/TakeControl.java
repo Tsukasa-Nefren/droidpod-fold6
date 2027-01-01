@@ -81,9 +81,11 @@ final class TakeControl {
 
     // The sealed control status must confirm Go committed the return. A lost
     // event or a process restart is recovered by the next successful sync.
+    // Agents may go on meanwhile, only a handoff may not: as a writer this
+    // had them told that the owner has control, also while it waited for one.
     static void confirmNotificationReturn(Context ctx, Object ticket) {
         if (ticket == null) return;
-        gate.writeLock().lock();
+        gate.readLock().lock();
         try {
             if (ticket != pendingNotificationReturn(ctx)) return;
             SharedPreferences sp = prefs(ctx);
@@ -93,7 +95,7 @@ final class TakeControl {
         } catch (JSONException ignored) {
             // Keep withholding notifications if the private intervals are unreadable.
         } finally {
-            gate.writeLock().unlock();
+            gate.readLock().unlock();
         }
     }
 

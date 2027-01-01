@@ -180,6 +180,29 @@ public class TakeControlTest {
         }
     }
 
+    /** After a return by itself the app still closes the private time, and agents were told that the owner has control. */
+    @Test public void theReturnByItselfTurnsNoAgentAway() throws Exception {
+        installHome();
+        begin();
+        service.afterAction = () -> show("test.home");
+        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
+        Object ticket = TakeControl.pendingNotificationReturn(service);
+        assertNotNull(ticket);
+        assertTrue(TakeControl.enterAgent(service)); // the call of one agent runs
+        try {
+            FutureTask<Void> confirm = new FutureTask<>(() -> TakeControl.confirmNotificationReturn(service, ticket), null);
+            Thread sync = new Thread(confirm);
+            sync.start();
+            while (!confirm.isDone() && sync.getState() != Thread.State.WAITING) Thread.sleep(5);
+            FutureTask<JSONObject> other = new FutureTask<>(() -> call("get_tree", new JSONObject().put("settle", "none")));
+            new Thread(other).start();
+            JSONObject tree = other.get(3, TimeUnit.SECONDS);
+            assertTrue(tree.toString(), tree.has("screen"));
+        } finally {
+            TakeControl.exitAgent();
+        }
+    }
+
     private boolean homeWith(int type, String pkg, Rect bounds) {
         A11y windows = screen();
         windows.app("Home", Node.of("test.home", "View", 0, 0, 320, 470));
