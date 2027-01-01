@@ -27,6 +27,8 @@ public final class Tests {
         OcrEngineTest.run();
         FileRulesTest.run();
         EditionTest.run();
+        VideoQueueTest.run();
+        VideoTimingTest.run();
         System.out.println(Check.checks + " checks, " + Check.failures + " failed");
         if (Check.failures > 0) System.exit(1);
     }

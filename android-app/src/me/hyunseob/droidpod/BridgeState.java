@@ -125,6 +125,8 @@ final class BridgeState {
     final boolean webhookLastOk;
     /** Legacy (SDK<30) MediaProjection screenshot consent is granted and usable. */
     final boolean legacyScreenshotReady;
+    /** The owner lets the screen capture consent feed Take Control's video too. Ends with that consent. */
+    final boolean takeVideoAllowed;
     /** Legacy consent dialog is showing; remote tree/input is refused meanwhile. */
     final boolean legacyConsentPending;
     /** The owner's script policy as tsfunnel reports it; empty while it cannot be asked. */
@@ -193,6 +195,7 @@ final class BridgeState {
         webhookLast = e.webhookLast;
         webhookLastOk = e.webhookLastOk;
         legacyScreenshotReady = e.legacyScreenshotReady;
+        takeVideoAllowed = e.takeVideoAllowed;
         legacyConsentPending = e.legacyConsentPending;
         scriptPolicy = e.scriptPolicy;
         effectiveScriptPolicy = e.effectiveScriptPolicy;
@@ -250,6 +253,7 @@ final class BridgeState {
         String webhookLast = "";
         boolean webhookLastOk = true;
         boolean legacyScreenshotReady = false;
+        boolean takeVideoAllowed = false;
         boolean legacyConsentPending = false;
         String scriptPolicy = "";
         String effectiveScriptPolicy = "";
@@ -308,6 +312,7 @@ final class BridgeState {
             webhookLast = s.webhookLast;
             webhookLastOk = s.webhookLastOk;
             legacyScreenshotReady = s.legacyScreenshotReady;
+            takeVideoAllowed = s.takeVideoAllowed;
             legacyConsentPending = s.legacyConsentPending;
             scriptPolicy = s.scriptPolicy;
             effectiveScriptPolicy = s.effectiveScriptPolicy;

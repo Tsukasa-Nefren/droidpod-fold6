@@ -47,6 +47,8 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/MainUi.java" \
   "$PKG/OcrEngine.java" \
   "$PKG/OcrTemplates.java" \
+  "$PKG/VideoQueue.java" \
+  "$PKG/VideoTiming.java" \
   "$PKG/VolumePause.java" \
   "$PKG/OperationLog.java" \
   "$PKG/PixelSampler.java" \
