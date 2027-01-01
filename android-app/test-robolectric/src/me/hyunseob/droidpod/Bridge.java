@@ -1,6 +1,7 @@
 package me.hyunseob.droidpod;
 
 import android.os.SystemClock;
+import java.util.concurrent.ScheduledFuture;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.robolectric.util.ReflectionHelpers;
@@ -74,16 +75,21 @@ final class Bridge {
     }
 
     /** Android reports a change of the network, as the service's network callback hears it. */
-    Bridge networkChanged(String reason, boolean force) {
+    Bridge networkChanged(String reason, boolean rebind) {
         ReflectionHelpers.callInstanceMethod(service.supervisor, "scheduleNetworkPush",
-                ClassParameter.from(String.class, reason), ClassParameter.from(boolean.class, force));
+                ClassParameter.from(String.class, reason), ClassParameter.from(boolean.class, rebind));
         return this;
     }
 
-    /** What the service does once a change of the network has settled. */
-    Bridge pushNetwork(String reason, boolean force) {
-        ReflectionHelpers.callInstanceMethod(service.supervisor, "pushNetworkSnapshot",
-                ClassParameter.from(String.class, reason), ClassParameter.from(boolean.class, force));
+    /** The same, and what the service does about it until nothing is left to do. */
+    Bridge pushNetwork(String reason, boolean rebind) throws Exception {
+        networkChanged(reason, rebind);
+        ScheduledFuture<?> push;
+        do {
+            Thread.sleep(50);
+            service.monitorScheduler.submit(() -> {}).get();
+            push = ReflectionHelpers.getField(service.supervisor, "pendingNetworkPush");
+        } while (push != null && !push.isDone());
         return this;
     }
 

@@ -13,6 +13,7 @@ import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.PrintStream;
@@ -25,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.junit.After;
 import org.junit.Before;
@@ -220,6 +222,253 @@ public class BridgeSupervisorTest {
         return all.isEmpty() ? "" : all.get(all.size() - 1);
     }
 
+    /** How tsfunnel answers an update after which it has rebound its connections. */
+    private static final String REBOUND = "{\"ok\":true,\"online\":true,\"rebound\":true}";
+
+    /** A phone whose default network the test changes, with the callbacks Android makes for it, in their order. */
+    private static final class Phone implements AutoCloseable {
+        final ConnectivityManager cm = TestApp.app().getSystemService(ConnectivityManager.class);
+        final NetworkInfo wifi = cm.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
+        final NetworkInfo mobile = cm.getNetworkInfo(ConnectivityManager.TYPE_MOBILE);
+        final Bridge bridge = new Bridge(new Transcript()).running(true);
+        final FakeTsfunnel tsfunnel = new FakeTsfunnel().answer("/control/network", 200, REBOUND);
+        final ConnectivityManager.NetworkCallback android;
+
+        Phone() throws Exception {
+            bridge.service.supervisor.registerNetworkCallback();
+            android = shadowOf(cm).getNetworkCallbacks().iterator().next();
+        }
+
+        /** What Android answers when it is asked for the default network; null for none. */
+        LinkProperties becomes(NetworkInfo which, boolean validated) throws Exception {
+            shadowOf(cm).setActiveNetworkInfo(which);
+            if (which == null) return null;
+            LinkProperties lp = new LinkProperties();
+            lp.setInterfaceName(which == wifi ? "wlan0" : "rmnet0");
+            lp.setLinkAddresses(List.of(which == wifi ? address("192.168.1.5", 24) : address("10.0.0.8", 32)));
+            shadowOf(cm).setLinkProperties(cm.getActiveNetwork(), lp);
+            shadowOf(cm).setNetworkCapabilities(cm.getActiveNetwork(), capabilitiesOf(validated));
+            return lp;
+        }
+
+        /** Another default network, or the same one again. */
+        void joins(NetworkInfo which, boolean validated) throws Exception {
+            LinkProperties lp = becomes(which, validated);
+            android.onAvailable(cm.getActiveNetwork());
+            capabilities(validated);
+            android.onLinkPropertiesChanged(cm.getActiveNetwork(), lp);
+            android.onBlockedStatusChanged(cm.getActiveNetwork(), false);
+        }
+
+        private static NetworkCapabilities capabilitiesOf(boolean validated) {
+            NetworkCapabilities caps = ShadowNetworkCapabilities.newInstance();
+            shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            if (validated) shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+            return caps;
+        }
+
+        void capabilities(boolean validated) {
+            NetworkCapabilities caps = capabilitiesOf(validated);
+            shadowOf(cm).setNetworkCapabilities(cm.getActiveNetwork(), caps);
+            android.onCapabilitiesChanged(cm.getActiveNetwork(), caps);
+        }
+
+        void loses() {
+            Network gone = cm.getActiveNetwork();
+            shadowOf(cm).setActiveNetworkInfo(null);
+            android.onLost(gone);
+        }
+
+        /** What tsfunnel was told since the last time, one entry for each update, once the changes have settled. */
+        List<String> told() throws Exception {
+            bridge.service.monitorScheduler.schedule(() -> {}, 700, TimeUnit.MILLISECONDS).get(20, TimeUnit.SECONDS);
+            return toldSoFar();
+        }
+
+        List<String> toldSoFar() {
+            List<String> out = new ArrayList<>();
+            for (String line : tsfunnel.takeRequests().split("\n")) {
+                if (line.contains(" /control/network ")) out.add(line.trim());
+            }
+            return out;
+        }
+
+        /** Expects one update that says this. */
+        void tellsOnce(String when, String... what) throws Exception {
+            List<String> told = told();
+            assertEquals(when + ": " + told, 1, told.size());
+            for (String part : what) assertTrue(when + ": " + told, told.get(0).contains(part));
+        }
+
+        void tellsNothing(String when) throws Exception {
+            assertEquals(when, List.of(), told());
+        }
+
+        @Override
+        public void close() throws Exception {
+            bridge.running(false);
+            bridge.service.supervisor.unregisterNetworkCallback();
+            tsfunnel.close();
+        }
+    }
+
+    @Test
+    public void theSameNetworkBackWithTheSameAddressIsTold() throws Exception {
+        for (boolean paused : new boolean[] {false, true}) {
+            TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, paused).commit();
+            try (Phone phone = new Phone()) {
+                phone.joins(phone.mobile, true);
+                phone.tellsOnce("mobile data", "\"online\":true", "rmnet0=10.0.0.8");
+                phone.loses();
+                phone.joins(phone.mobile, true);
+                phone.tellsOnce("gone for a moment, paused=" + paused, "\"online\":true", "rmnet0=10.0.0.8");
+                phone.loses();
+                phone.tellsOnce("no network", "\"online\":false");
+                phone.joins(phone.mobile, true);
+                phone.tellsOnce("back after a while", "\"online\":true", "rmnet0=10.0.0.8");
+            }
+        }
+    }
+
+    @Test
+    public void wifiToMobileDataAndBack() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.joins(phone.wifi, true);
+            phone.tellsOnce("Wi-Fi", "wlan0=192.168.1.5");
+            phone.joins(phone.mobile, false);
+            phone.tellsOnce("mobile data, not checked by Android yet", "rmnet0=10.0.0.8");
+            phone.capabilities(false);
+            phone.capabilities(false);
+            phone.tellsNothing("another signal strength");
+            phone.capabilities(true);
+            phone.tellsOnce("Android found the internet behind it", "rmnet0=10.0.0.8");
+            phone.capabilities(true);
+            phone.tellsNothing("another signal strength");
+            phone.joins(phone.wifi, true);
+            phone.tellsOnce("Wi-Fi again", "wlan0=192.168.1.5");
+            phone.capabilities(true);
+            phone.tellsNothing("a network that stays");
+        }
+    }
+
+    /** The router loses its line for a moment: the phone keeps its Wi-Fi and its address. */
+    @Test
+    public void internetThatComesBackBehindTheSameWifiIsTold() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.joins(phone.wifi, true);
+            phone.tellsOnce("Wi-Fi");
+            phone.capabilities(false);
+            phone.tellsNothing("no internet behind it: nothing to rebind to");
+            phone.capabilities(true);
+            phone.tellsOnce("the internet is back", "\"online\":true");
+            phone.capabilities(false);
+            phone.capabilities(true);
+            phone.tellsOnce("gone for less than half a second", "\"online\":true");
+        }
+    }
+
+    /** What Android does to apps while the phone lies still with its display off, or while it saves data. */
+    @Test
+    public void aNetworkThatAndroidBlocksAndGivesBackIsTold() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.joins(phone.wifi, true);
+            phone.tellsOnce("Wi-Fi");
+            phone.android.onBlockedStatusChanged(phone.cm.getActiveNetwork(), true);
+            phone.tellsOnce("blocked", "\"online\":false");
+            phone.capabilities(true);
+            phone.tellsNothing("still blocked");
+            phone.android.onBlockedStatusChanged(phone.cm.getActiveNetwork(), false);
+            phone.tellsOnce("given back", "\"online\":true", "wlan0=192.168.1.5");
+        }
+    }
+
+    @Test
+    public void changesInQuickSuccessionDoNotPutOffTheUpdate() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.joins(phone.wifi, true);
+            for (int i = 0; i < 15; i++) {
+                Thread.sleep(100);
+                phone.android.onLinkPropertiesChanged(phone.cm.getActiveNetwork(), new LinkProperties());
+            }
+            List<String> told = phone.toldSoFar();
+            assertEquals("one update, while the changes still come: " + told, 1, told.size());
+        }
+    }
+
+    @Test
+    public void anUpdateThatDidNotHelpIsSentAgain() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.tsfunnel.answer("/control/network", 502, "{\"ok\":false,\"rebound\":true,\"error\":\"rebind\"}");
+            phone.joins(phone.mobile, true);
+            phone.tellsOnce("the rebind fails", "rmnet0");
+            phone.tsfunnel.answer("/control/network", 200, "{\"ok\":true,\"rebound\":false}");
+            List<String> again = new ArrayList<>();
+            await("a second try", () -> again.addAll(phone.toldSoFar()));
+            phone.tsfunnel.answer("/control/network", 200, REBOUND);
+            await("a third, as the second came too soon after another rebind", () -> again.addAll(phone.toldSoFar()));
+            assertEquals(again.toString(), 2, again.size());
+            phone.capabilities(true);
+            phone.tellsNothing("once it has worked");
+        }
+    }
+
+    @Test
+    public void anUpdateThatNeverHelpsIsGivenUpUntilTheNextChange() throws Exception {
+        try (Phone phone = new Phone()) {
+            phone.tsfunnel.answer("/control/network", 200, "{\"ok\":true,\"rebound\":false}");
+            phone.joins(phone.mobile, true);
+            Thread.sleep(20_000);
+            assertEquals("the update and three more", 4, phone.toldSoFar().size());
+            Thread.sleep(6_000);
+            assertEquals(List.of(), phone.toldSoFar());
+            phone.tsfunnel.answer("/control/network", 200, REBOUND);
+            phone.capabilities(true);
+            phone.tellsOnce("the next callback, though it changes nothing", "rmnet0");
+        }
+    }
+
+    /** What the environment cannot say to a new process, and nothing that it has said already. */
+    @Test
+    public void aNewProcessLearnsWhatItsEnvironmentDoesNotSay() throws Exception {
+        File bin = new File(LIB, "libtsfunnel.so");
+        Files.write(bin.toPath(), ("#!/bin/sh\necho '@" + LocalLink.eventTag(TestApp.linkSecret())
+                + " CONTROL_LISTENING=127.0.0.1:18788'\ntouch " + RUN + "/started\n"
+                + "while [ ! -f " + RUN + "/exit ]; do sleep 0.05; done\n").getBytes(StandardCharsets.UTF_8));
+        if (!bin.setExecutable(true)) throw new AssertionError("cannot make the fake tsfunnel executable");
+        for (boolean online : new boolean[] {true, false}) {
+            for (File old : RUN.listFiles()) old.delete();
+            Set<Thread> before = Thread.getAllStackTraces().keySet();
+            try (Phone phone = new Phone()) {
+                phone.bridge.service.getApplicationInfo().nativeLibraryDir = LIB.getPath();
+                // Which network there is stands before the launch, and Android calls after it.
+                phone.becomes(online ? phone.wifi : null, true);
+                phone.bridge.startSupervisor();
+                await("the launch", () -> new File(RUN, "started").exists());
+                if (online) {
+                    phone.joins(phone.wifi, true);
+                    phone.tellsNothing("the network it was started with");
+                } else {
+                    phone.tellsOnce("started without a network", "\"online\":false");
+                }
+
+                // The sign-in can take hours: tsfunnel makes up for the rebind by itself.
+                phone.tsfunnel.answer("/control/network", 200, "{\"ok\":true,\"rebound\":false,\"later\":true}");
+                phone.joins(phone.mobile, true);
+                phone.tellsOnce("another network during the sign-in", "rmnet0");
+                Thread.sleep(3000);
+                phone.capabilities(true);
+                phone.tellsNothing("it knows");
+            } finally {
+                new File(RUN, "exit").createNewFile();
+                for (Thread t : Thread.getAllStackTraces().keySet()) {
+                    if (before.contains(t) || t.getName().startsWith("droidpod-") || !t.getName().startsWith("Thread-")) continue;
+                    t.join(20_000);
+                    if (t.isAlive()) throw new AssertionError("the loop did not end");
+                }
+            }
+        }
+    }
+
     @Test
     public void networkUpdates() throws Exception {
         ConnectivityManager cm = (ConnectivityManager) TestApp.app().getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -227,7 +476,7 @@ public class BridgeSupervisorTest {
         StringBuilder all = new StringBuilder();
         Bridge b;
         try (FakeTsfunnel tsfunnel = new FakeTsfunnel()) {
-            tsfunnel.answer("/control/network", 200, "{\"ok\":true}");
+            tsfunnel.answer("/control/network", 200, REBOUND);
             Transcript log = new Transcript(tsfunnel);
             b = new Bridge(log);
 
@@ -288,12 +537,13 @@ public class BridgeSupervisorTest {
             log.title("tsfunnel is not there");
             tsfunnel.close();
             log.step("a forced update fails");
-            b.pushNetwork("available", true);
+            b.networkChanged("available", true);
+            Thread.sleep(1500);
             log.effects();
             all.append(log.text());
         }
         try (FakeTsfunnel tsfunnel = new FakeTsfunnel()) {
-            tsfunnel.answer("/control/network", 200, "{\"ok\":true}");
+            tsfunnel.answer("/control/network", 200, REBOUND);
             Transcript log = new Transcript(tsfunnel);
             log.title("tsfunnel is back: the next change is sent though nothing changed, the one after it is not");
             b.pushNetwork("link_changed", false);
@@ -308,6 +558,7 @@ public class BridgeSupervisorTest {
             log.effects();
             all.append(log.text());
         }
+        b.running(false);
         Golden.check("supervisor-network", all.toString());
     }
 

@@ -18,6 +18,7 @@ final class Diagnostics {
 
     private static final int LIMIT = 24, SLOW_LIMIT = 8;
     private static final int SLOW_MS = 5000;
+    private static final int MAX_RELAYS = 16; // maxPublicAddresses in public_check.go
     private static final DateTimeFormatter UTC = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
             .withZone(ZoneOffset.UTC);
     private static final String[] METRICS = {"accepted_at", "ok", "failed", "timeouts", "ok_at",
@@ -175,15 +176,18 @@ final class Diagnostics {
         if (s.childStartedAt != started || !canCheck(ctx, s)) return;
         String result = "unavailable";
         int ms = -1, connected = -1, secure = -1;
+        JSONObject v4 = null, v6 = null;
         try {
             JSONObject reply = ControlClient.controlCall("POST", "/control/funnel-check", new JSONObject(), 18000);
             if (reply.optInt("http_status") == 200) {
                 switch (reply.optString("result")) {
-                    case "ok": case "dns": case "tcp": case "tls": case "http":
+                    case "ok": case "partial": case "dns": case "tcp": case "tls": case "http":
                         result = reply.getString("result");
                         ms = reply.optInt("elapsed_ms", -1);
                         connected = reply.optInt("connected_ms", -1);
                         secure = reply.optInt("secure_ms", -1);
+                        v4 = reply.optJSONObject("ipv4");
+                        v6 = reply.optJSONObject("ipv6");
                 }
             }
         } catch (Exception ignored) {
@@ -191,10 +195,36 @@ final class Diagnostics {
         }
         if (started != BridgeState.get().childStartedAt || !Prefs.MODE_FUNNEL.equals(Prefs.networkMode(ctx))) return;
         try {
-            store(ctx).edit().putLong("check_run", started).putString("check", result)
+            SharedPreferences.Editor edit = store(ctx).edit().putLong("check_run", started).putString("check", result)
                     .putInt("ms", ms).putInt("connected", connected).putInt("secure", secure)
-                    .putLong("checked", System.currentTimeMillis()).apply();
+                    .putLong("checked", System.currentTimeMillis());
+            // Always both, so that a check without an answer does not show the counts of the one before.
+            saveRelays(edit, "v4_", v4);
+            saveRelays(edit, "v6_", v6);
+            edit.apply();
         } catch (RuntimeException ignored) {}
+    }
+
+    private static final String[] RELAYS = {"ok", "tcp", "tls", "http"};
+
+    private static void saveRelays(SharedPreferences.Editor edit, String prefix, JSONObject family) {
+        for (String key : RELAYS) edit.putInt(prefix + key, family == null ? 0 : family.optInt(key, -1));
+        edit.putBoolean(prefix + "unreachable", family != null && family.optBoolean("unreachable"));
+    }
+
+    /** What the check found at the relays of one IP family, or nothing when the counts make no sense. */
+    private static String relays(Context ctx, SharedPreferences p, String prefix, String family) {
+        int[] n = new int[RELAYS.length];
+        int total = 0;
+        for (int i = 0; i < n.length; i++) {
+            n[i] = p.getInt(prefix + RELAYS[i], 0);
+            if (n[i] < 0 || n[i] > MAX_RELAYS) return "";
+            total += n[i];
+        }
+        if (total == 0 || total > MAX_RELAYS) return "";
+        if (p.getBoolean(prefix + "unreachable", false) && n[1] == total)
+            return "\n" + ctx.getString(R.string.diag_ingress_unreachable, family, total);
+        return "\n" + ctx.getString(R.string.diag_ingress, family, n[0], total, n[1], n[2], n[3]);
     }
 
     private static String duration(int ms) {
@@ -227,6 +257,7 @@ final class Diagnostics {
     private static int probe(String result) {
         switch (result) {
             case "ok": return R.string.diag_success;
+            case "partial": return R.string.diag_partial;
             case "dns": return R.string.diag_dns;
             case "tcp": return R.string.diag_tcp;
             case "tls": return R.string.diag_tls;
@@ -276,6 +307,7 @@ final class Diagnostics {
                     ctx.getString(probe(p.getString("check", ""))), duration(ms)));
             out.append("\n").append(ctx.getString(R.string.diag_milestones,
                     duration(p.getInt("connected", -1)), duration(p.getInt("secure", -1))));
+            out.append(relays(ctx, p, "v4_", "IPv4")).append(relays(ctx, p, "v6_", "IPv6"));
         }
         long run = p.getLong("run", 0);
         if (run == 0) {

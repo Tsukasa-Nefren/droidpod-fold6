@@ -192,6 +192,7 @@ type networkManager struct {
 	now        func() time.Time
 	cooldown   time.Duration
 	lastRebind time.Time
+	owed       bool // a rebind was asked for before the sign-in
 	certWake   chan struct{}
 	changes    atomic.Uint64 // how often Android reported another network
 }
@@ -224,10 +225,26 @@ func (m *networkManager) signalCertWake() {
 	}
 }
 
+// setRebind says how to rebind, once the node is signed in, and makes up for
+// a rebind that was asked for before.
 func (m *networkManager) setRebind(fn func(context.Context) error) {
 	m.mu.Lock()
 	m.rebindFn = fn
+	owed := m.owed
+	m.owed = false
 	m.mu.Unlock()
+	if owed {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = m.rebind(ctx, "signed_in")
+	}
+}
+
+// rebindOwed reports whether a rebind waits for the sign-in.
+func (m *networkManager) rebindOwed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.owed
 }
 
 func (m *networkManager) isOnline() bool {
@@ -240,6 +257,7 @@ func (m *networkManager) rebind(ctx context.Context, reason string) (bool, error
 	m.mu.Lock()
 	fn := m.rebindFn
 	if fn == nil {
+		m.owed = true
 		m.mu.Unlock()
 		return false, nil
 	}
