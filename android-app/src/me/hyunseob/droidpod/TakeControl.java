@@ -1,9 +1,11 @@
 package me.hyunseob.droidpod;
 
 import android.accessibilityservice.AccessibilityService;
+import android.app.Notification;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.Arrays;
@@ -98,7 +100,15 @@ final class TakeControl {
     // A listener can reconnect after the handoff and replay active notifications.
     // Remember bounded time ranges, never their senders, keys or contents. Existing
     // conversations posted outside a handoff stay readable and replyable.
-    static boolean hideNotification(Context ctx, long postedAt) {
+    static boolean hideNotification(Context ctx, StatusBarNotification sbn) {
+        Notification n = sbn.getNotification();
+        if (n == null) return hideNotification(ctx, sbn.getPostTime());
+        // An app may post it again after the return, which gives it a new post time but not a new message.
+        return hideNotification(ctx, sbn.getPostTime(), n.when, NotificationBridgeService.lastMessageTime(n.extras));
+    }
+
+    /** @param saidAt when what it says is from, as far as the app tells */
+    static boolean hideNotification(Context ctx, long postedAt, long... saidAt) {
         SharedPreferences sp = prefs(ctx);
         if (sp.getBoolean(BLOCKED, false) || sp.contains(PRIVATE_SINCE)) return true;
         String saved = sp.getString(PRIVATE_INTERVALS, "");
@@ -106,7 +116,12 @@ final class TakeControl {
         try {
             JSONArray times = new JSONArray(saved);
             for (int i = 0; i < times.length(); i += 2) {
-                if (postedAt >= times.getLong(i) && postedAt <= times.getLong(i + 1)) return true;
+                long from = times.getLong(i), to = times.getLong(i + 1);
+                if (postedAt < from) continue; // up before the handoff, whatever time it names
+                if (postedAt <= to) return true;
+                for (long at : saidAt) {
+                    if (at >= from && at <= to) return true;
+                }
             }
             return false;
         } catch (JSONException e) {
@@ -233,6 +248,8 @@ final class TakeControl {
                     if (SystemClock.uptimeMillis() >= deadline) throw busy();
                 }
                 requireViewer(ax);
+                // The owner must be able to leave an app that hangs, and to see that it does.
+                ax.hurry();
                 if ("take_frame".equals(action)) {
                     long delay = ax.ownerCaptureDelay();
                     if (delay > 0) {
@@ -287,6 +304,7 @@ final class TakeControl {
                     } else {
                         frames.clear();
                     }
+                    if ("text".equals(p.optString("action"))) Ask.takeTime(); // the field has to answer
                     long ticket = ax.screenHold.generation();
                     check(ctx, start);
                     PhoneAccessibilityService.OwnerUpdate update = tap && !LegacyScreenCapture.isLegacy()
@@ -389,6 +407,8 @@ final class TakeControl {
         handoff = new Object();
         if (!saved) throw BridgeException.failed("storage_error", "Could not save handoff.");
         if (active) {
+            // An update restarts DroidPod, which would take the phone out of the owner's hands.
+            Updater.cancelAgentUpdate(null);
             check(ctx, start);
             generation = start;
             viewer = session;

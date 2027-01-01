@@ -1096,7 +1096,7 @@ MCP exposes only the instructions for finding the report.
 | `update_check_failed` | GitHub did not answer |
 | `update_download_failed`, `update_no_apk`, `update_storage_full` | The file could not be fetched, the release has none for this phone, or there is no room for it |
 | `update_verify_failed` | The file is damaged, or not a newer DroidPod from the same signer. It was not installed |
-| `update_declined`, `update_cancelled`, `update_install_failed` | Someone declined Android's question, the client's access ended (pause, revoke, switch), or Android refused the file |
+| `update_declined`, `update_cancelled`, `update_install_failed` | Someone declined Android's question, the client's access ended (pause, revoke, switch, Take Control), or Android refused the file |
 
 On a Samsung phone, **Auto Blocker** (Settings → Security and privacy) stops updates. The owner has to turn it off for
 the update.

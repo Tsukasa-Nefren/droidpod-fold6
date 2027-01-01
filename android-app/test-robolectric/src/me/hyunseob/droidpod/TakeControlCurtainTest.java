@@ -211,6 +211,20 @@ public class TakeControlCurtainTest {
         refused("blocked_app", agent("click", "text", "Go"));
     }
 
+    /** It takes a moment to let a touch through. What scrolled under the finger meanwhile is not what the owner saw. */
+    @Test public void whatMovesWhileItOpensIsNotTouched() throws Exception {
+        service.startBlackScreen();
+        idle();
+        take();
+        service.duringWait = () -> service.onAccessibilityEvent(AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_SCROLLED));
+        JSONObject late = tap(100, 100, 1);
+        refused("stale_screenshot", late);
+        assertEquals(late.toString(), "not_sent", late.optString("outcome"));
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+        service.duringWait = null;
+        assertEquals("sent", tap(100, 100, 2).optString("outcome"));
+    }
+
     @Test public void agentsNeitherStartNorEndItMeanwhile() throws Exception {
         take();
         refused("owner_control", agent("black_screen", "action", "on"));

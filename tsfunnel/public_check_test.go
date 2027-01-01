@@ -377,6 +377,12 @@ func TestForeignAnswersAreKnown(t *testing.T) {
 	}
 }
 
+// No test asks a real name server. Set before any test runs: a connection
+// that an earlier test left behind may still read it.
+func init() {
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no network") }}
+}
+
 func TestChecksOfThePublicPathTakeTurns(t *testing.T) {
 	app, _, _ := newTestApp(t)
 	app.funnelMode, app.publicBase = true, "https://node.invalid.ts.net"
@@ -403,9 +409,6 @@ func TestChecksOfThePublicPathTakeTurns(t *testing.T) {
 		app.stopProbing.Store(nil)
 		app.probing.Unlock()
 	}()
-	old := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no network") }}
-	defer func() { net.DefaultResolver = old }()
 	status, out := control(t, newControlServer(t, app), "secret", "POST", "/control/funnel-check", `{}`)
 	if status != http.StatusOK || out["result"] != "dns" || len(out) != 4 {
 		t.Fatalf("the owner's check: %d %v", status, out)

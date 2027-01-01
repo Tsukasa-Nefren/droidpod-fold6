@@ -372,7 +372,7 @@ public class NotificationBridgeService extends NotificationListenerService {
     }
 
     /** The timestamp of the newest MessagingStyle message, or 0 for any other notification. */
-    private static long lastMessageTime(Bundle extras) {
+    static long lastMessageTime(Bundle extras) {
         try {
             android.os.Parcelable[] messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES);
             if (messages == null || messages.length == 0) return 0;
@@ -534,7 +534,7 @@ public class NotificationBridgeService extends NotificationListenerService {
     private JSONObject recordNotification(StatusBarNotification sbn) {
         String pkg = sbn.getPackageName();
         if (BridgeService.PACKAGE.equals(pkg)) return null;
-        if (TakeControl.hideNotification(this, sbn.getPostTime())) {
+        if (TakeControl.hideNotification(this, sbn)) {
             replyTargets.remove(sbn.getKey());
             return null;
         }
@@ -657,7 +657,7 @@ public class NotificationBridgeService extends NotificationListenerService {
                 for (JSONObject old : history) recorded.add(old.optString("notification_key") + " " + old.optLong("post"));
             }
             for (StatusBarNotification sbn : active) {
-                if (TakeControl.hideNotification(this, sbn.getPostTime())) continue;
+                if (TakeControl.hideNotification(this, sbn)) continue;
                 String key = sbn.getKey();
                 live.put(key, sbn);
                 Notification n = sbn.getNotification();
@@ -875,7 +875,7 @@ public class NotificationBridgeService extends NotificationListenerService {
         // belong to another conversation, or to nothing at all.
         StatusBarNotification[] active = getActiveNotifications(new String[] {sbnKey});
         StatusBarNotification sbn = active != null && active.length > 0 ? active[0] : null;
-        if (sbn == null || TakeControl.hideNotification(this, sbn.getPostTime())) {
+        if (sbn == null || TakeControl.hideNotification(this, sbn)) {
             replyTargets.remove(sbnKey);
             throw BridgeException.notSent("notification_gone", "That notification is no longer active.");
         }

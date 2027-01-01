@@ -20,7 +20,11 @@ final class EditorText {
 
     /** Whether c shows as something. A line break an editor needs at the end, or one that a picture stands for, is no text. */
     private static boolean counts(char c) {
-        return !Character.isWhitespace(c) && !Character.isSpaceChar(c) && c != '\u200b' && c != '\ufeff' && c != '\ufffc';
+        return !Character.isWhitespace(c) && !Character.isSpaceChar(c) && !noWidth(c) && c != '\ufffc';
+    }
+
+    private static boolean noWidth(char c) {
+        return c == '\u200b' || c == '\ufeff';
     }
 
     /** s without anything that shows as space, or as nothing. */
@@ -97,6 +101,29 @@ final class EditorText {
     /** Whether two texts look the same. Spaces do not count. */
     static boolean same(CharSequence a, CharSequence b) {
         return bare(a).equals(bare(b));
+    }
+
+    /**
+     * Where after begins in all, which ends with it. A page can have a space or a character without width at the cursor that is
+     * gone once something is typed there, so what shows is counted, and before that only as much space as there is.
+     */
+    static int start(CharSequence all, CharSequence after) {
+        int i = all.length(), lead = 0;
+        while (lead < after.length() && !counts(after.charAt(lead))) lead++;
+        for (int j = after.length() - 1; j >= lead; j--) {
+            if (!counts(after.charAt(j))) continue;
+            while (i > 0 && !counts(all.charAt(i - 1))) i--;
+            if (i == 0) return 0;
+            i--;
+        }
+        for (int j = lead - 1; j >= 0; j--) {
+            if (noWidth(after.charAt(j))) continue;
+            while (i > 0 && noWidth(all.charAt(i - 1))) i--;
+            if (i == 0 || all.charAt(i - 1) != after.charAt(j)) break;
+            i--;
+        }
+        while (i > 0 && noWidth(all.charAt(i - 1))) i--;
+        return i;
     }
 
     /** Whether whole has part in it. Spaces do not count. */

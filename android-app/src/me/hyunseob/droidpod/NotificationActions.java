@@ -211,7 +211,7 @@ final class NotificationActions {
     private StatusBarNotification find(String sbnKey) {
         StatusBarNotification[] active = ns.getActiveNotifications(new String[] {sbnKey});
         // One that came while the owner had the phone stays the owner's.
-        return active != null && active.length > 0 && !TakeControl.hideNotification(ns, active[0].getPostTime()) ? active[0] : null;
+        return active != null && active.length > 0 && !TakeControl.hideNotification(ns, active[0]) ? active[0] : null;
     }
 
     private static Notification.Action find(Notification n, String button) throws BridgeException {

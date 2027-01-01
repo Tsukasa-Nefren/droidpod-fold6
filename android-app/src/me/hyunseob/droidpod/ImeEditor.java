@@ -543,13 +543,19 @@ final class ImeEditor {
 
     /**
      * Whether an editor with text holds what it did before text was typed: Lexical drops all of several lines when they go in anywhere
-     * but at the end of a line. Not known where the keyboard sees one line only and the last one of text looks the same.
+     * but at the end of a line. Not known where the keyboard sees one line or one word only and the end of text looks the same.
      */
     private static boolean nothing(Spot n, Spot s, String text) {
-        String was = s.before + s.after;
+        String was = s.before + s.after, last = text.substring(text.lastIndexOf('\n') + 1);
         return n.whole && n.selected.isEmpty() && !EditorText.blank(was) && !EditorText.blank(text.substring(0, text.indexOf('\n')))
                 && n.before.equals(s.before) && n.after.equals(s.after)
-                && (was.indexOf('\n') >= 0 || !s.before.endsWith(text.substring(text.lastIndexOf('\n') + 1)));
+                && (was.indexOf('\n') >= 0 || !s.before.endsWith(last) && !sameWord(s, last));
+    }
+
+    /** Monaco can give the keyboard only the word that the cursor touches: whether that would be the same one behind last. */
+    private static boolean sameWord(Spot s, String last) {
+        if ((s.before + s.after).chars().anyMatch(Character::isWhitespace)) return false;
+        return s.before.isEmpty() ? !Character.isLetterOrDigit(last.charAt(last.length() - 1)) : last.endsWith(s.before);
     }
 
     /**
@@ -563,7 +569,7 @@ final class ImeEditor {
         if (!n.whole || !n.selected.isEmpty() || !EditorText.same(all, s.before + first + s.after)) return -1;
         if (EditorText.same(n.before, s.before + first)) return n.before.length();
         // What follows is as it was, but for the line break that an editor needs at the end.
-        int end = all.length() - s.after.length();
+        int end = EditorText.start(all, s.after);
         boolean word = !Character.isWhitespace(first.charAt(first.length() - 1));
         while (word && end > n.before.length() && Character.isWhitespace(all.charAt(end - 1))) end--;
         return EditorText.same(n.before, s.before) && end > n.before.length() && EditorText.same(all.substring(0, end), s.before + first)
@@ -581,7 +587,9 @@ final class ImeEditor {
         for (int tries = 0; tries < 6; tries++) {
             if (tries > 0) SystemClock.sleep(60);
             Spot n = look(LOOK_LIMIT);
-            if (n.whole && n.selected.isEmpty() && EditorText.same(n.before, before) && EditorText.same(n.after, after)
+            // Lexical can have a space of its own selected in a new line, which goes with the next text.
+            boolean free = EditorText.blank(n.selected) && n.selected.indexOf('\n') < 0 && n.selected.indexOf('\ufffc') < 0;
+            if (n.whole && free && EditorText.same(n.before, before) && EditorText.same(n.after, after)
                     && (EditorText.blank(line) || EditorText.same(n.before.substring(n.before.lastIndexOf('\n') + 1), line))) return true;
         }
         return false;
@@ -818,14 +826,14 @@ final class ImeEditor {
         try {
             SystemClock.sleep(SETTLE_MS);
             Spot n = look(LOOK_LIMIT);
+            String all = n.before + n.after;
             // An editor for code gives one line, and the cursor is behind the new text in it already.
             if (n.before.indexOf('\n') < 0 && n.before.endsWith(text.substring(text.lastIndexOf('\n') + 1))
-                    && !EditorText.bare(n.before + n.after).startsWith(EditorText.bare(before + text))) return;
-            int end = n.before.length() + n.after.length() - after.length();
+                    && !EditorText.bare(all).startsWith(EditorText.bare(before + text))) return;
+            int end = EditorText.start(all, after);
             if (!whole || !n.whole || !n.selected.isEmpty() || n.before.length() >= end
                     || !EditorText.same(n.after.substring(end - n.before.length()), after)) return;
             // A line break the editor put in by itself, such as before a mention, is not part of the text.
-            String all = n.before + n.after;
             boolean word = !Character.isWhitespace(text.charAt(text.length() - 1));
             while (word && end > n.before.length() && Character.isWhitespace(all.charAt(end - 1))) end--;
             if (end == n.before.length()) return;

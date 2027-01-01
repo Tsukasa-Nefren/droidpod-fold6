@@ -2636,7 +2636,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * side by side a gesture can wait for another client's. Once the phone is
      * folded or the split changed, the same pixels may belong to another app.
      */
-    private final class Aim {
+    private class Aim {
         private final int[] size = screenSize();
         private final int rotation = displayRotation();
         private final boolean byNode;
@@ -8459,11 +8459,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
                 if (found || !w.isActive() || !w.isFocused() || !home.equals(app) || !Rect.intersects(display, b)) return false;
                 found = true;
-            } else if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM || front || !SYSTEM_UI.equals(app) || !isSystemBar(b, display)) {
+            } else if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM || front
+                    || !(SYSTEM_UI.equals(app) && isSystemBar(b, display) || home.equals(app) && isTaskbar(b, display))) {
                 return false;
             }
         }
         return found && now() < deadline;
+    }
+
+    /** On a wide display the launcher shows a taskbar, also at home: flat and near the bottom, not always at the edge. */
+    private static boolean isTaskbar(Rect bar, Rect display) {
+        return !bar.isEmpty() && display.contains(bar) && bar.width() > bar.height()
+                && bar.height() <= display.height() / 8 && bar.top >= display.height() * 3 / 4;
     }
 
     /** A status bar spans the top; a navigation bar or gesture handle lies in the middle of another edge. */
@@ -8484,18 +8491,31 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (layout != ownerLayout) throw BridgeException.notSent("stale_screenshot", "The screen changed before the input.");
     }
 
+    /** The black screen takes a moment to let a gesture through, and what was under the finger can be gone by then. */
+    private Aim ownerAim(long layout) {
+        return new Aim(false, true) {
+            @Override boolean resized() {
+                return false; // that is a change of the layout as well
+            }
+
+            @Override void check() throws BridgeException {
+                checkOwnerLayout(layout);
+            }
+        };
+    }
+
     private static final long OWNER_TAP_MS = 32;
 
     void ownerPress(int x, int y, long layout, boolean longPress) throws BridgeException {
         Path path = new Path();
         path.moveTo(x, y);
         checkOwnerLayout(layout);
-        requireCompleted(runGesture(path, longPress ? longPressMs() : OWNER_TAP_MS, null, x, y));
+        requireCompleted(runGesture(path, longPress ? longPressMs() : OWNER_TAP_MS, ownerAim(layout), x, y));
     }
 
     void ownerSwipe(int x1, int y1, int x2, int y2, long layout, int durationMs) throws BridgeException {
         checkOwnerLayout(layout);
-        requireCompleted(swipe(x1, y1, x2, y2, Math.max(50, Math.min(durationMs, 3000)), null));
+        requireCompleted(swipe(x1, y1, x2, y2, Math.max(50, Math.min(durationMs, 3000)), ownerAim(layout)));
     }
 
     void ownerGlobal(int action) throws BridgeException {

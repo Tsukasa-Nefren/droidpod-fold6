@@ -195,6 +195,11 @@ public class TakeControlTest {
         assertTrue(homeWith(system, ui, new Rect(w - 8, h / 4, w, h * 3 / 4)));
         assertTrue(homeWith(ime, "test.keyboard", new Rect(0, h, w, h + 250)));
         assertFalse(homeWith(ime, "test.keyboard", new Rect(0, h - 1, w, h + 250)));
+        // On a wide display the launcher's taskbar can float above the edge.
+        Rect taskbar = new Rect(w / 2, h - 60, w - 20, h - 40);
+        assertTrue(homeWith(system, "test.home", taskbar));
+        assertFalse(homeWith(system, ui, taskbar));
+        assertFalse(homeWith(system, "test.overlay", taskbar));
         assertFalse(homeWith(system, "test.overlay", handle));
         assertFalse(homeWith(system, ui, new Rect(0, h / 2, w, h / 2 + 20)));
         assertFalse(homeWith(system, ui, new Rect(0, h - 32, 32, h)));
@@ -296,6 +301,26 @@ public class TakeControlTest {
         assertTrue(call("take_end", viewer()).getBoolean("ok"));
         assertFalse(held());
         ShadowPowerManager.clearWakeLocks();
+    }
+
+    @Test @Config(sdk = 33, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void theOwnerSeesAndLeavesAnAppThatHangs() throws Exception {
+        SlowApps.reset();
+        try {
+            begin();
+            for (String pkg : new String[] {"test.form", "test.unknown"}) {
+                if (pkg.equals("test.form")) frameID(); // so that its name is known
+                else show(pkg);
+                SlowApps.takes(pkg, SlowApps.NEVER);
+                int homes = service.homePresses;
+                long start = SystemClock.uptimeMillis();
+                home();
+                assertEquals(pkg, homes + 1, service.homePresses);
+                assertTrue("no question took its five seconds", SystemClock.uptimeMillis() - start < SlowApps.NEVER);
+            }
+        } finally {
+            SlowApps.reset();
+        }
     }
 
     @Test public void pendingAgentMustDrainBeforeOwnerCanSeeAnything() throws Exception {
@@ -753,6 +778,37 @@ public class TakeControlTest {
         JSONObject history = ns.getNotifications("", 20, false);
         assertEquals(1, history.getInt("count"));
         assertEquals("previous", history.getJSONArray("notifications").getJSONObject(0).getString("text"));
+    }
+
+    private StatusBarNotification posted(int id, Notification n, long at) {
+        return new StatusBarNotification("test.form", "test.form", id, null, 10100, 1, 0, n,
+                UserHandle.getUserHandleForUid(Process.myUid()), at);
+    }
+
+    /** An app posts its notification again for many reasons, and Android gives it a new time then. */
+    @Test public void privateNotificationStaysPrivateWhenTheAppPostsItAgain() throws Exception {
+        NotificationBridgeService ns = Robolectric.buildService(NotificationBridgeService.class).create().get();
+        long before = System.currentTimeMillis() - 60000;
+        begin();
+        long during = System.currentTimeMillis();
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        long after = during + 60000;
+        Notification.Builder plain = new Notification.Builder(service, "channel").setWhen(during);
+        ns.onNotificationPosted(posted(1, plain.setContentText("private").build(), after));
+        android.app.Person anna = new android.app.Person.Builder().setName("Anna").build();
+        Notification.MessagingStyle chat = new Notification.MessagingStyle(anna).addMessage("secret", during, anna);
+        ns.onNotificationPosted(posted(2, new Notification.Builder(service, "channel").setWhen(after)
+                .setStyle(chat).build(), after));
+        assertEquals(0, ns.getNotifications("", 20, false).getInt("count"));
+
+        // What comes later is for agents again, and so is what was up before, even if it names a time in between.
+        chat.addMessage("later", after, anna);
+        ns.onNotificationPosted(posted(2, new Notification.Builder(service, "channel").setWhen(after)
+                .setStyle(chat).build(), after));
+        ns.onNotificationPosted(posted(3, plain.setContentText("meeting").build(), before));
+        String seen = ns.getNotifications("", 20, false).getJSONArray("notifications").toString();
+        assertTrue(seen, seen.contains("later") && seen.contains("meeting"));
+        assertFalse(seen, seen.contains("private") || seen.contains("secret"));
     }
 
     @Test public void passkeyOnlyAccountCanBeRevokedAndLocallyReleased() throws Exception {

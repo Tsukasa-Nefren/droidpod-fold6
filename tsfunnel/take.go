@@ -269,6 +269,31 @@ func (a *App) finishTakeLocked() string {
 	return ""
 }
 
+// A claim that failed has no viewer to return the phone, and no idle timer.
+// Undo its own block only: after an interruption, or when Android may still
+// be blocked, the barrier stays closed.
+func (a *App) undoClaim(ctx context.Context, generation uint64, code string) {
+	t := &a.take
+	t.mu.Lock()
+	interrupted := t.generation != generation
+	t.mu.Unlock()
+	if interrupted {
+		return
+	}
+	if code != "busy" { // Android is busy only before it switches modes.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, failed := a.takeRPC(ctx, "release", takeMessage{}); failed != "" {
+			return
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.generation == generation {
+		a.finishTakeLocked()
+	}
+}
+
 func (a *App) controlTakeEnd(w http.ResponseWriter, r *http.Request) {
 	if !readControlBody(w, r, &struct{}{}) {
 		return
@@ -371,6 +396,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		generation uint64
 		answer     any
 		code       string
+		blocked    bool // by this claim
 	)
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -406,7 +432,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 					return nil
 				}
 				t.request, t.client = m.Request, client
-				clear(t.pending)
+				blocked = true
 			}
 			if t.running > 0 {
 				drain = t.drained
@@ -466,6 +492,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			select {
 			case <-drain:
 			case <-ctx.Done():
+				if blocked {
+					a.undoClaim(ctx, generation, "busy")
+				}
 				return nil, "busy"
 			}
 		}
@@ -488,6 +517,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		t.cancel = nil
 		if ctx.Err() != nil {
 			t.freezeLocked()
+			generation = t.generation
 			code = "disconnected"
 			if op == "input" {
 				code = "unknown"
@@ -516,6 +546,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		}
 		switch op {
 		case "claim":
+			clear(t.pending)
 			t.viewer, t.owner, t.sequence = m.Session, owner, 0
 			a.armIdleLocked()
 			answer = map[string]string{"session": m.Session, "client": t.client.displayName(), "stun": a.takeSTUN}
@@ -548,7 +579,10 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		return nil
 	})
 	if err != nil {
-		return nil, "unauthorized"
+		answer, code = nil, "unauthorized"
+	}
+	if blocked && code != "" {
+		a.undoClaim(ctx, generation, code)
 	}
 	return answer, code
 }

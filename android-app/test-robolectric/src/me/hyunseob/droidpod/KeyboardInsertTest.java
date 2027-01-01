@@ -482,15 +482,21 @@ public class KeyboardInsertTest {
      * has the cursor before that first line again, where the text was typed.
      */
     @Test public void theFirstLineAloneIsBehindTheCursor() throws Exception {
-        for (String what : new String[] {"at the end", "above others", "late", "cursor stays"}) {
+        for (String what : new String[] {"at the end", "above others", "above others, mark at the cursor", "above others, space at the cursor",
+                "above others, space selected in the new line", "late", "cursor stays"}) {
             for (String how : new String[] {"append", "at_cursor"}) {
-                boolean above = what.equals("above others"), late = what.equals("late"), stays = what.equals("cursor stays");
+                boolean above = what.startsWith("above others"), late = what.equals("late"), stays = what.equals("cursor stays");
                 if (above && how.equals("append")) continue; // that is always the end
                 kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
                 String after = above ? "\n\nBye" : "";
-                web("Dear Anna" + after, true);
+                // Lexical has a character without width at the cursor, or a space in older versions, until something is typed there.
+                web("Dear Anna" + (what.endsWith("mark at the cursor") ? "\u200b" : what.endsWith("space at the cursor") ? " " : "") + after, true);
                 editor.start = editor.end = "Dear Anna".length();
                 editor.selects = !stays;
+                if (what.endsWith("selected in the new line")) editor.onEnter = () -> {
+                    editor.text = editor.text.substring(0, editor.start) + "\n\u00a0" + editor.text.substring(editor.end);
+                    editor.end = ++editor.start + 1;
+                };
                 Node box = field;
                 int[] reads = {0};
                 editor.onStep = () -> {
@@ -607,6 +613,8 @@ public class KeyboardInsertTest {
         String doc, copy = "";
         int from, to;
         boolean key = true, tells = true, indents, deaf;
+        /** Without EditContext Monaco gives an Android keyboard only the word that the cursor touches. */
+        boolean word;
 
         Code(String doc) {
             super(doc);
@@ -615,6 +623,12 @@ public class KeyboardInsertTest {
         }
         @Override public SurroundingText read(int limit) {
             onRead.run();
+            if (word) {
+                int a = from, z = to;
+                while (a > 0 && " ,.\n".indexOf(doc.charAt(a - 1)) < 0) a--;
+                while (z < doc.length() && " ,.\n".indexOf(doc.charAt(z)) < 0) z++;
+                return new SurroundingText(doc.substring(a, z), from - a, to - a, 0);
+            }
             if (!tells && from < to) return new SurroundingText("", 0, 0, 0);
             int a = doc.lastIndexOf('\n', from - 1) + 1, z = doc.indexOf('\n', to);
             return new SurroundingText(doc.substring(a, z < 0 ? doc.length() : z) + copy, from - a, to - a, 0);
@@ -703,6 +717,35 @@ public class KeyboardInsertTest {
             code.deaf = true;
             r = type("{\"text\":\"more\",\"at_cursor\":true}");
             assertFalse(what + r + code.steps, r.optBoolean("value_matches"));
+        }
+    }
+
+    /** The word at the cursor can be the same before and after several lines went in: they have to be there once. */
+    @Test public void severalLinesGoOnceIntoAnEditorThatGivesOneWord() throws Exception {
+        String[][] cases = {
+            // text, cursor, typed
+            {"Dear Anna", "0", "one\ntwo "}, {"Dear Anna", "0", "one\ntwo, "}, {"Dear Anna", "0", "one\ntwo."}, {"don't go", "0", "one\ntwo "},
+            {"Dear Anna", "4", " one\nmy Dear"}, {"Dear Anna", "4", " one\ntwo"}, {"Dear Anna", "0", "one\ntwo"},
+        };
+        for (String[] c : cases) {
+            int at = Integer.parseInt(c[1]);
+            kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+            Code code = new Code(c[0]);
+            code.word = true;
+            code.from = code.to = at;
+            web(code.read(1000).getText().toString(), true);
+            Node box = field;
+            code.onStep = () -> box.text(code.read(1000).getText().toString());
+            EditorInfo info = new EditorInfo();
+            info.packageName = APP;
+            info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | kind;
+            editor = code;
+            ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, () -> InputPauseGuard.beforeInput(a.service), code));
+            JSONObject r = type(new JSONObject().put("text", c[2]).put("at_cursor", true).toString());
+            String told = String.join("|", c) + r + code.steps;
+            assertEquals(told, c[0].substring(0, at) + c[2] + c[0].substring(at), code.doc);
+            assertEquals(told, "[" + c[2] + "]", code.steps.toString());
+            assertEquals(told, "sent", r.getString("outcome"));
         }
     }
 

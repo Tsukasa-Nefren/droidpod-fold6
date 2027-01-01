@@ -455,6 +455,83 @@ func TestTakeStopsStalledAgentResponses(t *testing.T) {
 	}
 }
 
+func TestTakeFailedClaimGivesThePhoneBack(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		ends       int32 // how often Android is told to return
+		blocked    bool
+	}{
+		{"agent_never_drains", "busy", 0, false},
+		{"busy", "busy", 0, false},
+		{"storage_error", "storage_error", 1, false},
+		{"response_lost", "bridge_bad_response", 1, false},
+		{"signed_out", "unauthorized", 1, false},
+		{"release_fails", "storage_error", 1, true},
+		{"pause", "disconnected", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var a *App
+			var begins, ends atomic.Int32
+			a = takeTestApp(t, func(req bridgeRequest) any {
+				if req.Action == "take_end" {
+					ends.Add(1)
+					if req.Params["session"] != "" {
+						t.Error("Android refuses the return of a viewer it does not know")
+					}
+					if tc.name == "release_fails" {
+						return map[string]string{"error_code": "storage_error"}
+					}
+				}
+				if req.Action != "take_begin" || begins.Add(1) > 1 {
+					return nil
+				}
+				switch tc.name {
+				case "response_lost":
+					return map[string]any{}
+				case "signed_out":
+					a.endOwnerSessions("owner")
+					return nil
+				case "pause":
+					a.setPaused(true)
+					a.setPaused(false)
+					return nil
+				}
+				return map[string]string{"error_code": tc.code}
+			})
+			key := takeLink(t, a)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			drains := tc.name == "agent_never_drains"
+			if drains {
+				if !a.take.enter(a.take.epoch.Load()) {
+					t.Fatal("agent refused")
+				}
+				ctx, cancel = context.WithTimeout(t.Context(), 50*time.Millisecond)
+				defer cancel()
+			}
+			_, code := a.takeOperation(ctx, "claim", "owner", takeMessage{Request: key})
+			if code != tc.code || a.take.blocked() != tc.blocked || ends.Load() != tc.ends {
+				t.Fatalf("code %q, blocked %v, returned %d times", code, a.take.blocked(), ends.Load())
+			}
+			if drains {
+				a.take.leave()
+				begins.Store(1)
+			}
+			if tc.blocked {
+				return
+			}
+			if s := a.lease.snapshot("agent"); s == nil || !*s.Mine {
+				t.Fatal("the agent that asked has no lease")
+			}
+			// The same link still works.
+			data, code := a.takeOperation(t.Context(), "claim", "second", takeMessage{Request: key})
+			if code != "" || data.(map[string]string)["client"] != "Pickle" {
+				t.Fatal("cannot claim again", code)
+			}
+		})
+	}
+}
+
 func TestTakeIdleAfterDisconnect(t *testing.T) {
 	calls := make(chan string, 1)
 	var claims atomic.Int32

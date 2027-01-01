@@ -773,6 +773,28 @@ test('canceling the compact return button keeps the session and screen', async (
   assert.equal(calls.some(c => c.op === 'release'), false);
 });
 
+test('an input the phone refused leaves the owner in control, an unknown one does not', async () => {
+  const {el, api, push, claim, calls, tap} = await viewer();
+  await claim();
+  let seq = 0;
+  for (const error of ['stale_screenshot', 'out_of_bounds', 'gesture_rejected', 'obscured', 'global_action_failed',
+    'ime_text_unavailable', 'ime_text_incomplete', 'ime_password', 'ime_changed', 'replace_unsupported', 'append_unsupported']) {
+    api.input = {error};
+    tap();
+    await flush();
+    assert.ok(!calls.some(c => c.op === 'disconnect'), error);
+    assert.equal(el.warning.textContent, JSON.parse(strings).take_input_failed, error);
+    push({...frame, seq:++seq, screenshot_id:'after-' + error});
+    await flush();
+    assert.equal(el.warning.hidden, true);
+  }
+  api.input = {error:'unknown'};
+  tap();
+  assert.equal(calls.at(-1).screenshot_id, 'after-append_unsupported');
+  await flush();
+  assert.ok(calls.some(c => c.op === 'disconnect'));
+});
+
 for (const binary of [false,true]) {
   test('late text refusal preserves the new frame and patch base, binary=' + binary, async () => {
     const {el, api, push, claim, calls, tap} = await viewer('', {binary});

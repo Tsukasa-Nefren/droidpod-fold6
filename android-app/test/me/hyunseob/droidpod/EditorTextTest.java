@@ -9,6 +9,18 @@ final class EditorTextTest {
         shows();
         place();
         isAll();
+        start();
+    }
+
+    private static void start() {
+        Check.that(EditorText.start("Dear Anna one\n\nBye", "\n\nBye") == 13, "nothing without width");
+        Check.that(EditorText.start("Dear Anna one\n\nBye", "\u200b\n\nBye") == 13, "the mark at the cursor is gone");
+        Check.that(EditorText.start("Dear Anna one\u200b\n\nBye", "\n\nBye") == 13, "a mark came");
+        Check.that(EditorText.start("Dear Anna one\u200b\n\nBye", "\u200b\n\nBye") == 13, "the mark stays");
+        Check.that(EditorText.start("Dear Anna one\n\nBye", " \n\nBye") == 13, "the space at the cursor is gone");
+        Check.that(EditorText.start("one one\n\none", " \n\none") == 7, "the line below is equal");
+        Check.that(EditorText.start("Dear Anna", "") == 9 && EditorText.start("Dear Anna", "\u200b") == 9, "nothing behind the cursor");
+        Check.that(EditorText.start("", "") == 0 && EditorText.start("ye", "Bye") == 0, "less than there was");
     }
 
     private static void isAll() {

@@ -557,7 +557,8 @@ final class Updater {
                 BridgeState.update(bs -> bs.updatePhase = UpdateRules.INSTALLING);
             });
             // The last look before the point of no return.
-            if (j.cancelled || (j.clientId != null && (Prefs.isPaused(ctx) || !Prefs.agentUpdatesEnabled(ctx)))) {
+            if (j.cancelled || (j.clientId != null
+                    && (Prefs.isPaused(ctx) || !Prefs.agentUpdatesEnabled(ctx) || TakeControl.blocked(ctx)))) {
                 throw new Failure(UpdateRules.CANCELLED);
             }
             ctx.getSharedPreferences(Prefs.PREFS, Context.MODE_PRIVATE).edit()

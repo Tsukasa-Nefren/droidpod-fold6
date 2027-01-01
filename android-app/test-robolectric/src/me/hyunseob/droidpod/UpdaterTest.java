@@ -348,6 +348,49 @@ public class UpdaterTest {
     }
 
     @Test
+    public void takingControlStopsAnAgentsUpdate() throws Exception {
+        for (boolean returned : new boolean[] {false, true}) {
+            String how = returned ? "taken and returned" : "taken";
+            Runnable takes = () -> {
+                takeControl("take_begin");
+                if (returned) takeControl("take_end");
+            };
+            github.midway = takes;
+            wasCancelled(how + " during the download");
+            takeControl("take_end");
+
+            github.afterwards = takes;
+            wasCancelled(how + " after the last byte");
+            takeControl("take_end");
+
+            call();
+            TestApp.settle();
+            androidAsks();
+            takes.run();
+            assertEquals(how, UpdateRules.CANCELLED, BridgeState.get().updateError);
+            assertEquals(how, 0, sessions().size());
+            takeControl("take_end");
+        }
+        check();
+        github.midway = () -> takeControl("take_begin");
+        Updater.start(ctx);
+        TestApp.settle();
+        assertEquals("the owner's goes on", UpdateRules.INSTALLING, BridgeState.get().updatePhase);
+        takeControl("take_end");
+    }
+
+    private void takeControl(String action) {
+        try {
+            JSONObject res = TakeControl.dispatch(ctx, action, new JSONObject().put("session", "take_end".equals(action) ? "" : "one"),
+                    android.os.SystemClock.uptimeMillis() + 3000);
+            // Without a session, only one that is under way can refuse.
+            if (!res.optBoolean("ok")) throw new AssertionError(res.toString());
+        } catch (org.json.JSONException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
     public void revokingStopsAnAgentsUpdate() throws Exception {
         try (FakeTsfunnel tsfunnel = new FakeTsfunnel()) {
             Object[][] answers = {

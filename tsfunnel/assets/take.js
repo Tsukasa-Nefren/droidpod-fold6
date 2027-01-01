@@ -613,6 +613,11 @@ async function showFrame(v, frame, render) {
   controls();
 }
 
+// Nothing reached the phone. Every other error may hide an input that did.
+const refused = ['stale_screenshot', 'no_focused_field', 'node_disabled', 'not_editable', 'set_text_failed', 'invalid_args',
+  'out_of_bounds', 'gesture_rejected', 'obscured', 'global_action_failed', 'ime_text_unavailable', 'ime_text_incomplete',
+  'ime_password', 'ime_changed', 'replace_unsupported', 'append_unsupported'];
+
 async function input(action, screenshot_id = live?.frame) {
   const v = live;
   if (!v || !v.frame || !screenshot_id || v.ending || document.hidden) return;
@@ -640,8 +645,7 @@ async function input(action, screenshot_id = live?.frame) {
     if (live !== v) return;
     if (seq === v.seq) v.sentAt = null;
     if (err.message === 'busy' || err.message === 'stale_input') disconnect(v, labels.take_check);
-    else if (['stale_screenshot', 'no_focused_field', 'node_disabled', 'not_editable',
-              'set_text_failed', 'invalid_args'].includes(err.message)) {
+    else if (refused.includes(err.message)) {
       // A newer frame can arrive before this rejection. Keep the patch
       // base even when the next frame has not finished decoding yet.
       if (v.displayed < seq) v.frame = null;
