@@ -119,8 +119,16 @@ func (a *App) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 		return
 	}
+	// Read with the time limit of every other body: a registration that
+	// never sends its own would hold a place for as long as it liked. A body
+	// that is too large or no JSON counts as an empty one, as before.
+	raw, err := readBody(w, r, maxRegisterBody, a.bodyTimeout)
+	if errors.Is(err, errBodyTimeout) {
+		writeJSON(w, http.StatusRequestTimeout, map[string]any{"error": "invalid_client_metadata", "error_description": err.Error()})
+		return
+	}
 	var body map[string]any
-	_ = json.NewDecoder(limitBody(w, r, maxRegisterBody)).Decode(&body)
+	_ = json.NewDecoder(bytes.NewReader(raw)).Decode(&body)
 	if body == nil {
 		body = map[string]any{}
 	}
