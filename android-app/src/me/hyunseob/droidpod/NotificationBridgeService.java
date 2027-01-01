@@ -490,6 +490,8 @@ public class NotificationBridgeService extends NotificationListenerService {
         for (Notification.Action act : notif.actions) {
             RemoteInput[] inputs = act.getRemoteInputs();
             if (inputs == null || inputs.length == 0 || act.actionIntent == null) continue;
+            // An app that opens needs the screen, which no reply waits for (DROIDPOD_BACKGROUND_REPLIES in TsSupervisor).
+            if (Build.VERSION.SDK_INT >= 31 && act.actionIntent.isActivity()) continue;
             Bundle extras = notif.extras;
             // One that names nobody may be from somebody else the next time it is posted.
             boolean nameless = isBlank(extras) && roomOf(extras).isEmpty()

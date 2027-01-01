@@ -403,9 +403,9 @@ func TestReadFieldPassesOnWhereTheTextIs(t *testing.T) {
 		{`var e = Error("x"); e.code = "no_match"; e.hint = "Nothing was sent. Look up."; throw e;`, "Nothing was sent. Look up.", "x"},
 		{`click("Next"); var e = Error("x"); e.code = "no_match"; e.hint = "Nothing was sent. Look up."; throw e;`,
 			"Earlier inputs were sent; check the screen before retrying. Look up.", "x"},
-		{`var e = Error("x"); e.code = "no_match"; throw e;`, errorHints["no_match"], "x"},
-		{`var e = Error("x"); e.code = "no_match"; Object.defineProperty(e, "hint", {get: function () { output("ran", 1); return "mine"; }}); throw e;`, errorHints["no_match"], "x"},
-		{`var e = Error("x"); e.code = "no_match"; e.hint = {toString: function () { output("ran", 1); return "mine"; }}; throw e;`, errorHints["no_match"], "x"},
+		{`exists("a"); var e = Error("x"); e.code = "no_match"; throw e;`, errorHints["no_match"], "x"},
+		{`exists("a"); var e = Error("x"); e.code = "no_match"; Object.defineProperty(e, "hint", {get: function () { output("ran", 1); return "mine"; }}); throw e;`, errorHints["no_match"], "x"},
+		{`exists("a"); var e = Error("x"); e.code = "no_match"; e.hint = {toString: function () { output("ran", 1); return "mine"; }}; throw e;`, errorHints["no_match"], "x"},
 		{`var e = Error("x"); e.hint = "` + strings.Repeat("b", 900) + `"; throw e;`, strings.Repeat("b", 500), "x"},
 	} {
 		app, _ := newScriptApp(t, func(req bridgeRequest) any {
@@ -953,7 +953,7 @@ func TestScriptFailureReadsTheScreenOnce(t *testing.T) {
 		t.Errorf("wait(\"Done\", opts) sent %v", waitParams)
 	}
 
-	out = runTestScript(t, app, fullCaller, `null.x; return 1;`, nil)
+	out = runTestScript(t, app, fullCaller, `exists("a"); null.x; return 1;`, nil)
 	if out["error_code"] != "script_error" || !strings.Contains(out["screen_summary"].(string), `"Loading"`) {
 		t.Errorf("script error = %v", out)
 	}
@@ -983,7 +983,7 @@ func TestScriptFailureScreenRespectsGuards(t *testing.T) {
 		}
 		return nil
 	})
-	out := runTestScript(t, app, fullCaller, `throw new Error("stop here");`, nil)
+	out := runTestScript(t, app, fullCaller, `exists("a"); throw new Error("stop here");`, nil)
 	if out["error_code"] != "script_error" || out["screen_summary"] != nil {
 		t.Errorf("script = %v", out)
 	}
@@ -1384,7 +1384,7 @@ func TestScriptCachedFailureScreenObeysEveryStop(t *testing.T) {
 		{"script stopped", func(_ *App, s *scriptRun) { s.abort = &scriptAbort{Code: "revoked"} }, ""},
 	} {
 		app, _ := newScriptApp(t, nil)
-		s := &scriptRun{a: app, ctx: context.Background(), opts: scriptOptions{Caller: fullCaller}}
+		s := &scriptRun{a: app, ctx: context.Background(), opts: scriptOptions{Caller: fullCaller}, onScreen: true}
 		tc.stop(app, s)
 		if got := s.failureScreen(&scriptAbort{Thrown: true, failure: &scriptFailure{summary: "cached"}}); got != tc.want {
 			t.Errorf("%s: failureScreen = %q, want %q", tc.name, got, tc.want)
@@ -1403,7 +1403,7 @@ func TestScriptFailureReadPausedMidFlightIsHidden(t *testing.T) {
 		}
 		return nil
 	})
-	out := runTestScript(t, app, fullCaller, `throw new Error("boom");`, nil)
+	out := runTestScript(t, app, fullCaller, `exists("a"); throw new Error("boom");`, nil)
 	if out["screen_summary"] != nil {
 		t.Errorf("screen_summary leaked after mid-flight pause: %v", out["screen_summary"])
 	}

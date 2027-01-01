@@ -74,6 +74,9 @@ func parseMode(raw string) (string, error) {
 }
 
 type App struct {
+	// backgroundReplies says that the phone offers no reply that an app answers by opening itself, which Android tells from 12 on.
+	backgroundReplies bool
+
 	take            takeControl
 	takeSTUN        string
 	takeTailnetOnly bool
@@ -526,6 +529,7 @@ func main() {
 
 	app := newApp(stateDir, localRPC, localSecret)
 	app.funnelMode = mode == modeFunnel
+	app.backgroundReplies = os.Getenv("DROIDPOD_BACKGROUND_REPLIES") == "1"
 	app.lease.born = app.lease.wall().UnixMilli()
 	// The app passes the persisted kill-switch state, so a restart of this
 	// process never silently resumes a paused server.

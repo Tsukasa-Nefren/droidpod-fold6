@@ -27,7 +27,7 @@ line per node.
 | `phone_request_control` | Request a [manual step](setup.md#take-control) with no arguments. Requires control scope. Share the returned `url` with the owner and wait. A new invitation replaces the previous one for that client. |
 | `phone_release` | Give up the screen when the task is done. See [One client at a time](#one-client-at-a-time) |
 | `phone_notifications` | Notifications captured in real time, screen on or off, the newest first; `more` says how many `limit` cut off. A conversation posted again without a new message, or a notification posted again with the same words and time, keeps its `posted_at`; a running one, such as a download, is listed once, as it is now, where it began. Replyable ones carry a `reply_key`, the ones still in the shade a `notification_key` and the titles of their buttons (`actions`). `withheld: true` means that Android 15 or newer kept the text (login codes and some other messages) from DroidPod: read it in the app or the notification shade |
-| `phone_reply_notification` | Answer through a notification's inline reply without opening the app; `operation_id`, `allow_duplicate` |
+| `phone_reply_notification` | Answer through a notification's inline reply without opening the app; `operation_id`, `allow_duplicate`. From Android 12 on, a reply that would open the app is not offered (`replyable: false`): open the notification instead |
 | `phone_notification_action` | `open` or `dismiss` a notification or press one of its buttons (`button`), without the notification shade; `operation_id`. See [Acting on a notification](#acting-on-a-notification) |
 | `phone_read_list` | Collect the rows of a scrolling list in one call: read, scroll, merge, repeat. See [Reading a list](#reading-a-list) |
 | `phone_get_pixels` | Sample RGB colors without a screenshot: `points` (up to 64) or a `region` grid with `step` / `max_samples` / `unique`. See [Split screen and windows](#split-screen-and-windows) |
@@ -239,7 +239,7 @@ what came up instead.
 A client that uses the screen keeps it for 30 seconds after its last call (10 seconds if it only read the
 screen), so that it can think between steps. Until then another client's screen tools answer `busy` with
 `retry_after_ms`, which starts again with each call of the first. Notifications, `phone_status` and `phone_list_apps`
-stay available to everyone.
+stay available to everyone. A script holds the screen only from its first step that needs it (see [Scripts](#scripts)).
 A client that names a `window` keeps only that window, and gives up the whole screen if it held it from an earlier
 call; `busy_scope` then says which one, and a call that names another window works at once. A call that needs the
 whole screen answers `busy` until the other client pauses or releases its window; only `wake` does not wait, because
@@ -411,8 +411,7 @@ answer `busy` while another client uses one of the windows.
   whole-screen lease conflicts with any window and vice versa. A window lock gives up the client's own idle
   lease on the whole screen. A window that is not there cannot be locked, and a call that names one holds
   nothing afterwards (`window_not_found`, `ambiguous_window`). With the screen off Android does not tell what is in
-  the windows: the answer is `screen_off` then, not that the window is gone, and nothing is locked or held either. A
-  `phone_script` still starts there beside other clients when all of them name their windows by package.
+  the windows: the answer is `screen_off` then, not that the window is gone, and nothing is locked or held either.
 - A window is held under all its names: when one client locked `right`, its id and its package are `busy`
   for others too. A menu, dialog or popup belongs to the part of the screen its app is in; an app in a
   pop-up window of its own is a part by itself. When clients use
@@ -967,7 +966,7 @@ round trips into one call, and `return` gives its result.
 from 1 to 9223372036854 for the whole run. Zero and null are invalid. For example, `120000` allows two minutes. Omit it for no script deadline.
 Neither input attempts nor delivered inputs have a quota. `mutating_calls` excludes `not_sent` inputs.
 Each Android call still has its own timeout. The caller must keep the request open. Client timeouts can
-cancel it, and other clients wait for screen access while it runs.
+cancel it, and other clients wait for the screen from its first step that needs it.
 With the screen off, a phone that nobody uses sleeps, and a script with it. Each phone call of a script keeps the
 phone awake for about 25 seconds, so one that polls (say `notifications()` with `sleep()`) goes on; without
 `timeout_ms` it does so until its caller hangs up.
@@ -1017,12 +1016,19 @@ return {total: total, count: items.length};
   and speaks of inputs only: `sent` if any input went out, `unknown` if one may have, `not_sent` otherwise,
   which is also what a successful read-only script answers (read `ok` for success). After `unknown`, inspect
   the screen before running anything again. `outputs` written before a failure are kept, except after a pause. A script that ends
-  on a failing step or its own error carries `screen_summary`, the screen it ended on as compact text (the
-  failing step's own screen, or one read taken right after); a stop by pause, revoke, a protection or the
+  on a failing step or its own error after it has used the screen carries `screen_summary`, the screen it ended on as
+  compact text (the failing step's own screen, or one read taken right after); a stop by pause, revoke, a protection or the
   time limit has none. One that ends on `ambiguous_selector` also has its `candidates` with their `node_id`.
 - **Scope and the screen.** With `phone:read` only, input functions fail with `insufficient_scope` and
-  nothing reaches the phone. A running script holds the screen lease, so no other client's input lands in
-  the middle of it. Pass `window` to `phone_script` / `phone_run_script` to hold only that window's lease;
+  nothing reaches the phone. A script takes the screen lease at its first step that needs the screen and holds
+  it to the end, so no other client's input lands between two of those steps. `status()`, `apps()`, `notifications()`,
+  `replyNotification()`, `globalAction("wake")`, and `notificationAction()` with `dismiss` need none: a script of these
+  alone runs while another client works, and leaves a lease its own client has as it is. On Android 11 and older a reply
+  needs the screen, because Android does not tell there whether it opens an app.
+  If another client holds the screen at that first step, the script ends with `busy`, also inside `try`. An answer
+  without `calls` means that nothing ran, and an *allow once* approval is still there. Otherwise the steps before it
+  did run: `outcome` is `sent` when one of them was an input, so run only what is left.
+  Pass `window` to `phone_script` / `phone_run_script` to hold only that window's lease;
   it also becomes the default `window` of every step that accepts one (a step's own `window` overrides it).
   A step that leaves that window (a `dpad_*` key, `home`, opening an app, another `window`) needs that part of the screen
   while it runs, and throws a catchable `busy` when another client holds it.

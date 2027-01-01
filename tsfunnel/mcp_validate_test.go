@@ -468,6 +468,7 @@ func TestReviewRegressions(t *testing.T) {
 
 	// M1: status().screen_lease uses JSON field names both inside JS and when returned.
 	leaseOut := runTestScript(t, app, fullCaller, `
+		read();
 		var sl = status().screen_lease;
 		return {mine: sl.mine, in_flight: sl.in_flight, tool: sl.active_tool, raw: sl};
 	`, nil)

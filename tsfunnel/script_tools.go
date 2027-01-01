@@ -363,10 +363,13 @@ func (a *App) toolRunScript(ctx context.Context, id any, args map[string]any, ca
 	})
 }
 
-// execScript runs code while holding the screen lease for the whole run, so
-// no other client's input lands between two of its steps. admit runs once
-// the lease is held and may still refuse (it is where a one-time approval is
-// used). Revoke All, or Revoke on the caller, stops the run where it stands.
+// execScript runs code and holds the screen lease from the first step that
+// needs the screen to the end, so no other client's input lands between two of
+// those steps. A script that needs none runs beside other clients. admit runs
+// once, before the first call to the phone and after the lease if that call
+// needs it, and may still refuse (it is where a one-time approval is used).
+// It does not run for a script that is stopped before that call.
+// Revoke All, or Revoke on the caller, stops the run where it stands.
 func (a *App) execScript(ctx context.Context, id any, name, code string, sargs map[string]any, timeout time.Duration, caller rpcCaller, hasCaller, control bool, scope string, window any, admit func() map[string]any) map[string]any {
 	ctx, untrack := a.trackScript(ctx, caller.ClientID)
 	defer untrack()
@@ -381,32 +384,53 @@ func (a *App) execScript(ctx context.Context, id any, name, code string, sargs m
 	if name != "" {
 		tool = "phone_run_script"
 	}
-	var leaseTTLMs int64
-	var windowUsed bool
+	var windowUsed, asked bool
+	// noScreen says why the script did not get the screen, and refused is
+	// the answer when admit said no.
+	var noScreen, refused map[string]any
+	opts := scriptOptions{
+		Code: code, Args: sargs, Timeout: timeout, Caller: caller, Window: window, Control: control, WindowUsed: &windowUsed,
+		Admit: func() bool {
+			if !asked {
+				asked, refused = true, admit()
+			}
+			return refused == nil
+		},
+	}
 	if a.lease != nil && hasCaller {
-		use := screenRead
-		if control {
-			use = screenControl
-		}
-		release, ttl, conflict, err := a.acquireScreen(ctx, caller, tool, use, scope, false)
-		if err != nil {
-			return errorResult(id, true, err)
-		}
-		if conflict != nil {
-			return leaseBusyResult(id, true, conflict)
-		}
-		leaseTTLMs = ttl.Milliseconds()
+		defer a.lease.scriptStarted(caller)()
+		release := func(bool) {}
 		defer func() { release(scope == "" || windowUsed) }()
-	}
-	if admit != nil {
-		if refused := admit(); refused != nil {
-			return refused
+		opts.TakeScreen = func(ctx context.Context) (int64, map[string]any) {
+			use := screenRead
+			if control {
+				use = screenControl
+			}
+			end, ttl, conflict, err := a.acquireScreen(ctx, caller, tool, use, scope, false)
+			if err != nil {
+				noScreen = errorFields(true, err)
+			} else if conflict != nil {
+				noScreen = busyFields(true, conflict)
+			} else {
+				release = end
+			}
+			return ttl.Milliseconds(), noScreen
 		}
 	}
-	res := a.runScript(ctx, scriptOptions{
-		Code: code, Args: sargs, Timeout: timeout, Caller: caller, Window: window,
-		Control: control, LeaseTTLMs: leaseTTLMs, WindowUsed: &windowUsed,
-	})
+	res := a.runScript(ctx, opts)
+	if noScreen != nil && res["error_code"] == noScreen["error_code"] {
+		if res["calls"] == 0 { // nothing ran, so it is refused like any other call
+			return textResult(id, marshalResult(noScreen), true)
+		}
+		mergeInto(noScreen, res)
+		res = noScreen
+		if hint, _ := res["hint"].(string); res["outcome"] == outcomeSent {
+			res["hint"] = "Earlier inputs of this script were sent: run only what is left. " + hint
+		}
+	}
+	if refused != nil {
+		return refused
+	}
 	code2, _ := res["error_code"].(string)
 	// The log names the script and the outcome, never its code, its
 	// arguments or a code the script chose for an error it threw.

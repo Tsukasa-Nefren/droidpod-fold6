@@ -244,7 +244,7 @@ func TestEqualWindowNamesAreOneScope(t *testing.T) {
 func TestBusyNamesTheWindowInUse(t *testing.T) {
 	app, _, _ := newSplitApp(t, nil)
 	mustCall(t, app, ctxBeta, "phone_click", map[string]any{"text": "Bravo", "window": "right"})
-	for tool, args := range map[string]map[string]any{"phone_get_tree": {}, "phone_click": {"text": "Alpha"}, "phone_script": {"code": "return 1"}} {
+	for tool, args := range map[string]map[string]any{"phone_get_tree": {}, "phone_click": {"text": "Alpha"}, "phone_script": {"code": "read()"}} {
 		m := mustBeBusy(t, app, ctxAlpha, tool, args)
 		if hint, _ := m["hint"].(string); m["busy_scope"] != "window right" || !strings.Contains(hint, "name the one you work in") {
 			t.Errorf("%s = %v", tool, m)
@@ -277,7 +277,7 @@ func TestLockHoldsUnderEveryNameOfTheWindow(t *testing.T) {
 		}
 		mustBeBusy(t, app, ctxAlpha, "phone_get_tree", map[string]any{"window": name})
 		mustBeBusy(t, app, ctxAlpha, "phone_lock", map[string]any{"action": "acquire", "window": name})
-		mustBeBusy(t, app, ctxAlpha, "phone_script", map[string]any{"code": "return 1", "window": name})
+		mustBeBusy(t, app, ctxAlpha, "phone_script", map[string]any{"code": "read()", "window": name})
 	}
 	if n := b.count("click") + b.count("get_tree"); n != 0 {
 		t.Errorf("%d calls got through the lock", n)

@@ -112,7 +112,7 @@ Scripts have no default deadline or input count limit. Set a positive `timeout_m
 - `outcome` tracks inputs only (a successful read-only script returns `ok:true, outcome:"not_sent"`). On failure, read `error_code`, `failed_call`, `logs`, `outputs` and `screen_summary`.
 - On `script_policy_blocked` / `script_not_approved` / `script_disabled` with `approval_url`, share the link and retry with the same code/name, same `args` and `approval_id`. When policy is `off` (no `approval_url`), ask the user to change the policy in the DroidPod app. Never rewrite code to work around policy. Offer to save a script (`phone_scripts` `save`) only when the user wants to repeat the task.
 - Every step that works in one window accepts `window`, the helpers too (`readField`, `exists`, `waitGone`, pixels, OCR); `openApp` and `openUrl` do not, `globalAction` only for `back`; `dpad_*` keys do not take over the script's window. Passing `window` to `phone_script` / `phone_run_script` scopes the script's screen lease to that window, the default for every step that accepts one (a step's own `window` overrides it).
-- To wait for a notification (an answer), loop over `notifications()`, also with the screen off; if nothing comes in 20 s, look in the app. Do not wait here for a login code: Android 15+ keeps its text from DroidPod (`withheld:true`, some other messages too). Open the messages or mail app and wait there for the new one, or ask the user. Set `package_filter` to (part of) the app's package, not its name, and pass `window` or keep it short: a script reserves the screen while it runs.
+- To wait for a notification (an answer), loop over `notifications()`, also with the screen off; if nothing comes in 20 s, look in the app. Do not wait here for a login code: Android 15+ keeps its text from DroidPod (`withheld:true`, some other messages too). Open the messages or mail app and wait there for the new one, or ask the user. Set `package_filter` to (part of) the app's package, not its name. This loop leaves the screen to other agents.
 
 ```js
 const from = Date.now(), end = from + 20000;
@@ -123,6 +123,7 @@ while (Date.now() < end) {
 }
 return null;
 ```
+- A script holds the screen from its first step that needs it to its end. `apps()`, `notifications()`, `status()`, `replyNotification()`, `globalAction("wake")`, and `notificationAction()` with `dismiss` need none and run beside other agents. If another client holds the screen at that first step, the script ends with `busy`, which `try` does not catch: read `outcome` and run only what is left, since a reply before it was sent.
 - A step of a script with `window` that leaves that window (a `dpad_*` key, opening an app, another `window`) needs that part of the screen for the moment it runs. If another client holds it, the step throws a catchable `busy` with `result.retry_after_ms`.
 - For full script examples and error tables, also see MCP resource `droidpod://script-api`.
 

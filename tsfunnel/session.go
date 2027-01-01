@@ -148,6 +148,18 @@ func (l *screenLease) streamOpened(c rpcCaller) func() {
 	return func() { add(-1) }
 }
 
+// scriptStarted counts a script as a stream does: its agent is there until the
+// returned func runs, also while the script does not use the screen.
+func (l *screenLease) scriptStarted(c rpcCaller) func() {
+	ended := l.streamOpened(c)
+	return func() {
+		ended()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.usedLocked(c)
+	}
+}
+
 func (l *screenLease) usedLocked(c rpcCaller) {
 	if u := l.sessions[c.agentKey()]; u != nil && c.Session != "" {
 		u.last = l.wall().UnixMilli()

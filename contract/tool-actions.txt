@@ -8,9 +8,11 @@
 #         phone_notification_action says none and still takes the control lease
 #         when the notification or its button opens an app.
 # action: "-" for a tool that runs in tsfunnel instead of being one phone
-#         action. Script tools check the scope of each step and take a
-#         read lease for a read-only token. A handoff invitation requires
-#         control scope but does not dispatch or journal a phone input.
+#         action. Script tools check the scope of each step and take the
+#         lease at the first step that needs the screen, a read lease for a
+#         read-only token. A reply in a script needs it before Android 12.
+#         A handoff invitation requires control scope but does not dispatch
+#         or journal a phone input.
 phone_request_control | - | yes | none
 phone_status | status | no | none
 phone_get_tree | get_tree | no | read
