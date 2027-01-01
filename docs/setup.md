@@ -307,9 +307,11 @@ Compare the client's attempt time with the UTC times on the phone. A dash means 
 - **Last MCP request** advances even for a rejected request. Other clients can also move it.
   An existing connection can carry requests without a new handshake. If the client times out and
   none of the times change, the phone may never have seen that attempt.
-- **Check Public Funnel** makes a fresh, anonymous HTTPS request to this phone's own `/health`
-  endpoint, with a 15-second budget. It follows no redirects and sends no report. TCP and TLS
-  times are measured from the start of the check. If a stage fails, later times stay blank.
+- **Check Public Funnel** looks up the phone's public name and makes a fresh, anonymous HTTPS request
+  to its own `/health` endpoint through each public address, up to 16 across IPv4 and IPv6, with a 15-second
+  budget for all. It follows no redirects and sends no report. TCP and TLS times are measured from the
+  start of the check, for the fastest address that got furthest. If a stage fails, later times stay blank.
+  [What the result means](#partial-funnel-outages) is explained below.
   The check contributes to accepted connections and TLS counts. Its marked HTTP request is
   excluded from **Last HTTP**, and it never calls MCP. A success only confirms the route from this
   phone. DNS, routing and ingress can differ for another device or a cloud connector. A failure
@@ -333,6 +335,31 @@ The app keeps up to 24 recent events and the latest listener sample in private s
 updates. Android 11 and later may also supply a previous app exit time and reason. Abrupt exits
 can leave gaps, and older versions cannot supply events they never recorded. Opening or copying
 diagnostics does not restart the node, change network mode or reset pairing.
+
+### Partial Funnel outages
+
+The public name of the phone leads to several Tailscale relays. If some of them fail, clients connect or time
+out depending on the address they pick. **Check Public Funnel** counts each IP family on its own, by the stage
+that failed.
+
+| Result | Meaning |
+| --- | --- |
+| **HTTPS responded on this phone** | Every relay that this network reaches led to the phone. |
+| **Partial Funnel outage** | The phone answered through at least one relay, so its server, certificate and Funnel setup work. The others failed on the way. Check [Tailscale status](https://status.tailscale.com) and try again later. Resetting the node or pairing again does not repair a relay, and a restart seldom helps. |
+| **TCP connection failed**, **TLS handshake failed** or **Missing or unexpected HTTP response** | No relay led to the phone. The label names the last stage that any of them got to. The cause can be the phone, its network or Funnel. Check **Listener ready** and Tailscale **Online** first. |
+| **DNS lookup failed** | No address was found, so none was tried. |
+
+**Not counted as an outage** means that no relay of that IP family took a connection while one of the other
+family did. A network with IPv4 or IPv6 alone looks like this. An outage of the whole family looks the same, so
+if the network has both, try again from another one.
+
+### When the network changes
+
+The phone refreshes its Tailscale connections when Android reports another network, when a network comes back
+with the same addresses, when the internet behind it works again and, from Android 10 on, when Android lets
+the app use it again after a block. If a refresh fails, or is due right after another one, it is tried again
+up to three times within 18 seconds. None of this restarts the server or resets the pairing, and it goes on
+during a pause.
 
 ### Diagnosing TLS delays
 

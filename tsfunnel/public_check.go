@@ -206,10 +206,7 @@ func (a *App) probePublicPath(ctx context.Context) publicResult {
 		func(ctx context.Context) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", hostOnly(a.publicBase))
 		},
-		func(ctx context.Context, ip netip.Addr) funnelResult {
-			tr, target := a.funnelProbe(ip)
-			return checkFunnel(ctx, tr, target)
-		})
+		a.checkAddress)
 	if ctx.Err() != nil {
 		return publicYielded
 	}

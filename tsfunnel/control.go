@@ -397,6 +397,7 @@ func (a *App) controlHandler() http.Handler {
 			"ok":      err == nil,
 			"online":  online,
 			"rebound": rebound,
+			"later":   a.net.rebindOwed(),
 		}
 		if err != nil {
 			resp["error"] = err.Error()

@@ -133,3 +133,52 @@ func TestControlNetworkEndpoint(t *testing.T) {
 		t.Fatalf("bad json: status=%d, want 400", status)
 	}
 }
+
+// Nobody may use a paused phone, but after a resume it has to be reachable at
+// once. The app sends an update for a return of the same network too.
+func TestReturnOfTheSameNetworkRebindsAPausedPhone(t *testing.T) {
+	app, clock, _ := newTestApp(t)
+	ctl := newControlServer(t, app)
+	rebinds := 0
+	app.net.setRebind(func(context.Context) error { rebinds++; return nil })
+	app.setPaused(true)
+	for want := 1; want <= 2; want++ {
+		status, out := control(t, ctl, "secret", "POST", "/control/network",
+			`{"ifaces":"rmnet0=10.0.0.8/32","default_iface":"rmnet0","online":true,"reason":"available"}`)
+		if status != http.StatusOK || out["rebound"] != true || rebinds != want || !app.isPaused() {
+			t.Fatalf("update %d: status=%d body=%v rebinds=%d", want, status, out, rebinds)
+		}
+		clock.t = clock.t.Add(rebindCooldown)
+	}
+}
+
+// The sign-in can take hours, and the network can change meanwhile.
+func TestRebindAskedForBeforeTheSignInIsMadeUpFor(t *testing.T) {
+	app, clock, _ := newTestApp(t)
+	ctl := newControlServer(t, app)
+	rebinds := 0
+	rebind := func(context.Context) error { rebinds++; return nil }
+	update := func() map[string]any {
+		_, out := control(t, ctl, "secret", "POST", "/control/network", `{"ifaces":"wlan0=198.51.100.9/24","online":true}`)
+		return out
+	}
+	for range 2 {
+		if out := update(); out["ok"] != true || out["rebound"] != false || out["later"] != true {
+			t.Fatalf("before the sign-in: %v", out)
+		}
+	}
+	app.net.setRebind(rebind)
+	if rebinds != 1 {
+		t.Fatalf("%d rebinds with the sign-in", rebinds)
+	}
+	clock.t = clock.t.Add(rebindCooldown)
+	if out := update(); out["rebound"] != true || out["later"] != false || rebinds != 2 {
+		t.Fatalf("after it: %v, %d rebinds", out, rebinds)
+	}
+
+	other, _, _ := newTestApp(t)
+	other.net.setRebind(rebind)
+	if rebinds != 2 {
+		t.Fatal("a rebind that nobody asked for")
+	}
+}

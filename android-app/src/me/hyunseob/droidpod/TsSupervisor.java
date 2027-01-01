@@ -42,8 +42,16 @@ final class TsSupervisor {
     private final Object tsProcessLock = new Object();
     private volatile Process tsProcess;
     private final Object networkPushLock = new Object();
+    // All guarded by networkPushLock. An update is due for as long as tsfunnel has not acted on the last change that
+    // needs a rebind, or knows another network than the phone has. Nothing that comes in between can lose one.
     private ScheduledFuture<?> pendingNetworkPush;
-    private String lastPushedNetworkKey = "";
+    private String networkReason = "";
+    private long rebindsNeeded;
+    private long rebindsDone;
+    private String toldNetworkKey = "";
+    private int networkRetries;
+    /** The default network, while Android keeps this app off it. */
+    private volatile Network blockedNetwork;
     private ConnectivityManager.NetworkCallback networkCallback;
 
     void startTsFunnelSupervisor() {
@@ -112,16 +120,19 @@ final class TsSupervisor {
                     env.put("DROIDPOD_UTC_OFFSET_MIN", Integer.toString(zone.getOffset(System.currentTimeMillis()) / 60_000));
                     env.put("HOME", svc.getFilesDir().getAbsolutePath());
                     env.put("TMPDIR", svc.getCacheDir().getAbsolutePath());
-                    NetworkSnapshot netSnap = snapshotActiveNetwork(svc);
+                    NetworkSnapshot netSnap;
+                    synchronized (networkPushLock) {
+                        netSnap = snapshotActiveNetwork(svc);
+                        // A new process has no old connections, but takes the phone to be online.
+                        rebindsDone = rebindsNeeded;
+                        toldNetworkKey = netSnap.online ? netSnap.key() : "";
+                    }
                     if (!netSnap.ifaces.isEmpty()) env.put("ANDROID_IFACES", netSnap.ifaces);
                     else env.remove("ANDROID_IFACES");
                     if (!netSnap.defaultIface.isEmpty()) env.put("ANDROID_DEFAULT_IFACE", netSnap.defaultIface);
                     else env.remove("ANDROID_DEFAULT_IFACE");
                     if (!netSnap.dns.isEmpty()) env.put("ANDROID_DNS", netSnap.dns);
                     else env.remove("ANDROID_DNS");
-                    synchronized (networkPushLock) {
-                        lastPushedNetworkKey = netSnap.key();
-                    }
                     if (authKey != null && !authKey.isEmpty()) {
                         env.put("TS_AUTHKEY", authKey);
                     }
@@ -178,6 +189,8 @@ final class TsSupervisor {
                                 String event = line.substring(EVENT_PREFIX.length());
                                 Log.i(TAG, "[tsfunnel] " + event);
                                 svc.handleTsEvent(event);
+                                // From here on it takes updates.
+                                if (event.startsWith("CONTROL_LISTENING=")) scheduleNetworkPush("tsfunnel_ready", false);
                             } else {
                                 Log.i(TAG, "[tsfunnel] " + line);
                             }
@@ -339,14 +352,15 @@ final class TsSupervisor {
         return false;
     }
 
-    private static NetworkSnapshot snapshotActiveNetwork(Context ctx) {
+    private NetworkSnapshot snapshotActiveNetwork(Context ctx) {
         try {
             ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return new NetworkSnapshot("", "", "", true);
             Network active = cm.getActiveNetwork();
             if (active == null) return new NetworkSnapshot("", "", "", false);
             NetworkCapabilities caps = cm.getNetworkCapabilities(active);
-            boolean online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+            boolean online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && !active.equals(blockedNetwork);
             LinkProperties lp = cm.getLinkProperties(active);
             if (lp == null) return new NetworkSnapshot("", "", "", online);
 
@@ -380,9 +394,17 @@ final class TsSupervisor {
             ConnectivityManager cm = (ConnectivityManager) svc.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return;
             networkCallback = new ConnectivityManager.NetworkCallback() {
+                /** The network behind which Android found no internet yet, or none any more. */
+                private Network withoutInternet;
+                private boolean registered;
+
                 @Override
                 public void onAvailable(Network network) {
-                    scheduleNetworkPush("available", true);
+                    withoutInternet = null;
+                    blockedNetwork = null;
+                    // Android names the network that is there already as the first one.
+                    scheduleNetworkPush("available", registered);
+                    registered = true;
                 }
 
                 @Override
@@ -392,7 +414,18 @@ final class TsSupervisor {
 
                 @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
-                    scheduleNetworkPush("capabilities_changed", false);
+                    // The internet behind a network can go and come back with the same addresses.
+                    boolean works = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    boolean back = works && network.equals(withoutInternet);
+                    withoutInternet = works ? null : network;
+                    scheduleNetworkPush("capabilities_changed", back);
+                }
+
+                @Override
+                public void onBlockedStatusChanged(Network network, boolean blocked) {
+                    if (blocked == network.equals(blockedNetwork)) return;
+                    blockedNetwork = blocked ? network : null;
+                    scheduleNetworkPush(blocked ? "blocked" : "unblocked", true);
                 }
 
                 @Override
@@ -418,23 +451,41 @@ final class TsSupervisor {
         }
     }
 
-    private void scheduleNetworkPush(String reason, boolean force) {
-        if (!svc.running) return;
+    /**
+     * Tells tsfunnel half a second after the first of several changes, so that changes that keep coming cannot put the
+     * update off. rebind says that connections may have died although the addresses stayed as they were.
+     */
+    private void scheduleNetworkPush(String reason, boolean rebind) {
         synchronized (networkPushLock) {
-            if (pendingNetworkPush != null) pendingNetworkPush.cancel(false);
-            pendingNetworkPush = svc.monitorScheduler.schedule(
-                    () -> pushNetworkSnapshot(reason, force), 500, TimeUnit.MILLISECONDS);
+            if (!svc.running) return;
+            networkReason = reason;
+            if (rebind) rebindsNeeded++;
+            if (pendingNetworkPush != null) {
+                if (networkRetries == 0 || !rebind) return;
+                pendingNetworkPush.cancel(false); // a retry that is seconds away
+            }
+            networkRetries = 0;
+            queueNetworkPush(500);
         }
     }
 
-    private void pushNetworkSnapshot(String reason, boolean force) {
-        if (!svc.running) return;
-        NetworkSnapshot snap = snapshotActiveNetwork(svc);
-        String key = snap.key();
+    private void queueNetworkPush(long delayMs) {
+        pendingNetworkPush = svc.monitorScheduler.schedule(this::pushNetworkSnapshot, delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    private void pushNetworkSnapshot() {
+        String reason;
+        long rebinds;
+        NetworkSnapshot snap;
         synchronized (networkPushLock) {
-            if (!force && key.equals(lastPushedNetworkKey)) return;
-            lastPushedNetworkKey = key;
+            pendingNetworkPush = null;
+            if (!svc.running) return;
+            reason = networkReason;
+            rebinds = rebindsNeeded;
+            snap = snapshotActiveNetwork(svc);
+            if (rebinds == rebindsDone && snap.key().equals(toldNetworkKey)) return;
         }
+        boolean done = false;
         try {
             JSONObject body = new JSONObject();
             body.put("ifaces", snap.ifaces);
@@ -442,14 +493,20 @@ final class TsSupervisor {
             body.put("dns", snap.dns);
             body.put("online", snap.online);
             body.put("reason", reason);
-            ControlClient.controlCall("POST", "/control/network", body, 4000);
-            Log.i(TAG, "Network update pushed (" + reason + "): online=" + snap.online
-                    + " iface=" + snap.defaultIface + " dns=" + (snap.dns.isEmpty() ? "none" : "set"));
+            JSONObject reply = ControlClient.controlCall("POST", "/control/network", body, 4000);
+            // Right after another rebind it does none. Before the sign-in it does one later, by itself.
+            done = reply.optBoolean("ok") && (!snap.online || reply.optBoolean("rebound") || reply.optBoolean("later"));
+            Log.i(TAG, "Network update pushed (" + reason + "): online=" + snap.online + " iface=" + snap.defaultIface
+                    + " dns=" + (snap.dns.isEmpty() ? "none" : "set") + " done=" + done);
         } catch (Exception e) {
-            // tsfunnel may still be starting; clear the cached key so the next
-            // callback retries.
-            synchronized (networkPushLock) {
-                lastPushedNetworkKey = "";
+            // tsfunnel may still be starting.
+        }
+        synchronized (networkPushLock) {
+            if (done) {
+                rebindsDone = rebinds;
+                toldNetworkKey = snap.key();
+            } else if (svc.running && pendingNetworkPush == null && networkRetries < 3) {
+                queueNetworkPush(2500L << networkRetries++);
             }
         }
     }

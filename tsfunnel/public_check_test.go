@@ -410,7 +410,7 @@ func TestChecksOfThePublicPathTakeTurns(t *testing.T) {
 		app.probing.Unlock()
 	}()
 	status, out := control(t, newControlServer(t, app), "secret", "POST", "/control/funnel-check", `{}`)
-	if status != http.StatusOK || out["result"] != "dns" || len(out) != 4 {
+	if status != http.StatusOK || out["result"] != "dns" || out["ipv4"] == nil || out["ipv6"] == nil || len(out) != 6 {
 		t.Fatalf("the owner's check: %d %v", status, out)
 	}
 	if ctx.Err() == nil {
