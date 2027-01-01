@@ -3181,6 +3181,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // The naps count too: an interrupted thread does not sleep, and a clock can stand still.
         for (long slept = 0; slept <= look && now() < end && others.length() > 0 && q.id == null && isMissing(q); slept += 100) {
             if (InputPauseGuard.blocked(this)) throw BridgeException.guarded("paused", "DroidPod was paused on the phone.");
+            if (TakeControl.ownerWaits()) throw BridgeException.guarded("owner_control", "The owner takes control.");
             if (wait) {
                 guardScreen(false);
                 refreshCache();
@@ -8559,6 +8560,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
         TakeControl.requireViewer(this);
         InputPauseGuard.beforeInput(this);
         if (!sendGlobal(action)) throw BridgeException.notSent("global_action_failed", "The system refused the action.");
+    }
+
+    /** A back closes whatever is on top: a keyboard, or the page once that has gone. The other ones leave everything alike. */
+    void ownerBack(long layout) throws BridgeException {
+        checkOwnerLayout(layout);
+        ownerGlobal(GLOBAL_ACTION_BACK);
     }
 
     /** performGlobalAction is final: tests stand in here. */
@@ -15119,6 +15126,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // The one look more goes on from what the app has answered.
             if (!extra) refreshCache();
             if (InputPauseGuard.blocked(this)) throw BridgeException.guarded("paused", "DroidPod was paused on the phone.");
+            if (TakeControl.ownerWaits()) throw BridgeException.guarded("owner_control", "The owner takes control.");
             // A wait can outlast the app it started in; matching text inside a
             // protected app would leak its screen one guess at a time.
             guardScreen(false);

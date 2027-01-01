@@ -180,6 +180,8 @@ when the display was off.
    return. Existing agents can see the current screen again after return.
    Notifications posted during control are withheld from the notification
    feed and webhook, also when the app posts the same message again later.
+   Text copied during control is withheld from `phone_clipboard` until
+   something else is copied, but an agent can still paste it on the screen.
    Content left in an app may still be readable later.
 5. The phone starts a five-minute timer when you take control or reconnect.
    Successful phone input resets it. Watching the screen or closing the tab

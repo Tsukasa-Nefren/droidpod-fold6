@@ -5,6 +5,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.KeyguardManager;
 import android.app.Notification;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -44,6 +46,7 @@ public class TakeControlTest {
         Runnable afterAction = () -> {};
 
         int homePresses;
+        int backPresses;
         long homeReadyAt;
 
         @Override boolean onlyHomeVisible(String home, long deadline) {
@@ -51,6 +54,10 @@ public class TakeControlTest {
         }
 
         @Override boolean sendGlobal(int action) {
+            if (action == GLOBAL_ACTION_BACK) {
+                backPresses++;
+                return true;
+            }
             assertEquals(GLOBAL_ACTION_HOME, action);
             homePresses++;
             afterAction.run();
@@ -175,6 +182,29 @@ public class TakeControlTest {
         }
     }
 
+    /** After a return by itself the app still closes the private time, and agents were told that the owner has control. */
+    @Test public void theReturnByItselfTurnsNoAgentAway() throws Exception {
+        installHome();
+        begin();
+        service.afterAction = () -> show("test.home");
+        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
+        Object ticket = TakeControl.pendingNotificationReturn(service);
+        assertNotNull(ticket);
+        assertTrue(TakeControl.enterAgent(service)); // the call of one agent runs
+        try {
+            FutureTask<Void> confirm = new FutureTask<>(() -> TakeControl.confirmNotificationReturn(service, ticket), null);
+            Thread sync = new Thread(confirm);
+            sync.start();
+            while (!confirm.isDone() && sync.getState() != Thread.State.WAITING) Thread.sleep(5);
+            FutureTask<JSONObject> other = new FutureTask<>(() -> call("get_tree", new JSONObject().put("settle", "none")));
+            new Thread(other).start();
+            JSONObject tree = other.get(3, TimeUnit.SECONDS);
+            assertTrue(tree.toString(), tree.has("screen"));
+        } finally {
+            TakeControl.exitAgent();
+        }
+    }
+
     private boolean homeWith(int type, String pkg, Rect bounds) {
         A11y windows = screen();
         windows.app("Home", Node.of("test.home", "View", 0, 0, 320, 470));
@@ -283,6 +313,36 @@ public class TakeControlTest {
         assertEquals(400, PhoneFiles.handleBinaryDownload(service, service, new byte[0]).status);
     }
 
+    /** The first back closes a keyboard. Once that has closed by itself, the same back would close the page below. */
+    @Test public void aBackMeantForTheKeyboardDoesNotReachThePage() throws Exception {
+        A11y typing = screen();
+        typing.app("Form", Node.of("test.form", "View", 0, 0, 320, 470));
+        AccessibilityWindowInfo keyboard = typing.window(AccessibilityWindowInfo.TYPE_INPUT_METHOD, "Keyboard",
+                new Rect(0, 300, 320, 470), Node.of("test.keyboard", "View", 0, 300, 320, 470));
+        java.util.List<AccessibilityWindowInfo> windows = new java.util.ArrayList<>(typing.service.getWindows());
+        shadowOf(service).setWindows(windows);
+        shadowOf(service).setRootInActiveWindow(typing.service.getRootInActiveWindow());
+        begin();
+        JSONObject back = viewer().put("action", "back").put("screenshot_id", frameID());
+        JSONObject home = viewer().put("action", "home");
+
+        windows.remove(keyboard);
+        shadowOf(service).setWindows(windows);
+        AccessibilityEvent closed = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED);
+        ReflectionHelpers.setField(AccessibilityEvent.class, closed, "mWindowChangeTypes", AccessibilityEvent.WINDOWS_CHANGE_REMOVED);
+        service.onAccessibilityEvent(closed);
+        refusal(call("take_input", back), "stale_screenshot");
+        assertEquals(0, service.backPresses);
+
+        // From a picture without the keyboard it is meant for the page. Home leads to the same place from anywhere.
+        assertEquals("sent", call("take_input", back.put("screenshot_id", frameID())).getString("outcome"));
+        assertEquals(1, service.backPresses);
+        home.put("screenshot_id", frameID());
+        service.onAccessibilityEvent(closed);
+        assertEquals("sent", call("take_input", home).getString("outcome"));
+        assertEquals(1, service.homePresses);
+    }
+
     private static boolean held() {
         PowerManager.WakeLock lock = ShadowPowerManager.getLatestWakeLock();
         return lock != null && lock.isHeld();
@@ -360,6 +420,51 @@ public class TakeControlTest {
         }
         assertTrue(claim.get(3, TimeUnit.SECONDS).getBoolean("ok"));
         assertTrue(TakeControl.blocked(service));
+    }
+
+    /** tsfunnel drops the answer of an agent's phone_wait at once, but the phone went on looking until its time was up. */
+    @Test public void aWaitOfAnAgentEndsWhenTheOwnerTakesControl() throws Exception {
+        ownerGetsThePhoneDuring("wait", new JSONObject().put("text", "Nowhere").put("timeout_ms", 10000));
+    }
+
+    /** With another client on the screen, tsfunnel first has the phone look for the window that a phone_wait names. */
+    @Test public void aWaitForAWindowEndsWhenTheOwnerTakesControl() throws Exception {
+        ownerGetsThePhoneDuring("same_window", new JSONObject().put("window", "test.absent")
+                .put("others", new org.json.JSONArray().put("test.form")).put("wait_ms", 10000));
+    }
+
+    private void ownerGetsThePhoneDuring(String action, JSONObject p) throws Exception {
+        FutureTask<JSONObject> wait = new FutureTask<>(() -> rpc.dispatch(action, p, SystemClock.uptimeMillis() + 15000, "", 0));
+        new Thread(wait).start();
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> wait.get(300, TimeUnit.MILLISECONDS));
+        FutureTask<JSONObject> claim = new FutureTask<>(() -> rpc.dispatch("take_begin", viewer(),
+                SystemClock.uptimeMillis() + 15000, "", 0));
+        long start = System.nanoTime();
+        new Thread(claim).start();
+        while (!claim.isDone()) { // the phone's clock goes with the real one
+            Thread.sleep(10);
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(10));
+        }
+        long took = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(claim.get().toString(), claim.get().optBoolean("ok"));
+        assertTrue("control came after " + took + " ms", took < 2000);
+        refusal(wait.get(3, TimeUnit.SECONDS), "owner_control");
+    }
+
+    /** An input runs to its end, and a claim that gives up on it leaves the next wait alone. */
+    @Test public void aClaimThatFailedEndsNoLaterWait() throws Exception {
+        assertTrue(TakeControl.enterAgent(service));
+        try {
+            FutureTask<JSONObject> claim = new FutureTask<>(() -> rpc.dispatch("take_begin", viewer(),
+                    SystemClock.uptimeMillis() + 300, "", 0));
+            new Thread(claim).start();
+            refusal(claim.get(3, TimeUnit.SECONDS), "busy");
+        } finally {
+            TakeControl.exitAgent();
+        }
+        JSONObject wait = call("wait", new JSONObject().put("text", "Nowhere").put("timeout_ms", 0).put("return_tree", false));
+        assertFalse(wait.toString(), wait.has("error_code"));
+        assertFalse(wait.toString(), wait.getBoolean("matched"));
     }
 
     @Test public void lockAndPauseStillRefuseOwnerPixelsAndInput() throws Exception {
@@ -834,6 +939,53 @@ public class TakeControlTest {
         String seen = ns.getNotifications("", 20, false).getJSONArray("notifications").toString();
         assertTrue(seen, seen.contains("later") && seen.contains("meeting"));
         assertFalse(seen, seen.contains("private") || seen.contains("secret"));
+    }
+
+    private void copied(String text, long at) {
+        ClipboardManager cm = service.getSystemService(ClipboardManager.class);
+        cm.setPrimaryClip(ClipData.newPlainText("", text));
+        ReflectionHelpers.callInstanceMethod(cm.getPrimaryClip().getDescription(), "setTimestamp",
+                ReflectionHelpers.ClassParameter.from(long.class, at));
+    }
+
+    private void agentsRead(String text) throws Exception {
+        assertEquals(text, ClipboardActivity.readFocused(service).getString("text"));
+    }
+
+    private void agentsAreRefusedTheClip() {
+        assertEquals("clipboard_protected", assertThrows(BridgeException.class, () -> ClipboardActivity.readFocused(service)).code);
+    }
+
+    @Test public void whatTheOwnerCopiedStaysPrivate() throws Exception {
+        long before = System.currentTimeMillis() - 1000;
+        begin();
+        long during = System.currentTimeMillis();
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        copied("secret", during);
+        agentsAreRefusedTheClip();
+        copied("earlier", before);
+        agentsRead("earlier");
+        copied("later", during + 60000);
+        agentsRead("later");
+    }
+
+    /** Until tsfunnel confirms a return by itself, the time is the owner's. */
+    @Test public void whatTheOwnerCopiedStaysPrivateAfterAReturnByItself() throws Exception {
+        installHome();
+        long before = System.currentTimeMillis() - 1000;
+        begin();
+        service.afterAction = () -> show("test.home");
+        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
+        long during = System.currentTimeMillis();
+        for (boolean confirmed : new boolean[] {false, true}) {
+            if (confirmed) TakeControl.confirmNotificationReturn(service, TakeControl.pendingNotificationReturn(service));
+            copied("secret", during);
+            agentsAreRefusedTheClip();
+            copied("earlier", before);
+            agentsRead("earlier");
+        }
+        copied("later", during + 60000);
+        agentsRead("later");
     }
 
     @Test public void passkeyOnlyAccountCanBeRevokedAndLocallyReleased() throws Exception {

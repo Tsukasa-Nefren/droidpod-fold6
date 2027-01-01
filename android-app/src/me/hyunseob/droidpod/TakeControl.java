@@ -81,9 +81,11 @@ final class TakeControl {
 
     // The sealed control status must confirm Go committed the return. A lost
     // event or a process restart is recovered by the next successful sync.
+    // Agents may go on meanwhile, only a handoff may not: as a writer this
+    // had them told that the owner has control, also while it waited for one.
     static void confirmNotificationReturn(Context ctx, Object ticket) {
         if (ticket == null) return;
-        gate.writeLock().lock();
+        gate.readLock().lock();
         try {
             if (ticket != pendingNotificationReturn(ctx)) return;
             SharedPreferences sp = prefs(ctx);
@@ -93,7 +95,7 @@ final class TakeControl {
         } catch (JSONException ignored) {
             // Keep withholding notifications if the private intervals are unreadable.
         } finally {
-            gate.writeLock().unlock();
+            gate.readLock().unlock();
         }
     }
 
@@ -110,7 +112,16 @@ final class TakeControl {
     /** @param saidAt when what it says is from, as far as the app tells */
     static boolean hideNotification(Context ctx, long postedAt, long... saidAt) {
         SharedPreferences sp = prefs(ctx);
-        if (sp.getBoolean(BLOCKED, false) || sp.contains(PRIVATE_SINCE)) return true;
+        return sp.getBoolean(BLOCKED, false) || sp.contains(PRIVATE_SINCE) || inPrivateInterval(sp, postedAt, saidAt);
+    }
+
+    /** Whether the owner had the phone when this was copied. Android notes that time with every clip. */
+    static boolean hideClip(Context ctx, long copiedAt) {
+        SharedPreferences sp = prefs(ctx);
+        return copiedAt >= sp.getLong(PRIVATE_SINCE, Long.MAX_VALUE) || inPrivateInterval(sp, copiedAt);
+    }
+
+    private static boolean inPrivateInterval(SharedPreferences sp, long postedAt, long... saidAt) {
         String saved = sp.getString(PRIVATE_INTERVALS, "");
         if (saved.isEmpty()) return false;
         try {
@@ -167,6 +178,11 @@ final class TakeControl {
     /** Whether this thread runs a request of the owner's viewer. No agent's call ever holds the writer. */
     static boolean isViewerThread() {
         return gate.isWriteLockedByCurrentThread();
+    }
+
+    /** Whether a handoff waits for the calls of agents that still run. Nothing else ever queues for the gate meanwhile. */
+    static boolean ownerWaits() {
+        return gate.hasQueuedThreads();
     }
 
     static boolean enterAgent(Context ctx) {
@@ -457,7 +473,7 @@ final class TakeControl {
                 ax.ownerGlobal(AccessibilityService.GLOBAL_ACTION_HOME);
                 return;
             case "back":
-                ax.ownerGlobal(AccessibilityService.GLOBAL_ACTION_BACK);
+                ax.ownerBack(frame.layout);
                 return;
             case "recents":
                 ax.ownerGlobal(AccessibilityService.GLOBAL_ACTION_RECENTS);
