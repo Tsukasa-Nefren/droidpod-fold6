@@ -44,6 +44,7 @@ public class TakeControlTest {
         Runnable afterAction = () -> {};
 
         int homePresses;
+        int backPresses;
         long homeReadyAt;
 
         @Override boolean onlyHomeVisible(String home, long deadline) {
@@ -51,6 +52,10 @@ public class TakeControlTest {
         }
 
         @Override boolean sendGlobal(int action) {
+            if (action == GLOBAL_ACTION_BACK) {
+                backPresses++;
+                return true;
+            }
             assertEquals(GLOBAL_ACTION_HOME, action);
             homePresses++;
             afterAction.run();
@@ -256,6 +261,36 @@ public class TakeControlTest {
         }
         assertTrue(call("take_end", viewer()).getBoolean("ok"));
         assertEquals(400, PhoneFiles.handleBinaryDownload(service, service, new byte[0]).status);
+    }
+
+    /** The first back closes a keyboard. Once that has closed by itself, the same back would close the page below. */
+    @Test public void aBackMeantForTheKeyboardDoesNotReachThePage() throws Exception {
+        A11y typing = screen();
+        typing.app("Form", Node.of("test.form", "View", 0, 0, 320, 470));
+        AccessibilityWindowInfo keyboard = typing.window(AccessibilityWindowInfo.TYPE_INPUT_METHOD, "Keyboard",
+                new Rect(0, 300, 320, 470), Node.of("test.keyboard", "View", 0, 300, 320, 470));
+        java.util.List<AccessibilityWindowInfo> windows = new java.util.ArrayList<>(typing.service.getWindows());
+        shadowOf(service).setWindows(windows);
+        shadowOf(service).setRootInActiveWindow(typing.service.getRootInActiveWindow());
+        begin();
+        JSONObject back = viewer().put("action", "back").put("screenshot_id", frameID());
+        JSONObject home = viewer().put("action", "home");
+
+        windows.remove(keyboard);
+        shadowOf(service).setWindows(windows);
+        AccessibilityEvent closed = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOWS_CHANGED);
+        ReflectionHelpers.setField(AccessibilityEvent.class, closed, "mWindowChangeTypes", AccessibilityEvent.WINDOWS_CHANGE_REMOVED);
+        service.onAccessibilityEvent(closed);
+        refusal(call("take_input", back), "stale_screenshot");
+        assertEquals(0, service.backPresses);
+
+        // From a picture without the keyboard it is meant for the page. Home leads to the same place from anywhere.
+        assertEquals("sent", call("take_input", back.put("screenshot_id", frameID())).getString("outcome"));
+        assertEquals(1, service.backPresses);
+        home.put("screenshot_id", frameID());
+        service.onAccessibilityEvent(closed);
+        assertEquals("sent", call("take_input", home).getString("outcome"));
+        assertEquals(1, service.homePresses);
     }
 
     private static boolean held() {

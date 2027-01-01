@@ -8524,6 +8524,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (!sendGlobal(action)) throw BridgeException.notSent("global_action_failed", "The system refused the action.");
     }
 
+    /** A back closes whatever is on top: a keyboard, or the page once that has gone. The other ones leave everything alike. */
+    void ownerBack(long layout) throws BridgeException {
+        checkOwnerLayout(layout);
+        ownerGlobal(GLOBAL_ACTION_BACK);
+    }
+
     /** performGlobalAction is final: tests stand in here. */
     boolean sendGlobal(int action) {
         return performGlobalAction(action);

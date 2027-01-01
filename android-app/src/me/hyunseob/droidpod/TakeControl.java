@@ -457,7 +457,7 @@ final class TakeControl {
                 ax.ownerGlobal(AccessibilityService.GLOBAL_ACTION_HOME);
                 return;
             case "back":
-                ax.ownerGlobal(AccessibilityService.GLOBAL_ACTION_BACK);
+                ax.ownerBack(frame.layout);
                 return;
             case "recents":
                 ax.ownerGlobal(AccessibilityService.GLOBAL_ACTION_RECENTS);
