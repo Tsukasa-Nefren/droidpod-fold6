@@ -213,15 +213,20 @@ func TestAScriptIsStoppedOnlyForItsOwnMemory(t *testing.T) {
 
 func TestWhatThePhoneAnswersCountsWhenTheScriptKeepsIt(t *testing.T) {
 	var stop atomic.Bool
-	app, _ := newMemoryApp(t, &stop, strings.Repeat("x", 1<<20))
-	m := <-startScript(t, app, ctxAlpha, map[string]any{"code": `const a = []; for (let i = 0; i < 400; i++) a.push(status()); return a.length`})
+	app, _ := newMemoryApp(t, &stop, strings.Repeat("x", 1<<18))
+	// The race detector takes a quarter of a second for each MiB of an answer. So a script holds 80 of the 96 MiB it may
+	// from the start, and answers only make up the rest. The sleep is for the next look at its memory.
+	const holds80 = `globalThis.own = []; for (let i = 0; i < 80; i++) own.push("x".repeat(1 << 10).repeat(1 << 10)); `
+	runtime.GC() // what other tests left behind would count as there before the script
+	m := <-startScript(t, app, ctxAlpha, map[string]any{"code": holds80 + `const a = []; for (let i = 0; i < 400; i++) a.push(status()); sleep(200); return a.length`})
 	if m["error_code"] != "script_memory_limit" {
-		t.Errorf("400 answers of 1 MiB kept: %v", m)
+		t.Errorf("80 MiB and 400 answers of a quarter of a MiB kept: %v", m)
 	}
-	// More than a script may hold, and no more: the race detector takes a quarter of a second for each.
-	m = <-startScript(t, app, ctxAlpha, map[string]any{"code": `let n = 0; for (let i = 0; i < 110; i++) n += status().text.length; return n`})
-	if m["result"] != float64(110<<20) {
-		t.Errorf("the same answers, not kept: %v", m)
+	// With these 20 MiB it has had more than a script may hold, and never held it.
+	runtime.GC()
+	m = <-startScript(t, app, ctxAlpha, map[string]any{"code": holds80 + `let n = 0; for (let i = 0; i < 80; i++) n += status().text.length; sleep(200); return n + own.length`})
+	if m["result"] != float64(20<<20+80) {
+		t.Errorf("80 MiB and 80 such answers, not kept: %v", m)
 	}
 }
 
