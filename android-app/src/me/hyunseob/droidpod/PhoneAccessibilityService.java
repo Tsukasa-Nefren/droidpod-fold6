@@ -9357,13 +9357,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** The answer when the keyboard typed into an editor of which Android shows nothing. */
     private static final String UNSEEN_EDITOR = "The tree does not show this editor. A phone_screenshot shows what is in it now.";
 
-    /** Whether around, the answer of e to a text it was given, comes back from it within a second. */
-    private boolean showsSoon(ImeEditor e, String around, String text) {
+    /** Whether around, the answer of e to a text it was given, comes back from it within a second; null when e does not give enough to tell. */
+    private Boolean showsSoon(ImeEditor e, String around, String text) {
         String was = EditorText.blank(text) ? null : e.was();
         long end = now() + 1000;
         SystemClock.sleep(ImeEditor.SETTLE_MS);
-        for (; !e.shows(around, was); SystemClock.sleep(50)) if (now() >= end) return false;
-        return true;
+        for (; ; SystemClock.sleep(50)) {
+            Boolean is = e.arrived(around, was);
+            if (Boolean.TRUE.equals(is) || now() >= end) return is;
+        }
     }
 
     /** Types into an editor that the tree does not show, such as one that a page or a game draws itself. */
@@ -9378,7 +9380,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         ImeEditor.Check check = () -> checkEditor(e, windowId, null, deadline, false);
         // An editor for code gives the keyboard only the lines around the cursor.
         boolean part = atCursor || append && e.web;
-        boolean matches;
+        boolean matches, unseen = false;
         boolean turn = takeTurn();
         long at = now();
         try {
@@ -9388,7 +9390,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 String around = !atCursor ? e.addAtEnd(text, null, check)
                         : e.web ? e.insert(text, null, check) : e.typeAtCursor(text, true, false, null, check);
                 Ask.result(new JSONObject().put("outcome", BridgeException.SENT).put("method", "ime_direct").put("value_matches", JSONObject.NULL));
-                matches = showsSoon(e, around, text);
+                Boolean shown = showsSoon(e, around, text);
+                unseen = shown == null;
+                matches = !unseen && shown;
             }
         } catch (BridgeException ex) {
             if (BridgeException.UNKNOWN.equals(ex.outcome)) {
@@ -9406,11 +9410,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw ex;
         }
         JSONObject out = new JSONObject().put("outcome", BridgeException.SENT)
-                .put("method", "ime_direct").put("value_matches", matches);
+                .put("method", "ime_direct").put("value_matches", unseen ? JSONObject.NULL : matches);
         if (!e.hint.isEmpty()) out.put("field", new JSONObject().put("hint", clip(e.hint, 80)));
         // Such an editor puts in brackets and spaces of its own.
-        if (part) out.put("hint", matches ? UNSEEN_EDITOR : "The text went in, but the editor changed it. Do not type it again. " + UNSEEN_EDITOR);
-        if (submit) out.put("submit_sent", false).put("submit_reason", matches ? "app_slow" : "value_mismatch");
+        if (part) out.put("hint", matches ? UNSEEN_EDITOR : unseen
+                ? "The text was typed, but the editor gives the keyboard too little of it to compare. Do not type it again. " + UNSEEN_EDITOR
+                : "The text went in, but the editor changed it. Do not type it again. " + UNSEEN_EDITOR);
+        if (submit) out.put("submit_sent", false).put("submit_reason", matches ? "app_slow" : unseen ? "value_unverified" : "value_mismatch");
         Ask.result(out);
         boolean settled = false;
         if (submit && matches) {

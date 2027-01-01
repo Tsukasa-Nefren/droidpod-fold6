@@ -734,6 +734,10 @@ Code editors and formula fields of web pages often draw their text themselves. S
 the tree shows other fields, for example the browser's address bar. Click the place in it and use `at_cursor:true`:
 the text goes to the cursor, whatever the editor holds. `value_matches: false` with `outcome: "sent"` then means that
 the editor put in something of its own, such as a closing bracket: take a screenshot, and do not type it again.
+Monaco gives the keyboard only the line of the cursor, or only the word there. After a text with line breaks, or where one
+word is all there is, `value_matches` is `null` when that is as it should be: the rest could not be compared, and the
+editor can have changed it. Take a screenshot then, too. A bracket or an indent that it put into the line of the cursor
+still gives `false`.
 Some of these pages have a field without a place on the screen that only catches keys. Name it with `node_id` or
 `target`, and the text is typed by the keyboard (`method: "ime_insert"`) instead of being set, which the page would
 not notice. `value_matches` is `null` when the page has taken the text out of that field again.
