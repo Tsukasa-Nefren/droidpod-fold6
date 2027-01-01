@@ -171,6 +171,11 @@ final class TakeControl {
         return gate.isWriteLockedByCurrentThread();
     }
 
+    /** Whether a handoff waits for the calls of agents that still run. Nothing else ever queues for the gate meanwhile. */
+    static boolean ownerWaits() {
+        return gate.hasQueuedThreads();
+    }
+
     static boolean enterAgent(Context ctx) {
         try {
             if (!gate.readLock().tryLock(0, TimeUnit.MILLISECONDS)) return false;

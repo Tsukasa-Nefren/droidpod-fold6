@@ -395,6 +395,51 @@ public class TakeControlTest {
         assertTrue(TakeControl.blocked(service));
     }
 
+    /** tsfunnel drops the answer of an agent's phone_wait at once, but the phone went on looking until its time was up. */
+    @Test public void aWaitOfAnAgentEndsWhenTheOwnerTakesControl() throws Exception {
+        ownerGetsThePhoneDuring("wait", new JSONObject().put("text", "Nowhere").put("timeout_ms", 10000));
+    }
+
+    /** With another client on the screen, tsfunnel first has the phone look for the window that a phone_wait names. */
+    @Test public void aWaitForAWindowEndsWhenTheOwnerTakesControl() throws Exception {
+        ownerGetsThePhoneDuring("same_window", new JSONObject().put("window", "test.absent")
+                .put("others", new org.json.JSONArray().put("test.form")).put("wait_ms", 10000));
+    }
+
+    private void ownerGetsThePhoneDuring(String action, JSONObject p) throws Exception {
+        FutureTask<JSONObject> wait = new FutureTask<>(() -> rpc.dispatch(action, p, SystemClock.uptimeMillis() + 15000, "", 0));
+        new Thread(wait).start();
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> wait.get(300, TimeUnit.MILLISECONDS));
+        FutureTask<JSONObject> claim = new FutureTask<>(() -> rpc.dispatch("take_begin", viewer(),
+                SystemClock.uptimeMillis() + 15000, "", 0));
+        long start = System.nanoTime();
+        new Thread(claim).start();
+        while (!claim.isDone()) { // the phone's clock goes with the real one
+            Thread.sleep(10);
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(10));
+        }
+        long took = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(claim.get().toString(), claim.get().optBoolean("ok"));
+        assertTrue("control came after " + took + " ms", took < 2000);
+        refusal(wait.get(3, TimeUnit.SECONDS), "owner_control");
+    }
+
+    /** An input runs to its end, and a claim that gives up on it leaves the next wait alone. */
+    @Test public void aClaimThatFailedEndsNoLaterWait() throws Exception {
+        assertTrue(TakeControl.enterAgent(service));
+        try {
+            FutureTask<JSONObject> claim = new FutureTask<>(() -> rpc.dispatch("take_begin", viewer(),
+                    SystemClock.uptimeMillis() + 300, "", 0));
+            new Thread(claim).start();
+            refusal(claim.get(3, TimeUnit.SECONDS), "busy");
+        } finally {
+            TakeControl.exitAgent();
+        }
+        JSONObject wait = call("wait", new JSONObject().put("text", "Nowhere").put("timeout_ms", 0).put("return_tree", false));
+        assertFalse(wait.toString(), wait.has("error_code"));
+        assertFalse(wait.toString(), wait.getBoolean("matched"));
+    }
+
     @Test public void lockAndPauseStillRefuseOwnerPixelsAndInput() throws Exception {
         begin();
         KeyguardManager km = (KeyguardManager) service.getSystemService(Context.KEYGUARD_SERVICE);
