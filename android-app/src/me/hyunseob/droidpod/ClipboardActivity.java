@@ -115,6 +115,7 @@ public final class ClipboardActivity extends Activity {
         String authKey = ctx.getSharedPreferences(Prefs.PREFS, MODE_PRIVATE).getString(Prefs.KEY_AUTHKEY, "");
         if (text.contains("tskey-") || (!authKey.isEmpty() && text.contains(authKey))
                 || (extras != null && extras.getBoolean(SENSITIVE))
+                || TakeControl.hideClip(ctx, clip.getDescription().getTimestamp())
                 || !text.equals(Prefs.redactOwnSecrets(text))
                 || (Prefs.sensitiveGuardEnabled(ctx) && GuardText.matches(text, NotificationBridgeService.protectedTexts()))) {
             throw BridgeException.guarded("clipboard_protected", "Protected clipboard content.");

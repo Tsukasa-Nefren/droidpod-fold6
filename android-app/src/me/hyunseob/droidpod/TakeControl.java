@@ -112,7 +112,16 @@ final class TakeControl {
     /** @param saidAt when what it says is from, as far as the app tells */
     static boolean hideNotification(Context ctx, long postedAt, long... saidAt) {
         SharedPreferences sp = prefs(ctx);
-        if (sp.getBoolean(BLOCKED, false) || sp.contains(PRIVATE_SINCE)) return true;
+        return sp.getBoolean(BLOCKED, false) || sp.contains(PRIVATE_SINCE) || inPrivateInterval(sp, postedAt, saidAt);
+    }
+
+    /** Whether the owner had the phone when this was copied. Android notes that time with every clip. */
+    static boolean hideClip(Context ctx, long copiedAt) {
+        SharedPreferences sp = prefs(ctx);
+        return copiedAt >= sp.getLong(PRIVATE_SINCE, Long.MAX_VALUE) || inPrivateInterval(sp, copiedAt);
+    }
+
+    private static boolean inPrivateInterval(SharedPreferences sp, long postedAt, long... saidAt) {
         String saved = sp.getString(PRIVATE_INTERVALS, "");
         if (saved.isEmpty()) return false;
         try {

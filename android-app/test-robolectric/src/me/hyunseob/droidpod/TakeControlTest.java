@@ -5,6 +5,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.KeyguardManager;
 import android.app.Notification;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -912,6 +914,53 @@ public class TakeControlTest {
         String seen = ns.getNotifications("", 20, false).getJSONArray("notifications").toString();
         assertTrue(seen, seen.contains("later") && seen.contains("meeting"));
         assertFalse(seen, seen.contains("private") || seen.contains("secret"));
+    }
+
+    private void copied(String text, long at) {
+        ClipboardManager cm = service.getSystemService(ClipboardManager.class);
+        cm.setPrimaryClip(ClipData.newPlainText("", text));
+        ReflectionHelpers.callInstanceMethod(cm.getPrimaryClip().getDescription(), "setTimestamp",
+                ReflectionHelpers.ClassParameter.from(long.class, at));
+    }
+
+    private void agentsRead(String text) throws Exception {
+        assertEquals(text, ClipboardActivity.readFocused(service).getString("text"));
+    }
+
+    private void agentsAreRefusedTheClip() {
+        assertEquals("clipboard_protected", assertThrows(BridgeException.class, () -> ClipboardActivity.readFocused(service)).code);
+    }
+
+    @Test public void whatTheOwnerCopiedStaysPrivate() throws Exception {
+        long before = System.currentTimeMillis() - 1000;
+        begin();
+        long during = System.currentTimeMillis();
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        copied("secret", during);
+        agentsAreRefusedTheClip();
+        copied("earlier", before);
+        agentsRead("earlier");
+        copied("later", during + 60000);
+        agentsRead("later");
+    }
+
+    /** Until tsfunnel confirms a return by itself, the time is the owner's. */
+    @Test public void whatTheOwnerCopiedStaysPrivateAfterAReturnByItself() throws Exception {
+        installHome();
+        long before = System.currentTimeMillis() - 1000;
+        begin();
+        service.afterAction = () -> show("test.home");
+        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
+        long during = System.currentTimeMillis();
+        for (boolean confirmed : new boolean[] {false, true}) {
+            if (confirmed) TakeControl.confirmNotificationReturn(service, TakeControl.pendingNotificationReturn(service));
+            copied("secret", during);
+            agentsAreRefusedTheClip();
+            copied("earlier", before);
+            agentsRead("earlier");
+        }
+        copied("later", during + 60000);
+        agentsRead("later");
     }
 
     @Test public void passkeyOnlyAccountCanBeRevokedAndLocallyReleased() throws Exception {
