@@ -468,7 +468,6 @@
             },
             "long_click": {
               "default": false,
-              "description": "Do not combine with double_click.",
               "type": "boolean"
             },
             "node_id": {
@@ -553,7 +552,7 @@
                   ]
                 }
               ],
-              "description": "Text or selector. Do not mix with top-level selector keys.",
+              "description": "Text or selector.",
               "properties": {
                 "class": {
                   "minLength": 1,

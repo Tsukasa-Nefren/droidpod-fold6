@@ -329,7 +329,7 @@ var mcpTools = []map[string]any{
 		"description": "Click once by one mode only: node_id (preferred), top-level selector, target selector alias (as in phone_type; not both), or x/y. text also finds a label that only contains it (then exact:false). Multiple matches without index return ambiguous_selector with candidates[].node_id.",
 		"inputSchema": schema(nil, map[string]any{
 			"node_id":           nodeProp,
-			"target":            selectorProp("Text or selector. Do not mix with top-level selector keys.", true),
+			"target":            selectorProp("Text or selector.", true),
 			"text":              nonblank(""),
 			"desc":              nonblank(""),
 			"hint":              nonblank(""),
@@ -346,7 +346,7 @@ var mcpTools = []map[string]any{
 			"screenshot_id":     screenshotIDProp,
 			"window":            windowProp,
 			"raw":               withDefault(prop("boolean", "Single x/y tap, not with window. Skips the covering window check, so it may reach another app. Not for retrying obscured."), false),
-			"long_click":        withDefault(prop("boolean", "Do not combine with double_click."), false),
+			"long_click":        withDefault(prop("boolean", ""), false),
 			"double_click":      withDefault(prop("boolean", "Do not combine with long_click."), false),
 			"return_screenshot": returnScreenshotProp,
 			"return_tree":       returnTreeProp,
