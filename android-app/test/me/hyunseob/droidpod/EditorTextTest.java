@@ -7,6 +7,7 @@ final class EditorTextTest {
         words();
         sameField();
         shows();
+        inserted();
         place();
         isAll();
         start();
@@ -66,6 +67,49 @@ final class EditorTextTest {
         Check.that(EditorText.sameField(start, all, false) && EditorText.sameField(all, end, false), "a part of it");
         Check.that(!EditorText.sameField(start, "x".repeat(5000), false), "a long text without a common part");
         Check.that(EditorText.sameField(start, "x".repeat(5000), true), "unless both are cut");
+    }
+
+    /** What Monaco 0.58 gave the keyboard in Chromium 158, before and after a text was typed: one line, or without EditContext one word. */
+    private static void inserted() {
+        String[][] lines = {
+            // before and after the cursor, typed, before and after the cursor then
+            {"const a = 1;", "", "\n// one\n// two", "// two", "\n// one\n// two", "null"},
+            {"// two", "\n// one\n// two", "\n// three\n// four", "// four", "\n// three\n// four\n// one\n// two", "null"},
+            {"const", " a = 1;", "\n// one\n// two", "// two", " a = 1;\n// two a = 1;", "null"},
+            {"const a = 1;", "", "\n// one\n", "", "\n// one\n", "null"},
+            {"", "", "\n// one\n// two\n// 셋", "// 셋", "\n// one\n// two\n// 셋", "null"},
+            {"\talert(\"Hello world!\");", "", "\n// one\n// two", "\t// two", "\n// one\n// two", "false"},
+            {"const a = 1;", "", "\nif (a) {\n  b();\n}", "  }", "\nif (a) {\n  b();\n}", "false"},
+            {"const a = 1;", "", " // x", "const a = 1; // x", " // x", "true"},
+            {"const a = 1; // x", " // x", " y", "const a = 1; // x y", " y // x", "true"},
+            {"const", " a = 1;", " q", "const q", " a = 1;1;", "true"},
+            {"co", "nst q a = 1;1;", "foo", "cofoo", "nst q a = 1; 1;1;", "true"},
+            {"const a = 1;", "", " foo(", "const a = 1; foo(", ") foo(", "false"},
+            {"const a = 1; x", " x", " foo(", "const a = 1; x foo(", ") foo( x", "false"},
+            {"", "", "foo(", "foo(", ")foo(", "false"},
+            {"", "foo(\nfoo(", "foo(", "foo(", ")foo(foo(\nfoo(", "false"},
+            // One word. What the editor added is not to be seen there.
+            {"", "", "\n// one\n// two", "two", "", "null"},
+            {"const", "", "\n// one\n// two", "two", "", "null"},
+            {"x", "", " y", "y", "", "null"},
+            {"", "", " foo(", "", "", "null"},
+            {"", "", "\n x", "x", "", "null"},
+            {"y", "", "z", "yz", "", "true"},
+            {"co", "nst", "foo", "cofoo", "nst", "true"},
+            // Not from Monaco: the text did not arrive, went in without its line breaks or as another word, or the cursor stayed behind.
+            {"const a = 1;", "", "\n// one\n// two", "const a = 1;", "", "false"},
+            {"", "", "two words", "", "", "false"},
+            {"", "", "two words", "twowords", "", "true"},
+            {"", "", "teh", "the", "teh", "false"},
+            {"Dear Anna", "", "\none\ntwo", "Dear Anna two", "", "false"},
+            {"Dear Anna", "", "\none\ntwo", "Dear Anna\none\ntwo", "\n", "true"},
+            {"Dear Anna", "", "\none\ntwo", "Dear Anna", "\none\ntwo", "true"},
+            {"", "", "a\na", "a", "\na", "true"},
+        };
+        for (String[] l : lines) {
+            Boolean is = EditorText.inserted(l[0], l[2], l[1], l[3], l[4], EditorText.around(l[0], l[2], l[1]), l[0] + l[1]);
+            Check.eq(l[5], "" + is, String.join("|", l));
+        }
     }
 
     private static void shows() {

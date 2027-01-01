@@ -277,6 +277,111 @@ public class DirectInputTest {
         refused("no_focused_field");
     }
 
+    /**
+     * Monaco as it answers in Chromium 158: of its document the keyboard gets the line of the cursor. The page writes only over as much as
+     * the line was long before, so that the end of what the browser made of it stays behind the line. Without EditContext it gives a word.
+     */
+    private static final class Monaco implements ImeEditor.Connection {
+        String doc, given;
+        int at;
+        boolean word, closes, indents, drops;
+
+        Monaco(String doc, int at) {
+            this.doc = doc;
+            this.at = at;
+            given = line();
+        }
+        int from() { return doc.lastIndexOf('\n', at - 1) + 1; }
+        String line() {
+            int to = doc.indexOf('\n', at);
+            return doc.substring(from(), to < 0 ? doc.length() : to);
+        }
+        public SurroundingText read(int limit) {
+            if (!word) return new SurroundingText(given, at - from(), at - from(), 0);
+            int a = at, z = at;
+            while (a > 0 && Character.isLetterOrDigit(doc.charAt(a - 1))) a--;
+            while (z < doc.length() && Character.isLetterOrDigit(doc.charAt(z))) z++;
+            return new SurroundingText(doc.substring(a, z), at - a, at - a, 0);
+        }
+        public void commit(String s) {
+            int old = line().length(), cursor = at - from();
+            String browser = given.substring(0, cursor) + s + given.substring(cursor);
+            if (drops) return;
+            String in = indents ? s.replace("\n", "\n\t") : s;
+            doc = doc.substring(0, at) + in + (closes ? ")" : "") + doc.substring(at);
+            at += in.length();
+            given = line() + browser.substring(old);
+        }
+        public void selectAll() {}
+        public void select(int s, int e) {}
+        public void submit(int action) {}
+        public void sendKey(KeyEvent e) {}
+    }
+
+    private JSONObject monaco(Monaco editor, String text) throws Exception {
+        EditorInfo info = new EditorInfo();
+        info.packageName = APP;
+        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+        ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, editor));
+        request = new JSONObject().put("text", text).put("at_cursor", true).put("return_tree", false);
+        JSONObject r = type();
+        assertEquals(r.toString(), "sent ime_direct", r.getString("outcome") + " " + r.optString("method"));
+        assertTrue(r.toString(), r.has("value_matches"));
+        return r;
+    }
+
+    /** What an editor for code does not show is neither changed nor as it should be. */
+    @Test public void linesThatAnEditorForCodeDoesNotGiveAreNotCompared() throws Exception {
+        String doc = "function hello() {\n\talert(1);\n}\nconst a = 1;\n", text = "\n// one\n// two\n// 셋";
+        int line = doc.length() - 1;
+        for (boolean word : new boolean[] {false, true}) {
+            for (int at : new int[] {line, line - 7, doc.length()}) { // behind a line, inside it, in a blank one
+                Monaco m = new Monaco(doc, at);
+                m.word = word;
+                JSONObject r = monaco(m, text);
+                assertEquals(doc.substring(0, at) + text + doc.substring(at), m.doc);
+                assertTrue(word + " " + at + r, r.isNull("value_matches"));
+                assertTrue(r.toString(), r.getString("hint").contains("Do not type it again"));
+                assertFalse(r.toString(), r.getString("hint").contains("changed it"));
+                // And once more behind what the first one has left there.
+                r = monaco(m, "\n// four\n// five");
+                assertTrue(word + " again " + at + r, r.isNull("value_matches"));
+            }
+        }
+        Monaco m = new Monaco(doc, line);
+        monaco(m, text);
+        request.put("submit", true);
+        JSONObject r = type();
+        assertFalse(r.toString(), r.getBoolean("submit_sent"));
+        assertEquals(r.toString(), "value_unverified", r.getString("submit_reason"));
+    }
+
+    /** One line is all there to see, also behind the copy of an earlier text. */
+    @Test public void oneLineInAnEditorForCodeIsCompared() throws Exception {
+        for (int at : new int[] {12, 5}) {
+            Monaco m = new Monaco("const a = 1;", at);
+            for (String text : new String[] {" x", " y", "z"}) {
+                JSONObject r = monaco(m, text);
+                assertEquals(m.given + r, true, r.get("value_matches"));
+            }
+        }
+    }
+
+    /** What the editor did put in, or left out, is seen where the cursor is. */
+    @Test public void whatAnEditorForCodeAddsIsNoMatch() throws Exception {
+        for (String doc : new String[] {"const a = 1;", ""}) {
+            for (String what : new String[] {"closes", "closes lines", "indents", "indents a blank line", "drops"}) {
+                Monaco m = new Monaco(doc, doc.length());
+                m.closes = what.startsWith("closes");
+                m.indents = what.startsWith("indents");
+                m.drops = what.equals("drops");
+                JSONObject r = monaco(m, what.equals("closes") ? " foo(" : what.equals("closes lines") ? "\n// one\nfoo(" : what.equals("drops") ? " x" : what.endsWith("blank line") ? "\n// one\n" : "\n// one\n// two");
+                assertEquals(what + "|" + doc + "|" + m.given + r, false, r.get("value_matches"));
+                assertTrue(r.toString(), r.getString("hint").contains("the editor changed it"));
+            }
+        }
+    }
+
     @Test @Config(sdk = {33, 35}) public void typesAtTheCursorOfAnEditorWithoutANode() throws Exception {
         request.put("text", "12").put("at_cursor", true).put("submit", false).remove("ime_fallback");
         JSONObject r = type();

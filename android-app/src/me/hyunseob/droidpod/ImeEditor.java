@@ -78,6 +78,9 @@ final class ImeEditor {
     private String was = "";
     /** What came after the new text then. */
     private String behind = "";
+    /** What {@link #insert} typed last, and what was around it; null after anything else. */
+    private String inserted;
+    private Spot place;
     /** What {@link #typeOver} has deleted, piece by piece. */
     private final List<String> deleted = new ArrayList<>();
     /**
@@ -307,6 +310,7 @@ final class ImeEditor {
      */
     private Spot lookAt(String shown, boolean blankToo, Check check) throws BridgeException {
         proven = false; // that was the last text
+        inserted = null;
         Spot s = look(check);
         if (shown == null || blankToo && EditorText.blank(s.before + s.selected + s.after)) return s;
         if (!EditorText.sameField(shown, s.before + s.selected + s.after, !s.whole && LongText.mayBeCut(shown))) {
@@ -803,6 +807,8 @@ final class ImeEditor {
             moveBehind(s.whole, s.before, text, s.after);
             closeLine(s, text, check);
         }
+        inserted = text;
+        place = s;
         return typed(s, text, s.after);
     }
 
@@ -863,6 +869,18 @@ final class ImeEditor {
         try {
             Spot s = look(was == null || !EditorText.shows(was, around) ? 1000 : LOOK_LIMIT);
             return EditorText.shows(s.before + s.selected + s.after, around, was);
+        } catch (BridgeException e) {
+            return false;
+        }
+    }
+
+    /** The same, but null when {@link #insert} typed into an editor that gives too little of its text to tell, see {@link EditorText#inserted}. */
+    Boolean arrived(String around, String was) {
+        if (!web || !multiline || inserted == null || !place.whole) return shows(around, was);
+        try {
+            Spot s = look(LOOK_LIMIT);
+            if (!s.whole || !s.selected.isEmpty()) return shows(around, was);
+            return EditorText.inserted(place.before, inserted, place.after, s.before, s.after, around, was);
         } catch (BridgeException e) {
             return false;
         }

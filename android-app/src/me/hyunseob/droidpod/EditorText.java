@@ -166,6 +166,53 @@ final class EditorText {
         return shows(shown, around) && (was == null || !same(shown, was));
     }
 
+    /**
+     * Whether text is in where the cursor was. An editor for code gives the keyboard only the line of the cursor, or only the word there,
+     * and the line can have a copy of what was typed behind it, which is in no document.
+     *
+     * @param before what the editor gave before the cursor right before text was typed, and after what it gave behind it
+     * @param seen what it gives before the cursor now, and behind what it gives behind it
+     * @param around what {@link #around} makes of the first three
+     * @param was see {@link #shows}
+     * @return null when what the editor gives is as it should be, and the rest of text is not to be seen
+     */
+    static Boolean inserted(String before, String text, String after, String seen, String behind, String around, CharSequence was) {
+        String whole = before + text, last = text.substring(text.lastIndexOf('\n') + 1);
+        boolean copy = !behind.equals(after) && isCopy(behind, text, after), rest = copy || behind.equals(after);
+        // What else comes behind the cursor is from the editor, such as a closing bracket.
+        if (seen.equals(whole)) return rest || head(bare(behind)).equals(head(bare(after)));
+        boolean word = behind.equals(after) && isWord(before + after) && isWord(seen) && endsWithWord(whole, seen);
+        boolean begins = bare(whole).startsWith(bare(seen)), line = false;
+        if (text.indexOf('\n') >= 0 && seen.indexOf('\n') < 0) {
+            // Nothing but the last line stands before the cursor, and perhaps an indent.
+            line = !begins || same(seen, last);
+            if (line && (word || rest && seen.equals(last))) return null;
+        }
+        // What is in the copy only says nothing of the document.
+        boolean other = copy ? line || !begins : line && !same(seen + behind, whole + after);
+        if (!other && shows(seen + behind, around, was)) return true;
+        return word ? null : false;
+    }
+
+    /** Whether behind is what follows the cursor in its line, and then the end of what stood there before the editor made one line of it. */
+    private static boolean isCopy(String behind, String text, String after) {
+        String all = text + after;
+        if (behind.length() != all.length()) return false;
+        int same = 0;
+        while (same < after.length() && behind.charAt(same) == after.charAt(same)) same++;
+        return behind.startsWith(all.substring(same), same);
+    }
+
+    private static boolean isWord(String s) {
+        return s.chars().noneMatch(Character::isWhitespace);
+    }
+
+    /** Whether word, which can be none, is what stands at the end of s as a word. */
+    private static boolean endsWithWord(String s, String word) {
+        int from = s.length() - word.length();
+        return s.endsWith(word) && from > 0 && !Character.isLetterOrDigit(s.charAt(from - 1));
+    }
+
     /** text in the pieces a keyboard would send: a word at a time, with the space or line break before it. */
     static List<String> words(String text) {
         List<String> out = new ArrayList<>();
