@@ -180,6 +180,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private volatile long lastStructuralEventAt;
     /** Wakes {@link #settleLayout} when an event arrives. */
     private final Object settleLock = new Object();
+    /** Counts the events that the service is done with and wakes {@link #awaitLook}. Only the main thread counts, and under this lock. */
+    private final Object uiChange = new Object();
+    private volatile long uiEvents;
     /**
      * When the on-screen keyboard reported that it opens, until it is there; when a field last reported a touch or the
      * focus, and when one last became the keyboard's. 0 is never.
@@ -711,6 +714,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             } else if (asleep != null) bringBlackScreenBack();
             screenHold.checkWindow(pkg, true);
         }
+        // Last, so that a look that this wakes finds all of the above up to date.
+        if ((type & UI_EVENT_MASK) != 0) {
+            synchronized (uiChange) {
+                uiEvents++;
+                uiChange.notifyAll();
+            }
+        }
     }
 
     /**
@@ -1029,6 +1039,27 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    /**
+     * Waits until due, or only until soonest once there are more events than seen.
+     *
+     * @return whether an event made it end before due
+     */
+    private boolean awaitLook(long seen, long soonest, long due) {
+        synchronized (uiChange) {
+            long left = due - now();
+            if (uiEvents == seen && left > 0) {
+                try {
+                    uiChange.wait(left);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            if (uiEvents == seen) return false;
+        }
+        sleep(Math.min(soonest, due) - now());
+        return soonest < due;
     }
 
     private static Set<String> keys(String... names) {
@@ -15105,9 +15136,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return false;
     }
 
+    private boolean isInFront(AccessibilityNodeInfo root) {
+        AccessibilityWindowInfo w = windowById(root.getWindowId());
+        return w != null && (w.isActive() || w.isFocused());
+    }
+
     /** Keys that turn phone_wait's text into a selector condition (see {@link #waitFor}). */
     private static final String[] WAIT_SELECTOR_KEYS = {
             "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within"};
+
+    /**
+     * An event brings the next look of a wait forward, to this long after the last one at the soonest. So many looks in a
+     * row may come early; each time without an event between two looks gives one back. A video, which reports changes all
+     * the time, uses them up and is then looked at as often as an app that reports nothing.
+     */
+    private static final int EARLY_GAP_MS = 32, EARLY_LOOKS = 8;
+    /** How long what an early look may have got from the middle of a change has to stay. */
+    private static final int DOUBT_MS = 80;
 
     /** A window that is missing for longer is not just between two screens. */
     private static final long STAYS_AWAY_MS = 1000;
@@ -15184,7 +15229,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // It lacked what is to be there, not only something else the call asks for.
         boolean absent;
         AccessibilityNodeInfo seen = null;
+        // Whether this look was due, and not brought forward by an event. Only such a one ends a wait in vain.
+        boolean isDue = true;
+        long due = start;
+        int earlyLeft = EARLY_LOOKS;
+        // Since when early looks have said yes to what may only be the middle of a change, and whether it has stayed.
+        long doubtSince = 0;
+        boolean stayed = false;
         while (true) {
+            // Before the look: what happens during it may need another one.
+            long events = uiEvents;
             slow = absent = false;
             // The one look more goes on from what the app has answered.
             if (!extra) refreshCache();
@@ -15249,6 +15303,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 slow = there.match == null && there.cut;
                 if (there.match != null || slow) ok = false;
             }
+            // An event makes a look fall into the middle of a change: a list is being filled anew, or the app in front has no
+            // content yet and Android names the one beside it. What an early look sees there is there. That something is gone,
+            // or which app is in front, counts once it has stayed so, or at a look that was due.
+            boolean doubt = ok && !isDue && !stayed
+                    && !(present && !gone && textGone == null && (target != null || isInFront(root)));
+            if (doubt) ok = false;
             // What a web page that shows nothing yet has on it, nobody knows. A wait for something looks again by itself.
             if ((ok ? gone || textGone != null : absent && timeout == 0 && !slow) && !back && awaitPageBack(root)) {
                 back = now() >= end;
@@ -15262,17 +15322,26 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // Behind a dark display it may be there, and nothing comes up until somebody wakes the phone.
             requireLitWindows();
             if (slow && !extra && now() >= end && deadline - TREE_RESERVE_MS - now() > UNANSWERED_MS) {
-                extra = true;
+                extra = isDue = true;
                 continue;
             }
-            if (extra || now() >= end || onlyGone && missing != null && now() - missingSince >= STAYS_AWAY_MS) {
+            if (isDue && (extra || now() >= end || onlyGone && missing != null && now() - missingSince >= STAYS_AWAY_MS)) {
                 if (missing != null) {
                     throw afterWait(missing).put("waited_ms", now() - start);
                 }
                 break;
             }
-            long pollMs = (now() - start) < 800 ? 80 : 150;
-            sleep(Math.min(pollMs, Math.max(1, end - now())));
+            long looked = now();
+            if (!doubt) {
+                doubtSince = 0;
+                due = Math.min(end, looked + (looked - start < 800 ? 80 : 150));
+            } else if (doubtSince == 0) doubtSince = looked;
+            long until = doubt ? Math.min(due, doubtSince + DOUBT_MS) : due;
+            boolean early = awaitLook(events, earlyLeft > 0 ? looked + EARLY_GAP_MS : until, until);
+            isDue = !early && until == due;
+            stayed = !early && until != due;
+            if (uiEvents == events) earlyLeft = Math.min(EARLY_LOOKS, earlyLeft + 1);
+            else if (earlyLeft > 0) earlyLeft--;
         }
 
         JSONObject out = new JSONObject();
