@@ -469,7 +469,7 @@ public class BridgeSupervisorTest {
                 + "n=$(cat " + run + "/count 2>/dev/null || echo 0)\n"
                 + "n=$((n+1))\n"
                 + "echo $n > " + run + "/count\n"
-                + "for v in DROIDPOD_NAME TS_HOSTNAME TS_AUTHKEY TS_MODE DROIDPOD_SUPERVISED DROIDPOD_PAUSED LOCAL_RPC_URL LOCAL_CONTROL_ADDR LOCAL_SECRET"
+                + "for v in DROIDPOD_NAME TS_HOSTNAME TS_AUTHKEY TS_MODE DROIDPOD_SUPERVISED DROIDPOD_BACKGROUND_REPLIES DROIDPOD_PAUSED LOCAL_RPC_URL LOCAL_CONTROL_ADDR LOCAL_SECRET"
                 + " DROIDPOD_TIME_ZONE DROIDPOD_UTC_OFFSET_MIN TS_STATE_DIR HOME TMPDIR ANDROID_IFACES ANDROID_DEFAULT_IFACE ANDROID_DNS; do\n"
                 + "  if eval \"[ -n \\\"\\${$v+x}\\\" ]\"; then eval \"echo $v=\\$$v\"; else echo \"$v is not set\"; fi\n"
                 + "done > " + run + "/env.$n\n"

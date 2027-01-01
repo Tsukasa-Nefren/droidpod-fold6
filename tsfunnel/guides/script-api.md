@@ -6,9 +6,15 @@ Limits: code <= 32 KiB, 200 log lines (16 KiB), 100 outputs (256 KiB total; each
 
 ## Run duration and progress
 
-Both run tools accept an optional positive integer `timeout_ms` for the whole run. Omit it to run without a script deadline. There is no limit on input attempts or delivered inputs. Individual phone calls still time out. The script holds the screen lease during execution and stops if its request is cancelled. The owner can stop current scripts in Settings → Scripts without changing policy.
+Both run tools accept an optional positive integer `timeout_ms` for the whole run. Omit it to run without a script deadline. There is no limit on input attempts or delivered inputs. Individual phone calls still time out. The script stops if its request is cancelled. The owner can stop current scripts in Settings → Scripts without changing policy.
 
 Give every loop a way to finish. For example, select only unchecked items, verify each change, and stop if the remaining count fails to decrease on a fixed list. On a retry, inspect the current state and skip completed work. Never repeat an input with an unknown outcome without checking its effect.
+
+## When a script holds the screen
+
+- A script takes the screen at its first step that needs it, and holds it to its end. With a top-level `window` it takes only that window. Other agents wait meanwhile.
+- These steps need no screen: `status()`, `apps()`, `notifications()`, `replyNotification()`, `globalAction("wake")`, and `notificationAction()` with `dismiss`. A script of these alone runs while another agent holds the screen. On Android 11 and older `replyNotification()` needs the screen too, because Android cannot tell there whether the app opens.
+- When another client holds the screen at the first step that needs it, the script ends with `busy` (also `window_not_found` or `screen_off` for its `window`), which `try`/`catch` does not catch. Without `calls` in the answer nothing ran. With `calls`, steps before it did, and an *allow once* approval is used up: check `outcome` and `outputs`, and run only what is left.
 
 ## Options and migration
 
@@ -98,7 +104,7 @@ accept 0–10000 ms, with zero requesting an immediate check. `openUrl` needs
 
 ## Errors: Catchable vs Fatal
 
-- **Catchable (`try`/`catch`):** `busy`, `app_slow`, `screen_off`, `no_match`, `ambiguous_selector`, `ambiguous_text`, `append_unsupported`, `replace_unsupported`, `wait_timeout`, `invalid_args`, `invalid_regex`, `stale_node`, `screen_used`, `not_editable`, `not_scrollable`, `node_disabled`, `no_focused_field`, `reached_end`, `obscured`, `blocked_notification`, `out_of_bounds`, `stale_screenshot`, `window_not_found`, `ambiguous_window`, `region_too_large`, `notification_changed`, `notification_gone`, `button_not_found`, `not_dismissable`, `not_openable`, `needs_screen`, `duplicate_suspected`, `app_not_found`, `ambiguous_app`, `black_screen_agents_off`, `black_screen_by_user`, `black_screen_failed`.
+- **Catchable (`try`/`catch`):** `busy` (except at the first step that needs the screen), `app_slow`, `screen_off`, `no_match`, `ambiguous_selector`, `ambiguous_text`, `append_unsupported`, `replace_unsupported`, `wait_timeout`, `invalid_args`, `invalid_regex`, `stale_node`, `screen_used`, `not_editable`, `not_scrollable`, `node_disabled`, `no_focused_field`, `reached_end`, `obscured`, `blocked_notification`, `out_of_bounds`, `stale_screenshot`, `window_not_found`, `ambiguous_window`, `region_too_large`, `notification_changed`, `notification_gone`, `button_not_found`, `not_dismissable`, `not_openable`, `needs_screen`, `duplicate_suspected`, `app_not_found`, `ambiguous_app`, `black_screen_agents_off`, `black_screen_by_user`, `black_screen_failed`.
   - Thrown `Error` properties: `e.code`, `e.call`, `e.outcome` (for inputs), `e.hint`, `e.result`.
 - **Fatal (aborts immediately; cannot be caught):** `script_timeout`, `script_interrupted`, `script_memory_limit`, `request_cancelled`, `paused`, `server_paused`, `revoked`, `insufficient_scope`, `blocked_app`, `protected_ui`, `device_locked`, `script_policy_blocked`, and any step with `outcome: "unknown"`.
 
@@ -118,7 +124,7 @@ accept 0–10000 ms, with zero requesting an immediate check. `openUrl` needs
   "error": "optional",
   "failed_call": "optional",
   "line": "line of your code that threw (optional)",
-  "screen_summary": "optional compact tree on uncaught step/script error",
+  "screen_summary": "optional compact tree on uncaught step/script error, once a step has used the screen",
   "candidates": "optional, what an uncaught error such as ambiguous_selector or app_not_found offers",
   "hint": "optional",
   "result_truncated": "optional: true when result was too large and left out; return less",
@@ -142,8 +148,8 @@ while (Date.now() < end) {
 return null;
 ```
 
-This also works with the screen off, while the script calls the phone at least every 20 s. The script reserves
-the screen while it runs, so pass `window` when other clients work in other windows.
+This also works with the screen off, while the script calls the phone at least every 20 s, and leaves the screen
+to other clients meanwhile.
 
 ## Wait for a change on the screen
 

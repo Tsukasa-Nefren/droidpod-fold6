@@ -327,17 +327,15 @@ func (a *App) compareWindows(ctx context.Context, caller rpcCaller, scope string
 	return m, nil
 }
 
-// actionScreenUse is how a script step's action uses the screen.
+// actionScreenUse is how a script step's action uses the screen. One that is
+// no tool of its own, such as find, reads it.
 func actionScreenUse(action string) screenUse {
-	if action == "find" {
-		return screenRead
-	}
 	for _, spec := range toolActions {
 		if spec.action == action {
 			return spec.screen
 		}
 	}
-	return screenNone
+	return screenRead
 }
 
 // wakes reports whether a call only turns the screen on. That changes no

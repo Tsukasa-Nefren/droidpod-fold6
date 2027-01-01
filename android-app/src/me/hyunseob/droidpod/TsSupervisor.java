@@ -8,6 +8,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
+import android.os.Build;
 import android.util.Log;
 import java.io.BufferedReader;
 import java.io.File;
@@ -91,6 +92,8 @@ final class TsSupervisor {
                     // Keep ProcessBuilder's stdin pipe open for the child's lifetime.
                     // Its EOF tells tsfunnel that Android has ended this app process.
                     env.put("DROIDPOD_SUPERVISED", "1");
+                    // From Android 12 on targetOf in NotificationBridgeService can leave out replies that open an app.
+                    if (Build.VERSION.SDK_INT >= 31) env.put("DROIDPOD_BACKGROUND_REPLIES", "1");
                     env.put("DROIDPOD_NAME", Edition.NAME);
                     env.put("TS_HOSTNAME", hostname);
                     env.put("TS_STATE_DIR", stateDir.getAbsolutePath());

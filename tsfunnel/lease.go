@@ -203,7 +203,7 @@ type screenLease struct {
 	lasting, parallel map[string]bool
 	// latest is the session that called last, of each client.
 	latest map[string]string
-	// streams counts the open event streams, by agentKey.
+	// streams counts the open event streams and the running scripts, by agentKey.
 	streams map[string]int
 	// born is when the server was started, in ms of the time of day.
 	born int64
@@ -272,7 +272,7 @@ func (l *screenLease) othersLocked(agent string, now time.Time) []*leaseConflict
 		if l.sameAgentLocked(sc.ownerID, sc.session, agent) {
 			continue
 		}
-		// One whose event stream is open is only thinking.
+		// One whose event stream is open is only thinking, and one whose script runs is at work.
 		if sc.inFlight == 0 && l.streams[sc.ownerID+agentKeySep+sc.session] == 0 && l.followsLocked(sc.ownerID, sc.session, agent, false) {
 			continue
 		}

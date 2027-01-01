@@ -434,6 +434,49 @@ public class NotificationActionTest {
         }
     }
 
+    private static Notification.Action replyButton(PendingIntent intent) {
+        return new Notification.Action.Builder(null, "Reply", intent)
+                .addRemoteInput(new RemoteInput.Builder("text").build()).build();
+    }
+
+    private JSONObject reply(String key) throws Exception {
+        return call("reply_notification", new JSONObject().put("reply_key", key).put("message", "On my way"), NO_SCREEN);
+    }
+
+    /** A reply runs beside whoever has the screen, so one that opens an app is none, also when the app puts it in later. */
+    @Test @Config(sdk = {32, 35})
+    public void aReplyNeverOpensAnApp() throws Exception {
+        PendingIntent opens = from(SHOP, PendingIntent.getActivity(app, 8, new Intent("CHAT"), PendingIntent.FLAG_MUTABLE));
+        PendingIntent sends = from(SHOP, PendingIntent.getBroadcast(app, 9, new Intent("REPLY"), PendingIntent.FLAG_MUTABLE));
+        Notification.Builder chat = new Notification.Builder(app, "c").setContentTitle("Ann").setContentText("Coming?");
+        Notification n = chat.build();
+        n.actions = new Notification.Action[] {replyButton(opens)};
+        post(SHOP, n);
+        JSONObject item = listed().get(0);
+        assertFalse(item.toString(), item.getBoolean("replyable") || item.has("reply_key"));
+
+        // The one in the background is found behind it.
+        n.actions = new Notification.Action[] {replyButton(opens), replyButton(sends)};
+        post(SHOP, n);
+        String key = listed().get(0).getString("reply_key");
+        assertEquals("sent", reply(key).optString("outcome"));
+        assertEquals(1, pressed("REPLY"));
+        shadowOf(app).clearBroadcastIntents();
+
+        n.actions = new Notification.Action[] {replyButton(opens)};
+        refused("not_replyable", reply(key));
+    }
+
+    /** Before Android 12 nobody can tell. tsfunnel is not told DROIDPOD_BACKGROUND_REPLIES there. */
+    @Test @Config(sdk = 30)
+    public void onOldAndroidEveryReplyIsOffered() throws Exception {
+        Notification n = new Notification.Builder(app, "c").setContentTitle("Ann").setContentText("Coming?").build();
+        n.actions = new Notification.Action[] {
+                replyButton(from(SHOP, PendingIntent.getActivity(app, 8, new Intent("CHAT"), PendingIntent.FLAG_IMMUTABLE)))};
+        post(SHOP, n);
+        assertTrue(listed().get(0).has("reply_key"));
+    }
+
     // ---- What is sent
 
     @Test

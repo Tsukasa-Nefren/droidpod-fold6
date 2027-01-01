@@ -517,7 +517,7 @@ func TestBusyLeaseKeepsApprovalAndRunCount(t *testing.T) {
 	srv := ownerServer(t, app)
 	owner := ownerBrowser(t, srv)
 	app.setScriptPolicy(scriptPolicySavedOnly, false)
-	app.scripts.put("job", "", "return status().screen_on;", "x", false, true)
+	app.scripts.put("job", "", "return read().screen_on;", "x", false, true)
 	out, _ := callScriptTool(t, app, fullCaller, "phone_run_script", map[string]any{"name": "job"})
 	decideOnPage(t, owner, localURL(srv, out["approval_url"].(string)), url.Values{"action": {"allow_once"}})
 

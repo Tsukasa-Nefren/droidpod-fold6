@@ -25,6 +25,10 @@ func textResult(id any, text string, isError bool) map[string]any {
 
 // errorResult reports an RPC that failed before the phone produced a result.
 func errorResult(id any, mutating bool, err error) map[string]any {
+	return textResult(id, marshalResult(errorFields(mutating, err)), true)
+}
+
+func errorFields(mutating bool, err error) map[string]any {
 	var pe *phoneError
 	if !errors.As(err, &pe) {
 		pe = &phoneError{outcomeUnknown, "bridge_error", err.Error()}
@@ -40,7 +44,7 @@ func errorResult(id any, mutating bool, err error) map[string]any {
 		m["outcome"] = pe.Outcome
 	}
 	addHint(m, pe.Code)
-	return textResult(id, marshalResult(m), true)
+	return m
 }
 
 func leaseBusyResult(id any, mutating bool, c *leaseConflict) map[string]any {

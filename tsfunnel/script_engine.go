@@ -90,7 +90,7 @@ var scriptLogCodes = map[string]bool{
 	"script_interrupted": true, "script_memory_limit": true, "script_action_limit": true,
 	"request_cancelled": true, "bridge_bad_response": true, "bridge_error": true,
 	"outcome_unknown": true, "wait_timeout": true, "too_many_outputs": true,
-	"output_too_large": true,
+	"output_too_large": true, "busy": true,
 }
 
 // scriptLogCode is what the log says about how a script ended.
@@ -111,9 +111,15 @@ type scriptOptions struct {
 	Caller  rpcCaller
 	// Window is the call's default window: every step whose action accepts
 	// window and did not name one of its own gets this value injected.
-	Window     any
-	Control    bool
-	LeaseTTLMs int64
+	Window  any
+	Control bool
+	// TakeScreen takes the script's part of the screen for the rest of the
+	// run and returns the idle TTL, or the fields of the answer that says why
+	// not. It is nil when there is no lease to take.
+	TakeScreen func(ctx context.Context) (ttlMs int64, refused map[string]any)
+	// Admit is asked before each call to the phone goes out and when the
+	// script comes to its end, and stops it with no. It may be nil.
+	Admit func() bool
 	// WindowUsed is set once a step found the default window; it may be nil.
 	WindowUsed *bool
 }
@@ -165,6 +171,8 @@ type scriptRun struct {
 	layouts    scriptLayouts
 	seenBefore *layoutMemory
 
+	onScreen   bool // a step needed the screen, which is the script's from then on
+	leaseTTLMs int64
 	calls      int
 	mutating   int
 	delivered  int
@@ -244,6 +252,10 @@ func (a *App) runScript(parent context.Context, opts scriptOptions) map[string]a
 	ab := s.classify(runErr)
 	if ab == nil {
 		val, ab = s.settled(val)
+	}
+	// One that came to its end without the phone did run. One that was stopped before its first call did not.
+	if s.aborted() == nil && s.ctx.Err() == nil && !s.admitted() {
+		ab = s.aborted()
 	}
 	return s.finish(val, ab)
 }
@@ -694,10 +706,14 @@ func (s *scriptRun) canExposeScreen() bool {
 // failureScreen is the screen a failed script ended on, as compact text:
 // the screen the failing step's own result carried, or else one read taken
 // now, while the script still holds the screen lease. It is "" when the
-// script was stopped, the phone is paused, access was revoked, scripting
-// was switched off, no time is left, or the read itself was refused (a
-// protected app, DroidPod's own screen, a locked phone).
+// script used no screen, which may be another client's, or was stopped, the
+// phone is paused, access was revoked, scripting was switched off, no time is
+// left, or the read itself was refused (a protected app, DroidPod's own
+// screen, a locked phone).
 func (s *scriptRun) failureScreen(ab *scriptAbort) string {
+	if !s.onScreen {
+		return ""
+	}
 	// An invalid first step needs no diagnostic RPC either.
 	if ab.Code == "invalid_args" && s.calls == 0 {
 		return ""
@@ -723,7 +739,7 @@ func (s *scriptRun) failureScreen(ab *scriptAbort) string {
 	if s.opts.Window != nil {
 		params["window"] = s.opts.Window // the lease covers nothing else
 	}
-	res, err := s.callPhone("get_tree", params, s.opts.LeaseTTLMs, left)
+	res, err := s.callPhone("get_tree", params, s.leaseTTLMs, left)
 	if err != nil || !s.canExposeScreen() {
 		return ""
 	}
@@ -1863,6 +1879,9 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		s.throw(name, pe.Code, outcome, pe.Msg, m)
 		return nil
 	}
+	if s.needsScreen(action, params) && !s.takeScreen(name) {
+		return nil
+	}
 	release, ok := s.reserve(name, action, mutating, params)
 	if !ok {
 		return nil
@@ -1878,6 +1897,9 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		s.stop("script_timeout", "too little time remains for another phone call", name)
 		return nil
 	}
+	if !s.admitted() {
+		return nil
+	}
 	s.calls++
 	if mutating {
 		s.mutating++
@@ -1889,7 +1911,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		}
 	}
 	s.lastCall = name
-	leaseTTLMs := s.opts.LeaseTTLMs
+	leaseTTLMs := s.leaseTTLMs
 	if action == "notification_action" && s.opts.Window != nil {
 		leaseTTLMs = 0 // The lease covers one window; an app that opens may take any place.
 	}
@@ -2019,6 +2041,56 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		return nil
 	}
 	return m
+}
+
+// needsScreen reports whether a step can only run with the script's part of
+// the screen. Only the phone can tell whether a button opens an app, so each
+// button counts as one that does. A script for one window opens none (see call).
+func (s *scriptRun) needsScreen(action string, params map[string]any) bool {
+	switch action {
+	case "reply_notification":
+		return !s.a.backgroundReplies
+	case "notification_action":
+		return params["action"] != "dismiss" && s.opts.Window == nil
+	}
+	return actionScreenUse(action) != screenNone && !wakes(action, params)
+}
+
+// admitted asks Admit, and stops the script if it says no.
+func (s *scriptRun) admitted() bool {
+	if s.opts.Admit == nil || s.opts.Admit() {
+		return true
+	}
+	s.stop("script_policy_blocked", "the script is not allowed to run", "")
+	return false
+}
+
+// takeScreen makes the script's part of the screen its own until it ends. It
+// returns false after it has stopped the script: whoever holds the screen
+// would keep each further step out as well.
+func (s *scriptRun) takeScreen(name string) bool {
+	if s.onScreen {
+		return true
+	}
+	if s.opts.TakeScreen != nil {
+		waited := s.memory.wait()
+		ttlMs, refused := s.opts.TakeScreen(s.ctx)
+		waited()
+		if s.ctx.Err() != nil {
+			s.stopForContext(name)
+			return false
+		}
+		if refused != nil {
+			code, _ := refused["error_code"].(string)
+			msg, _ := refused["error"].(string)
+			hint, _ := refused["hint"].(string)
+			s.stopFor(&scriptAbort{Code: code, Message: msg, Call: name, Hint: hint})
+			return false
+		}
+		s.leaseTTLMs = ttlMs
+	}
+	s.onScreen = true
+	return true
 }
 
 // reserve holds the screen scope of a step that leaves the script's window,
