@@ -60,6 +60,8 @@ final class Prefs {
     static final String KEY_UPDATE_CHECKED_AT = "update_checked_at";
     /** The version the user was last notified about, so each is announced once. */
     static final String KEY_UPDATE_NOTIFIED = "update_notified";
+    /** The version whose installation was declined in Android's own question: agents do not offer it again. */
+    static final String KEY_UPDATE_DECLINED = "update_declined";
     /** The version that handed an update to Android's installer, so the next start can say that it worked. */
     static final String KEY_UPDATE_FROM = "update_from";
     private static volatile Pattern pairingCodePattern;

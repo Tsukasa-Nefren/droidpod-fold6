@@ -55,6 +55,9 @@ type OAuthClient struct {
 	ResponseTypes           []string `json:"response_types"`
 	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
 	CreatedAt               int64    `json:"created_at"`
+	// UpdateTold is the newer DroidPod version this client was told about
+	// last (see takeUpdateNotice).
+	UpdateTold string `json:"update_told,omitempty"`
 }
 
 // TokenRecord is one access token and the refresh token issued with it.

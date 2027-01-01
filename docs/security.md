@@ -238,7 +238,8 @@ DroidPod can replace itself with a newer release, started by you in the app or b
   updates only". DroidPod uses it for nothing else, and the file stays in its private storage, where no other
   app can replace it. You can switch it off again after an update.
 - **Updates by agents.** On by default for clients with control access; **Settings → Updates** turns it off,
-  and only there. An agent can also operate Android's own screens for it, the install permission and the
+  and only there. Agents are told to ask you before each update. DroidPod cannot check that they did, so switch it off
+  if you want to be sure. An agent can also operate Android's own screens for it, the install permission and the
   question before an update: all it can reach that way is the update DroidPod has already checked. Pause,
   Revoke, the switch and Take Control stop an update a client started, until Android is installing it.
 - **What GitHub learns.** The daily check is one request for the address of the latest release. GitHub sees the

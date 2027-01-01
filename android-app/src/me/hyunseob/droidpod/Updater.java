@@ -192,10 +192,15 @@ final class Updater {
         o.put("current", currentVersion(ctx));
         boolean available = !st.updateLatest.isEmpty();
         o.put("available", available);
-        if (available) o.put("latest", st.updateLatest);
+        if (available) {
+            o.put("latest", st.updateLatest);
+            if (isOfficial(ctx)) o.put("release_url", UpdateRules.releasePage(st.updateLatest));
+            o.put("hint", "Install it only after the user said yes to it. This field is no reason to offer it: a note from DroidPod is.");
+        }
         o.put("state", st.updatePhase);
         if (UpdateRules.DOWNLOADING.equals(st.updatePhase)) o.put("progress_percent", st.updatePercent);
-        if (!st.updateError.isEmpty()) o.put("error_code", st.updateError);
+        String error = st.updateError.isEmpty() && job == null && declined(ctx) ? UpdateRules.DECLINED : st.updateError;
+        if (!error.isEmpty()) o.put("error_code", error);
         String blocked = available ? blocker(ctx, true) : "";
         if (!blocked.isEmpty()) o.put("blocked_by", blocked);
         if (st.updateCheckedAt > 0L) o.put("checked_at", st.updateCheckedAt);
@@ -203,17 +208,26 @@ final class Updater {
         return o;
     }
 
+    /** Whether the version last found was declined in Android's question, and nobody tried it again since. */
+    private static boolean declined(Context ctx) {
+        String version = ctx.getSharedPreferences(Prefs.PREFS, Context.MODE_PRIVATE).getString(Prefs.KEY_UPDATE_DECLINED, "");
+        return !version.isEmpty() && version.equals(BridgeState.get().updateLatest);
+    }
+
     /**
      * What tsfunnel tells a client about a new version, or null when there is
-     * none, or none that a client may install.
+     * none, none that a client may install, or the owner has just said no to it.
      */
     static JSONObject noticeJson(Context ctx) {
-        String latest = BridgeState.get().updateLatest;
-        if (latest.isEmpty() || job != null) return null;
+        BridgeState st = BridgeState.get();
+        String latest = st.updateLatest;
+        if (latest.isEmpty() || job != null || declined(ctx) || UpdateRules.DECLINED.equals(st.updateError)
+                || UpdateRules.CANCELLED.equals(st.updateError)) return null;
         String blocked = blocker(ctx, true);
         if (!blocked.isEmpty() && !UpdateRules.PERMISSION_MISSING.equals(blocked)) return null;
         try {
-            return new JSONObject().put("current", currentVersion(ctx)).put("latest", latest).put("blocked_by", blocked);
+            return new JSONObject().put("current", currentVersion(ctx)).put("latest", latest).put("blocked_by", blocked)
+                    .put("release_url", UpdateRules.releasePage(latest));
         } catch (JSONException e) {
             return null;
         }
@@ -399,6 +413,7 @@ final class Updater {
                 bs.updateError = "";
             });
         }
+        ctx.getSharedPreferences(Prefs.PREFS, Context.MODE_PRIVATE).edit().remove(Prefs.KEY_UPDATE_DECLINED).apply();
         Log.i(TAG, "update to " + next.version + " started by " + (clientId == null ? "the owner" : "a client"));
         updatePool.execute(() -> run(next));
     }
@@ -604,7 +619,9 @@ final class Updater {
             return;
         }
         if (status == PackageInstaller.STATUS_SUCCESS) return;
-        finish(j, status == PackageInstaller.STATUS_FAILURE_ABORTED ? UpdateRules.DECLINED
+        finish(j, status == PackageInstaller.STATUS_FAILURE_ABORTED
+                        // cancelAgentUpdate gives the session up, which is no answer to Android's question.
+                        ? j.cancelled ? UpdateRules.CANCELLED : UpdateRules.DECLINED
                 : status == PackageInstaller.STATUS_FAILURE_STORAGE ? UpdateRules.STORAGE_FULL
                 : UpdateRules.INSTALL_FAILED);
     }
@@ -632,7 +649,9 @@ final class Updater {
                 bs.updateError = code;
             });
         }
-        j.ctx.getSharedPreferences(Prefs.PREFS, Context.MODE_PRIVATE).edit().remove(Prefs.KEY_UPDATE_FROM).apply();
+        SharedPreferences.Editor ed = j.ctx.getSharedPreferences(Prefs.PREFS, Context.MODE_PRIVATE).edit();
+        if (UpdateRules.DECLINED.equals(code)) ed.putString(Prefs.KEY_UPDATE_DECLINED, j.version);
+        ed.remove(Prefs.KEY_UPDATE_FROM).apply();
         NotificationManager nm = (NotificationManager) j.ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) nm.cancel(NOTIFICATION_ID);
         Log.w(TAG, "update to " + j.version + " ended: " + code);
