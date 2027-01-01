@@ -128,7 +128,7 @@ while (Date.now() < end) {
 }
 return null;
 ```
-- A script holds the screen from its first step that needs it to its end. `apps()`, `notifications()`, `status()`, `replyNotification()`, `globalAction("wake")`, and `notificationAction()` with `dismiss` need none and run beside other agents. If another client holds the screen at that first step, the script ends with `busy`, which `try` does not catch: read `outcome` and run only what is left, since a reply before it was sent.
+- A script holds the screen from its first step that needs it to its end. `apps()`, `notifications()`, `status()`, `replyNotification()` (Android 12+), `globalAction("wake")`, and `notificationAction()` with `dismiss` need none and run beside other agents. If another client holds the screen at that first step, the script ends with `busy`, which `try` does not catch: read `outcome` and run only what is left, since a reply before it was sent.
 - A step of a script with `window` that leaves that window (a `dpad_*` key, opening an app, another `window`) needs that part of the screen for the moment it runs. If another client holds it, the step throws a catchable `busy` with `result.retry_after_ms`.
 - For full script examples and error tables, also see MCP resource `droidpod://script-api`.
 

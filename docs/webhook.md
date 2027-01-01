@@ -64,6 +64,8 @@ outside your tailnet: the body is the content of your notifications.
 - **Nothing while paused.** The **Pause** switch stops notification webhooks along with everything else.
   Notifications that arrive during a pause are not sent later. (**Send Test** still works: it carries no
   phone content and only you can press it.)
+- **Nothing during [Take Control](setup.md#take-control).** Notifications that arrive while you have the phone
+  are not sent, and not later either, also when the app posts the same message again.
 - **Nothing from protected apps.** With Sensitive App Guard on, notifications from the guarded banking,
   wallet, 2FA and password-manager apps, and from the apps you added to **Protected apps**, never leave
   the phone.
