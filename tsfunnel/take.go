@@ -92,6 +92,7 @@ func (t *takeControl) leave() {
 // does not cancel it. A stopped timer may already be waiting on an input.
 type takeIdle struct {
 	timer      *time.Timer
+	session    string // Android takes the return from this viewer only
 	validUntil int64
 }
 
@@ -106,8 +107,8 @@ func (a *App) armIdleLocked() {
 	t := &a.take
 	t.cancelIdleLocked()
 	owner := t.owner
-	idle := &takeIdle{validUntil: time.Now().Add(takeIdleLimit + 30*time.Second).UnixMilli()}
-	msg := takeMessage{Session: t.viewer, idle: idle}
+	idle := &takeIdle{session: t.viewer, validUntil: time.Now().Add(takeIdleLimit + 30*time.Second).UnixMilli()}
+	msg := takeMessage{Session: idle.session, idle: idle}
 	t.idle = idle
 	idle.timer = time.AfterFunc(takeIdleLimit, func() {
 		if _, code := a.takeOperation(context.Background(), "release", owner, msg); code == "" {
@@ -252,11 +253,14 @@ func (a *App) setTakeBlockedLocked(block bool) error {
 }
 
 func (a *App) finishTakeLocked() string {
-	t := &a.take
 	a.lease.clear()
+	return a.openTakeLocked()
+}
+
+func (a *App) openTakeLocked() string {
+	t := &a.take
 	// Give the original client its normal short lease, never new grants.
-	if t.client.ClientID != "" {
-		finish, _, _ := a.lease.acquire(t.client, "", screenControl)
+	if finish, _, held := a.lease.acquire(t.client, "", screenControl); held == nil {
 		finish()
 	}
 	if a.setTakeBlockedLocked(false) != nil {
@@ -270,27 +274,36 @@ func (a *App) finishTakeLocked() string {
 }
 
 // A claim that failed has no viewer to return the phone, and no idle timer.
-// Undo its own block only: after an interruption, or when Android may still
-// be blocked, the barrier stays closed.
-func (a *App) undoClaim(ctx context.Context, generation uint64, code string) {
+// Undo only what it did, and leave other agents their leases and locks: after
+// an interruption, or when Android may still be blocked, the barrier stays
+// closed. A reconnect did not close it (blocked is false). The timer of the
+// last viewer still runs then, so Android has to know that viewer again.
+func (a *App) undoClaim(ctx context.Context, generation uint64, told string, blocked bool) {
 	t := &a.take
 	t.mu.Lock()
-	interrupted := t.generation != generation
+	interrupted, idle := t.generation != generation, t.idle
 	t.mu.Unlock()
-	if interrupted {
+	if interrupted || !blocked && idle == nil {
 		return
 	}
-	if code != "busy" { // Android is busy only before it switches modes.
+	switch told {
+	case "busy", "bridge_unreachable", "bridge_unverified":
+		// Android has not switched modes.
+	default:
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if _, failed := a.takeRPC(ctx, "release", takeMessage{}); failed != "" {
+		op, m := "release", takeMessage{}
+		if !blocked {
+			op, m.Session = "claim", idle.session
+		}
+		if _, failed := a.takeRPC(ctx, op, m); failed != "" {
 			return
 		}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.generation == generation {
-		a.finishTakeLocked()
+	if blocked && t.generation == generation {
+		a.openTakeLocked()
 	}
 }
 
@@ -493,12 +506,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			case <-drain:
 			case <-ctx.Done():
 				if blocked {
-					a.undoClaim(ctx, generation, "busy")
+					a.undoClaim(ctx, generation, "busy", true)
 				}
 				return nil, "busy"
 			}
 		}
-		a.lease.clear()
 	}
 	var data *takeFrame
 	if op == "input" && time.Since(arrived) > 500*time.Millisecond {
@@ -507,6 +519,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	} else {
 		data, code = a.takeRPC(ctx, op, m)
 	}
+	told := code // what became of it on the phone
 	err = a.asOwner(owner, func() error {
 		t.mu.Lock()
 		defer t.mu.Unlock()
@@ -546,6 +559,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		}
 		switch op {
 		case "claim":
+			a.lease.clear()
 			clear(t.pending)
 			t.viewer, t.owner, t.sequence = m.Session, owner, 0
 			a.armIdleLocked()
@@ -581,8 +595,8 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	if err != nil {
 		answer, code = nil, "unauthorized"
 	}
-	if blocked && code != "" {
-		a.undoClaim(ctx, generation, code)
+	if op == "claim" && code != "" {
+		a.undoClaim(ctx, generation, told, blocked)
 	}
 	return answer, code
 }

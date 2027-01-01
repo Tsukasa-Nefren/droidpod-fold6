@@ -401,6 +401,16 @@ public class NotificationBridgeService extends NotificationListenerService {
         return "";
     }
 
+    /** The time of that message, or 0. */
+    static long incomingTime(Bundle extras) {
+        try {
+            String message = incoming(extras);
+            return message.isEmpty() ? 0 : Long.parseLong(message.substring(0, message.indexOf('\n')));
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
     /**
      * Whether a notification shows text as what the owner sent last, and did not when it was read before: as a
      * message without a sender, or first in the replies an app lists under its text.

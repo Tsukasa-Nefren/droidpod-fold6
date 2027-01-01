@@ -8392,6 +8392,21 @@ public class PhoneAccessibilityService extends AccessibilityService {
     }
 
     /**
+     * {@link #screenContext()} for the owner's viewer, which does not wait for an app that is busy. That one then takes another
+     * window for the one in front, or none. Android lists which one it is, without a question to the app.
+     */
+    Screenshot.ScreenContext ownerContext() {
+        Screenshot.ScreenContext seen = screenContext();
+        if (Ask.passed().isEmpty()) return seen;
+        refreshCache();
+        for (AccessibilityWindowInfo w : windowsSafe()) {
+            if (!w.isActive() || !Ask.passed().contains(w.getId())) continue;
+            return new Screenshot.ScreenContext(seen.width, seen.height, seen.rotation, seen.fgPkg, w.getId(), boundsOf(w));
+        }
+        return seen;
+    }
+
+    /**
      * One picture for the owner's viewer, also of what agents may not see. It enters neither the pictures agents can fetch
      * nor what their coordinates refer to. Behind a black screen it is put together from the windows, as for agents.
      */
@@ -8427,7 +8442,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
         TakeControl.requireViewer(this);
-        shot.checkContext(screenContext());
+        shot.checkContext(ownerContext());
         // One that came meanwhile is what the picture shows, and not the phone behind it.
         if (covered != (blackScreen != null || isCoveredByOther())) {
             throw BridgeException.failed("stale_screenshot", "The black screen changed during the capture.");

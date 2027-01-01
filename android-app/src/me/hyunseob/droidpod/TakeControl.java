@@ -104,7 +104,9 @@ final class TakeControl {
         Notification n = sbn.getNotification();
         if (n == null) return hideNotification(ctx, sbn.getPostTime());
         // An app may post it again after the return, which gives it a new post time but not a new message.
-        return hideNotification(ctx, sbn.getPostTime(), n.when, NotificationBridgeService.lastMessageTime(n.extras));
+        // The newest message can be the owner's answer, while Android still shows the one before it.
+        return hideNotification(ctx, sbn.getPostTime(), n.when, NotificationBridgeService.lastMessageTime(n.extras),
+                NotificationBridgeService.incomingTime(n.extras));
     }
 
     /** @param saidAt when what it says is from, as far as the app tells */
@@ -256,7 +258,7 @@ final class TakeControl {
                         // Leave the phone free to accept input while Go waits.
                         return new JSONObject().put("ok", true).put("retry_ms", delay);
                     }
-                    Screenshot.ScreenContext screen = ax.screenContext();
+                    Screenshot.ScreenContext screen = ax.ownerContext();
                     int width = screen.width > screen.height ? 864 : 540;
                     Screenshot shot = Screenshot.create(screen, new JSONObject().put("max_width", width), null);
                     Frame frame = new Frame(ax, shot);
@@ -292,7 +294,7 @@ final class TakeControl {
                             || SystemClock.elapsedRealtime() - selected.at > (selected.tapOnly ? TAP_FRAME_MS : 5000)) {
                         throw BridgeException.notSent("stale_screenshot", "A fresh frame is required.");
                     }
-                    Screenshot.ScreenContext current = ax.screenContext();
+                    Screenshot.ScreenContext current = ax.ownerContext();
                     selected.shot.checkContext(current);
                     if (selected.tapOnly && (current.windowId < 0 || current.windowId != selected.shot.windowId
                             || current.fgPkg == null || !current.fgPkg.equals(selected.shot.fgPkg))) {

@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -527,6 +529,109 @@ func TestTakeFailedClaimGivesThePhoneBack(t *testing.T) {
 			data, code := a.takeOperation(t.Context(), "claim", "second", takeMessage{Request: key})
 			if code != "" || data.(map[string]string)["client"] != "Pickle" {
 				t.Fatal("cannot claim again", code)
+			}
+		})
+	}
+}
+
+// Android takes the idle return from the viewer that began last, as in TakeControl.java.
+func TestTakeFailedReconnectKeepsTheIdleReturn(t *testing.T) {
+	for _, name := range []string{"response_lost", "browser_gone"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var mu sync.Mutex
+			var viewer string
+			begins := 0
+			a := takeTestApp(t, func(req bridgeRequest) any {
+				mu.Lock()
+				defer mu.Unlock()
+				session, _ := req.Params["session"].(string)
+				switch req.Action {
+				case "take_begin":
+					viewer = session
+					if begins++; begins != 2 {
+						return nil
+					}
+					if name == "response_lost" {
+						return map[string]any{}
+					}
+					cancel()
+					<-ctx.Done()
+				case "take_idle_end":
+					if session != viewer {
+						return map[string]string{"outcome": "not_sent", "error_code": "owner_control"}
+					}
+					return map[string]bool{"ok": true}
+				}
+				return nil
+			})
+			view := takeClaim(t, a, "")
+			takeDo(t, a, "disconnect", view, "")
+			if _, code := a.takeOperation(ctx, "claim", "owner", takeMessage{}); code == "" || !a.take.blocked() {
+				t.Fatal("the reconnect went through, or opened the phone", code)
+			}
+			view.idle = a.take.idle // as its timer does
+			_, code := a.takeOperation(t.Context(), "release", "owner", view)
+			if code != "" || a.take.blocked() {
+				t.Fatalf("no return after five minutes: %q", code)
+			}
+		})
+	}
+}
+
+func TestTakeFailedClaimLeavesOthersAsTheyWere(t *testing.T) {
+	for _, name := range []string{"agent_never_drains", "busy", "storage_error"} {
+		t.Run(name, func(t *testing.T) {
+			a := takeTestApp(t, func(req bridgeRequest) any {
+				if req.Action == "take_begin" && name != "agent_never_drains" {
+					return map[string]string{"error_code": name}
+				}
+				return nil
+			})
+			a.state.Clients["other"] = OAuthClient{ClientID: "other", ClientName: "Other"}
+			key := takeLink(t, a)
+			other := withCaller(t.Context(), rpcCaller{ClientID: "other", ClientName: "Other", Scope: scopeFull})
+			if text, failed := callTool(t, a, other, "phone_lock", map[string]any{"action": "acquire", "ttl_ms": 60000}); failed {
+				t.Fatal(text)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			if name == "agent_never_drains" {
+				a.take.enter(a.take.epoch.Load())
+				defer a.take.leave()
+				ctx, cancel = context.WithTimeout(t.Context(), 50*time.Millisecond)
+			}
+			defer cancel()
+			if _, code := a.takeOperation(ctx, "claim", "owner", takeMessage{Request: key}); code == "" || a.take.blocked() {
+				t.Fatal("claimed, or still blocked", code)
+			}
+			if _, _, held := a.lease.acquire(rpcCaller{ClientID: "agent", ClientName: "Pickle"}, "phone_click", screenControl); held == nil || held.OwnerID != "other" {
+				t.Fatal("the lock of the other agent is gone")
+			}
+		})
+	}
+}
+
+func TestTakeClaimThatNeverReachedAndroidIsUndone(t *testing.T) {
+	for _, want := range []string{"bridge_unreachable", "disconnected", "unauthorized"} {
+		t.Run(want, func(t *testing.T) {
+			a := takeTestApp(t, nil)
+			silent, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer silent.Close()
+			a.localRPCURL = "http://" + silent.Addr().String() + "/"
+			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			defer cancel()
+			switch want {
+			case "bridge_unreachable":
+				silent.Close()
+			case "unauthorized":
+				time.AfterFunc(100*time.Millisecond, func() { a.endOwnerSessions("owner") })
+			}
+			if _, code := a.takeOperation(ctx, "claim", "owner", takeMessage{}); code != want || a.take.blocked() {
+				t.Fatalf("code %q, blocked %v", code, a.take.blocked())
 			}
 		})
 	}
