@@ -815,6 +815,9 @@ answers `not_editable`: click it instead.
 What a web page has above or below its view, as when the keyboard takes half of it, `phone_type` and a click reach by themselves
 when `res_id`, `desc` or `hint` names one node of the page exactly (without `within` and `index`): the page scrolls to it first.
 In `phone_wait`, when `editable` is omitted, plain `text` never matches inside an input field unless `hint`, `res_id` or `class` is given; explicit `editable: true` matches input fields and explicit `editable: false` excludes them even alongside `hint`, `res_id` or `class`. `text_gone` is always an independent non-input text check of the named `window`, else of the active one, and is not scoped by `editable`, `clickable`, or `within`. Text of a protected app's notification never matches.
+`phone_wait` looks again as soon as Android reports a change on the screen. It also looks every 80 to 150 ms, for apps that report
+nothing, and no more often than about that on a screen that changes all the time, such as a video. That something is gone or that
+another app is in front it reports once that has stayed so for up to 80 ms, since a screen can be empty for a moment while it changes.
 With the screen off, what a search or `phone_wait` does not find is neither missing nor gone: they answer `screen_off` at once,
 in scripts too (`find()`, `exists()`, `readField()`, `wait()`, `waitGone()`). What can still be read there counts, such as
 the `package` in front.
