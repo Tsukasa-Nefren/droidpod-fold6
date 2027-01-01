@@ -405,7 +405,8 @@ answer `busy` while another client uses one of the windows.
   protected app over another app (such as Samsung Wallet's quick launch bar) does not: it is black in the
   picture, and only a touch on it or a call that names its window answers `blocked_app`.
 - `phone_lock` `acquire` reserves the whole screen (no `window`) or one window for the calling client
-  until `release`, `ttl_ms` (1000–600000, default 120000) expiry, or the client is revoked. The same
+  until `release`, `ttl_ms` (1000–600000, default 120000) expiry, the client is revoked, or the owner takes control: the
+  lock does not come back with the phone, so acquire it again. The same
   client renews its own lock; with another `label` the answer has `renewed: true` and the `previous_label`, a sign that
   another agent on the same connection holds it. Other clients' screen tools in a conflicting scope answer `busy`; a
   whole-screen lease conflicts with any window and vice versa. A window lock gives up the client's own idle
@@ -1013,7 +1014,7 @@ return {total: total, count: items.length};
 - **Errors.** A step that fails without touching anything (`no_match`, `ambiguous_selector`, `wait_timeout`,
   `not_editable`…) throws an `Error` with `code`, `outcome`, `hint` and `result`; `try` / `catch` handles
   optional dialogs. The script stops for good, whatever it catches, on an explicit timeout, owner stop,
-  request cancellation, pause, revoke, on an `unknown` outcome, and on `blocked_app`, `protected_ui`,
+  request cancellation, pause, revoke, when the owner takes control (`owner_control`), on an `unknown` outcome, and on `blocked_app`, `protected_ui`,
   `paused`, `server_paused`, `device_locked` or `insufficient_scope`. It can catch `blocked_notification`,
   which is about one notification or a passing message: the rest of the screen can be used.
 - **Result.** `{ok, outcome, result, outputs, logs, calls, mutating_calls, duration_ms, error_code?, error?,
@@ -1056,7 +1057,7 @@ return {total: total, count: items.length};
   again with the same code or name, the same `args` and `approval_id`. The page offers *allow once*,
   *approve and save*, *full access for 15 or 60 minutes*, a policy change, or *deny*. A request expires
   after 5 minutes, and an *allow once* approval covers that exact code with those exact `args` from that
-  client, once; a `busy` answer does not use it up. Every owner decision applies to the version of the
+  client, once; a `busy` answer without `calls` does not use it up. Every owner decision applies to the version of the
   script the owner read: if it was saved again meanwhile, the decision fails with `script_changed`.
 
   `off` is strict: every run, save and delete answers `script_policy_blocked` with no `approval_url`,

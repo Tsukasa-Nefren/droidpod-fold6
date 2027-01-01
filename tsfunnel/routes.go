@@ -372,14 +372,20 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 		}
 		var resps []map[string]any
 		var tools []string // the tool each answer is of
+		ran := 0           // how many of the answers are from before the owner took control
 		var texts []json.RawMessage
 		_ = json.Unmarshal(trimmed, &texts) // the same items: decoded above
 		for i, item := range batch {
 			params, _ := item["params"].(map[string]any)
 			tool, _ := params["name"].(string)
+			// The owner took control: no tool is run for the rest, and each says so.
+			taken := admitted && a.take.epoch.Load() != epoch
+			if taken {
+				ctx = context.WithValue(ctx, takeDeniedKey{}, true)
+			}
 			// The token is checked again before every item: one checked
 			// before the loop would let a long batch outlive Revoke.
-			if ctx.Err() != nil || a.callerRevoked(caller) {
+			if ctx.Err() != nil && !taken || a.callerRevoked(caller) {
 				if !isNotification(item) {
 					resps, tools = append(resps, revokedRPCError(item["id"])), append(tools, tool)
 				}
@@ -387,6 +393,9 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 			}
 			if resp := a.handleRPC(withRawMessage(ctx, texts[i]), item); resp != nil {
 				resps, tools = append(resps, resp), append(tools, tool)
+				if !taken {
+					ran = len(resps)
+				}
 			}
 		}
 		// The first ones may have been answered before a pause.
@@ -397,9 +406,9 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 			setCORS(w)
 			w.WriteHeader(http.StatusAccepted)
 		} else {
-			if admitted && a.take.blocked() {
-				for i, resp := range resps {
-					resps[i] = takeInterrupted(resp["id"])
+			if admitted {
+				for i, resp := range resps[:ran] {
+					resps[i] = a.unlessTaken(resp)
 				}
 			}
 			writeJSON(w, http.StatusOK, resps)
@@ -419,11 +428,21 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 		setCORS(w)
 		w.WriteHeader(http.StatusAccepted)
 	} else {
-		if admitted && a.take.blocked() {
-			resp = takeInterrupted(resp["id"])
+		if admitted {
+			resp = a.unlessTaken(resp)
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}
+}
+
+// unlessTaken is what becomes of the answer to a call that ran until the owner
+// took control. Only a tool's answer says anything of the phone: the client
+// could not read one in place of a list of tools.
+func (a *App) unlessTaken(answer map[string]any) map[string]any {
+	if res, _ := answer["result"].(map[string]any); !a.take.blocked() || res["content"] == nil {
+		return answer
+	}
+	return takeInterrupted(answer["id"])
 }
 
 // revokedRPCError answers a batch item that was not run because the

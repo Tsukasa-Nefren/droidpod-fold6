@@ -236,3 +236,25 @@ func TestEmbeddedGuideMatchesSkill(t *testing.T) {
 		t.Fatal("tsfunnel/guides/script-api.md is empty")
 	}
 }
+
+// A script's author goes by this list when deciding what to put into a try.
+func TestScriptGuideSaysWhatATryCatches(t *testing.T) {
+	_, section, _ := strings.Cut(scriptAPIResourceText, "## Errors: Catchable vs Fatal")
+	section, _, _ = strings.Cut(section, "\n## ")
+	_, section, _ = strings.Cut(section, "**Catchable")
+	catchable, fatal, ok := strings.Cut(section, "**Fatal")
+	if !ok {
+		t.Fatal("script-api.md no longer lists the catchable and the fatal errors")
+	}
+	check := func(code string, in, notIn string) {
+		t.Helper()
+		if !strings.Contains(in, "`"+code+"`") || strings.Contains(notIn, "`"+code+"`") {
+			t.Errorf("%s is missing or in the wrong list", code)
+		}
+	}
+	for code := range scriptFatalCodes {
+		check(code, fatal, catchable)
+	}
+	check("owner_control", fatal, catchable)
+	check("partly_read", catchable, fatal)
+}

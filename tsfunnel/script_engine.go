@@ -90,7 +90,7 @@ var scriptLogCodes = map[string]bool{
 	"script_interrupted": true, "script_memory_limit": true, "script_action_limit": true,
 	"request_cancelled": true, "bridge_bad_response": true, "bridge_error": true,
 	"outcome_unknown": true, "wait_timeout": true, "too_many_outputs": true,
-	"output_too_large": true, "busy": true,
+	"output_too_large": true, "busy": true, "owner_control": true,
 }
 
 // scriptLogCode is what the log says about how a script ended.
@@ -401,7 +401,9 @@ func (s *scriptRun) checkCancellation() *scriptAbort {
 // stopForContext stops the script once its context is done: access was
 // revoked, the request went away, or the time limit passed.
 func (s *scriptRun) stopForContext(call string) {
-	if revokedContext(s.parent) {
+	if revokedContext(s.parent) && s.a.take.blocked() && !s.a.callerRevoked(s.opts.Caller) {
+		s.stop("owner_control", "the owner took control of the phone", call)
+	} else if revokedContext(s.parent) {
 		s.stop("revoked", errAccessRevoked.Error(), call)
 	} else if scriptsOffContext(s.parent) {
 		s.stop("script_policy_blocked", "scripting is switched off on this phone", call)
