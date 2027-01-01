@@ -1183,6 +1183,36 @@ public class TakeControlTest {
         gesture(tapOn(videoFrame(1), 2));
     }
 
+    /** The same as anAppThatIsBusyForAMomentGetsEveryInput, for an owner who watches the video. */
+    @Test @Config(sdk = 33, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void aTapOnTheVideoReachesAnAppThatIsBusyForAMoment() throws Exception {
+        for (boolean two : new boolean[] {false, true}) {
+            for (boolean still : new boolean[] {false, true}) {
+                SlowApps.reset();
+                try {
+                    if (two) split("test.form", "test.other");
+                    Pictures pictures = video();
+                    assertEquals("sent", call("take_input", tapOn(videoFrame(0), 1)).optString("outcome"));
+                    SlowApps.takes("test.form", 600);
+                    JSONObject busy = videoFrame(1);
+                    if (!still) {
+                        SystemClock.sleep(10);
+                        pictures.draw();
+                        busy = videoFrame(1);
+                    }
+                    JSONObject r = call("take_input", tapOn(busy, 2));
+                    assertEquals("two " + two + " still " + still + r, "sent", r.optString("outcome"));
+                    SlowApps.takes("test.form", 0);
+                    r = call("take_input", tapOn(videoFrame(pictures.cursor), 3));
+                    assertEquals("afterwards, two " + two + " still " + still + r, "sent", r.optString("outcome"));
+                    assertTrue(call("take_end", viewer()).getBoolean("ok"));
+                } finally {
+                    SlowApps.reset();
+                }
+            }
+        }
+    }
+
     // A browser with a slow decoder can show a picture of the next record and
     // still send the number of the one before. That is only safe because the
     // phone compares the layout again when the input arrives.

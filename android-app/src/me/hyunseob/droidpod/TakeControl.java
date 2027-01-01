@@ -405,7 +405,7 @@ final class TakeControl {
             throws Exception {
         long layout = ax.ownerLayout();
         long layoutAt = ax.ownerLayoutAt();
-        Screenshot.ScreenContext current = ax.screenContext();
+        Screenshot.ScreenContext current = ax.ownerContext();
         if (screen == null || !screen.same(current)) {
             // The event that announces another app can come later than this.
             screen = current;
