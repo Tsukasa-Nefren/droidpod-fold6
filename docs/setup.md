@@ -160,6 +160,10 @@ keyboard and dialog behind it. What Android does not list as a window, such
 as the wallpaper, stays black there. The black screen comes back as usual
 when the display was off.
 
+By default the viewer gets about three pictures a second, the most that
+Android allows. For a moving picture, turn on
+[smooth video](#smooth-video-and-watching) at the phone first.
+
 1. Before leaving home, approve the connection in your personal browser.
    On the client approval form, select **Remember this browser** to sign in
    as the owner at the same time. After Device Flow approval, choose **Set
@@ -174,8 +178,10 @@ when the display was off.
    hostname. A hostname change can require a new registration.
 3. Open an agent invitation or bookmark `/take` on that same host. Sign in
    with a passkey if needed, check the host and client, then choose **Take
-   control**. A link preview does nothing. Use the keyboard button to replace
-   the focused field’s text. Two fingers zoom or pan the viewer.
+   control**. With smooth video on, **View phone screen** comes first and
+   **Take control** is next to the screen. A link preview does nothing. Use
+   the keyboard button to replace the focused field’s text. Two fingers zoom
+   or pan the viewer.
 4. Hide private information, including visible notifications, before confirming
    return. Existing agents can see the current screen again after return.
    Notifications posted during control are withheld from the notification
@@ -211,7 +217,7 @@ The viewer sends taps independently of the screen stream. On Android 11 and
 later the phone can send a JPEG of just the rectangle containing the changes.
 Both HTTPS and WebRTC carry the JPEG as binary data. A browser tab opened
 before an update can still use the older text format. The accessibility
-capture interval limits updates to about three per second. A touch indicator
+capture interval limits these pictures to about three per second. A touch indicator
 shows where you tapped. Check the Android screen for the result before
 repeating a sensitive action, especially after a connection loss.
 
@@ -222,6 +228,45 @@ milliseconds runs from sending the most recent input to processing its first
 corresponding screen update in the browser. The update may still show the
 previous image if the app is slow to react. The viewer keeps this measurement
 in memory only.
+
+### Smooth video and watching
+
+On Android 11 and later choose **Home → Access & Protection → Smooth video in
+Take Control → Turn on** on the phone and approve Android’s prompt. The phone
+then sends H.264 video at up to 30 pictures a second. On Android 9 and 10 tap
+**Enable screenshots** first, then **Turn on** in the same place. Android has
+one permission for both there, so video stays off until you choose it.
+
+Only the phone can grant this. Neither an agent nor the remote viewer can
+answer the prompt. Agents never receive the video and nothing is recorded: the
+phone captures only while a browser of yours shows it. Android shows its screen
+sharing indicator for as long as the setting is on. **Turn off**, Pause,
+revoking any client, a restart of the app and stopping the share from Android
+end it. Recent Android versions also end it whenever the phone is locked. Turn
+it on again at the phone.
+
+The viewer goes back to pictures by itself if the phone cannot encode video or
+its encoder stops, and in a browser that cannot decode it. Secure windows are
+black in the video. Folding, unfolding or turning the phone changes the size of
+the picture, and the video starts over.
+
+**View phone screen** on `/take` shows the phone live while agents keep working.
+Watching sends no input, holds neither the phone nor a window of it, and takes
+none of the agents’ screenshots. You see what is on the screen, including
+protected apps, notifications and the pairing code. Choose **Take control** next
+to the screen to step in. Agents are blocked from then on. **Return** gives the
+phone back and goes on watching. An agent’s invitation opens the same way, but
+that agent waits for you. Only to look, open `/take` yourself.
+
+One browser can watch at a time: a newer one replaces it. Watching ends when
+anyone takes control, on Pause and when you sign out, and does not come back by
+itself. It has no fallback to pictures, which would use up the agents’
+screenshots, and always runs over HTTPS.
+
+All that a video can show of a phone with a black screen is black. In control
+you get pictures of what is behind it instead, on Android 14 and later, and the
+video comes back when the black screen ends. While you watch, the page says that
+black screen mode is on and waits.
 
 ### If setup stalls
 

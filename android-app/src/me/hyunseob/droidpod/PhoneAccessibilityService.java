@@ -309,6 +309,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return found;
     }
 
+    /** Whether the display shows a black screen, of either edition, or still did a few frames ago. */
+    boolean showsBlackScreen() {
+        return blackScreen != null || curtainGoneAt != 0 && now() - curtainGoneAt < CURTAIN_GONE_MS || isCoveredByOther();
+    }
+
     /** Whether a black screen may stand, apart from what app is in front. */
     private boolean canCover() {
         return mayCover() && !isLockUp();
@@ -505,9 +510,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** Goes up with every change of the screen. Only the accessibility thread writes it: a window can change and come back between two taps. */
     private volatile long ownerLayout;
+    private volatile long ownerLayoutAt;
 
     long ownerLayout() {
         return ownerLayout;
+    }
+
+    /** When the layout last changed, no earlier than the change itself for whoever read the layout first. */
+    long ownerLayoutAt() {
+        return ownerLayoutAt;
     }
 
     // A click alone does not mean the app has changed its contents. Listen
@@ -625,6 +636,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (update != null) update.observe(event, type);
         if ((type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
                 || type == AccessibilityEvent.TYPE_VIEW_SCROLLED || isStructuralContentChange(type, event)) && !isFocusMove(type, event)) {
+            ownerLayoutAt = SystemClock.uptimeMillis();
             ownerLayout++;
         }
         if ((type & UI_EVENT_MASK) != 0) {
@@ -2008,6 +2020,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Snapshot snap = snapshot();
         return new Screenshot.ScreenContext(size[0], size[1], displayRotation(), snap.fgPkg, snap.windowId,
                 windowBounds(snap.windowId));
+    }
+
+    /** Only the size of the display. It asks no app and notes nothing that an agent's call goes by. */
+    Screenshot.ScreenContext displayContext() {
+        int[] size = screenSize();
+        return Screenshot.ScreenContext.sizeOnly(size[0], size[1]);
     }
 
     /** The geometry a screenshot of p belongs to: the named window's, or the active one's. */

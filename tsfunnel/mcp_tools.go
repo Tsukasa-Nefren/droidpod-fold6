@@ -275,7 +275,7 @@ func inputTargetProp() map[string]any {
 var mcpTools = []map[string]any{
 	{
 		"name":        "phone_request_control",
-		"description": "Ask the owner to do a step by hand from a browser (Take Control). Give them the url and stop. Once phone_status shows neither take_control nor owner_control, read the screen again.",
+		"description": "Ask the owner to do a step by hand from a browser (Take Control). Give them the url and stop. Once phone_status shows neither take_control nor owner_control, read the screen again. Only to watch, they open /take.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +29,7 @@ type takeControl struct {
 	lastFrame, lastDigest string // no pixels are retained
 	// Commands can wait for the current local capture, never for another input or a network write.
 	stream     *takeStream
+	watch      *takeWatch // The browser that sees the phone without control.
 	command    sync.Mutex
 	op         sync.Mutex
 	cancel     context.CancelFunc
@@ -140,6 +143,7 @@ func (t *takeControl) interrupt() {
 	defer t.mu.Unlock()
 	t.cancelIdleLocked()
 	t.freezeLocked()
+	t.endWatchLocked("server_paused")
 	clear(t.pending)
 	t.request, t.client = "", rpcCaller{}
 }
@@ -195,6 +199,8 @@ func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
 type takeMessage struct {
 	idle         *takeIdle   // only set by the timer, never decoded from a request
 	Binary       bool        `json:"binary,omitempty"`
+	Video        bool        `json:"video,omitempty"`
+	videoAfter   uint64      // The last delivery of the private stream, 0 for none.
 	Endpoint     string      `json:"endpoint,omitempty"`
 	SDP          string      `json:"sdp,omitempty"`
 	stream       *takeStream // private to the streaming handler
@@ -247,6 +253,9 @@ func (a *App) setTakeBlockedLocked(block bool) error {
 	}
 	if a.take.blocked() != block {
 		a.take.epoch.Add(1)
+	}
+	if block {
+		a.take.endWatchLocked("owner_control")
 	}
 	return nil
 }
@@ -346,10 +355,16 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		a.serveTakeStream(w, r, owner, msg)
 		return
 	}
+	if op == "watch" {
+		a.serveTakeWatch(w, r, owner, msg)
+		return
+	}
 	var data any
 	var code string
 	if op == "rtc" || op == "relay" {
 		data, code = a.takeSignal(r.Context(), op, owner, msg)
+	} else if op == "still" {
+		data, code = a.takeStill(owner, msg)
 	} else if op == "input" {
 		data, code = a.streamInput(r.Context(), owner, msg)
 	} else {
@@ -482,6 +497,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	if err != nil {
 		return nil, "unauthorized"
 	}
+	if info, ok := answer.(map[string]any); ok && m.Video && info["paused"] == false && info["state"] != "active" {
+		info["video"] = a.canWatch(ctx)
+	}
 	if code != "" || answer != nil {
 		return answer, code
 	}
@@ -558,6 +576,16 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			answer = map[string]bool{"ok": true}
 		case "frame":
 			data.Sequence = t.sequence
+			if data.VideoCursor != 0 {
+				t.lastFrame, t.lastDigest = "", ""
+				// The display had not drawn this picture's successor when the
+				// last input landed. It is a result of the input before.
+				if data.BeforeInput && data.Sequence > 0 {
+					data.Sequence--
+				}
+				answer = data
+				return nil
+			}
 			if data.RetryMS > 0 || data.Unchanged || data.PatchHeight != 0 {
 				if data.RetryMS == 0 {
 					t.lastFrame, t.lastDigest = "", ""
@@ -601,6 +629,39 @@ type takeFrame struct {
 	Height       int    `json:"image_height"`
 	ScreenshotID string `json:"screenshot_id"`
 	Unchanged    bool   `json:"unchanged,omitempty"`
+	// H.264 instead of a JPEG: the size of each access unit in Image, and
+	// whether a decoder can start with the first.
+	Units       *[]int `json:"units,omitempty"`
+	Repeats     int    `json:"repeats,omitempty"` // Units at the end that show the same as the one before.
+	Key         bool   `json:"key,omitempty"`
+	VideoCursor uint64 `json:"video_cursor,omitempty"`
+	BeforeInput bool   `json:"before_input,omitempty"`
+}
+
+// validVideo checks an H.264 answer, and that any other answer has none of
+// its fields. A decoder can only start with a key picture.
+func (f *takeFrame) validVideo(m takeMessage) bool {
+	if f.VideoCursor == 0 {
+		return f.Units == nil && !f.Key && !f.BeforeInput && f.Repeats == 0
+	}
+	if !m.Video || f.PatchHeight != 0 || f.Unchanged != (f.Units == nil) || f.Unchanged && (f.Key || f.Repeats != 0) ||
+		m.videoAfter == 0 && !f.Key {
+		return false
+	}
+	if f.Unchanged {
+		return true
+	}
+	total := 0
+	for _, n := range *f.Units {
+		if n < 1 || n > 4<<20 {
+			return false
+		}
+		total += n
+	}
+	// Count the bytes, not the characters: with padding, up to three totals
+	// have the same encoded length, and the browser cuts the units by size.
+	size := base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(f.Image, "=")))
+	return len(*f.Units) <= 120 && f.Repeats >= 0 && f.Repeats <= len(*f.Units) && size == total
 }
 
 func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame, string) {
@@ -621,6 +682,9 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 			args["base_id"] = m.ScreenshotID
 			if m.stream.binary {
 				args["crop"] = true
+			}
+			if m.Video {
+				args["video"], args["video_after"] = true, m.videoAfter
 			}
 		}
 	case "input":
@@ -649,6 +713,10 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 	default:
 		return nil, "invalid_args"
 	}
+	return a.takeAnswer(ctx, op, action, args, m)
+}
+
+func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string]any, m takeMessage) (*takeFrame, string) {
 	raw, err := a.callPhoneRPC(ctx, action, args)
 	if err != nil {
 		if pe, ok := err.(*phoneError); ok {
@@ -687,7 +755,7 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 			result.PatchWidth > 0 && (result.PatchHeight == 0 || m.stream == nil || !m.stream.binary) ||
 			result.PatchY < 0 || result.PatchHeight < 0 || result.PatchY > result.Height-result.PatchHeight ||
 			result.PatchHeight == 0 && result.PatchY != 0 ||
-			result.PatchHeight > 0 && (!hasBase || result.Unchanged) {
+			result.PatchHeight > 0 && (!hasBase || result.Unchanged) || !result.validVideo(m) {
 			return nil, "screenshot_failed"
 		}
 	case "input":

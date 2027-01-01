@@ -272,6 +272,11 @@ func (p *takePeer) answer(ctx context.Context, offer, endpoint string) string {
 	return local.SDP
 }
 
+// congested reports whether the direct path still holds pictures that wait to be sent.
+func (p *takePeer) congested() bool {
+	return p != nil && p.channel != nil && p.channel.BufferedAmount() > 96<<10
+}
+
 // Keep records intact across Safari-sized chunks. Bound the backlog to
 // avoid stale frames on a slow direct path.
 func (p *takePeer) send(v any) bool {

@@ -131,6 +131,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   The viewer can see the pairing code, change settings
   in DroidPod, and use apps and notifications protected from agents.
   Android still enforces the lock screen, capture consent and secure windows.
+  [Smooth video](setup.md#smooth-video-and-watching) needs a separate consent on the phone (on Android 9 and
+  10, a separate choice after the screenshot consent) and stops at every handoff. It goes to the active
+  viewer or, while nobody is in control, to one signed-in browser that watches. That browser sees the same
+  screen but cannot send input, and agents and webhooks keep running.
   Only the active viewer receives private frames. Agent reads, inputs, scripts
   and notification webhooks stay blocked until manual return or a verified
   automatic return. After five minutes without input, even with the tab

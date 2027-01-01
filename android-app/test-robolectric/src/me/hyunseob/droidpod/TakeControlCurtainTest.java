@@ -15,6 +15,8 @@ import android.util.Base64;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
@@ -55,6 +57,7 @@ public class TakeControlCurtainTest {
     }
 
     @After public void disconnect() {
+        OwnerVideo.setSourceForTest(null);
         service.onDestroy();
         idle();
     }
@@ -271,7 +274,148 @@ public class TakeControlCurtainTest {
         refused("device_locked", frame());
     }
 
+    // ------------------------------------------------------------ video
+
+    private TakeControlTest.Pictures video() {
+        TakeControlTest.Pictures pictures = new TakeControlTest.Pictures();
+        OwnerVideo.setSourceForTest(pictures);
+        return pictures;
+    }
+
+    private JSONObject videoFrame(long after) throws Exception {
+        ShadowSystemClock.advanceBy(Duration.ofMillis(400));
+        return owner("take_frame", new JSONObject().put("video", true).put("video_after", after));
+    }
+
+    private JSONObject watch(long after) throws Exception {
+        JSONObject out = rpc.dispatch("take_watch", new JSONObject().put("after", after), SystemClock.uptimeMillis() + 5000, "", 0);
+        idle();
+        return out;
+    }
+
+    private void cover(boolean byAgent) throws Exception {
+        if (byAgent) assertEquals("on", agent("black_screen", "action", "on").optString("state"));
+        else assertTrue(service.startBlackScreen());
+        idle();
+    }
+
+    /** All that the video could show is the black. The pictures of the windows show what is behind it. */
+    @Test public void behindABlackScreenTheOwnerInControlGetsPicturesInsteadOfVideo() throws Exception {
+        TakeControlTest.Pictures pictures = video();
+        for (boolean byAgent : new boolean[] {false, true}) {
+            cover(byAgent);
+            take();
+            int polls = pictures.polls;
+            JSONObject behind = videoFrame(0);
+            assertFalse(behind.toString(), behind.has("units") || behind.has("video_cursor"));
+            shows(RED, pixel(behind, 100, 300));
+            assertEquals("the encoder is not even asked", polls, pictures.polls);
+
+            service.dismissBlackScreen(service.blackScreen);
+            idle();
+            // The display still shows it for a few frames.
+            assertFalse(owner("take_frame", new JSONObject().put("video", true)).has("units"));
+            assertEquals(polls, pictures.polls);
+            pictures.draw();
+            JSONObject video = videoFrame(0);
+            assertTrue(video.toString(), video.getBoolean("key"));
+
+            // It can also come while the owner has the phone.
+            assertTrue(service.startBlackScreen());
+            idle();
+            shows(RED, pixel(videoFrame(1), 100, 300));
+            service.dismissBlackScreen(service.blackScreen);
+            idle();
+            giveBack();
+            ShadowSystemClock.advanceBy(Duration.ofMillis(400));
+        }
+    }
+
+    /** Pictures in place of the video would take the agent's screenshots from it. */
+    @Test public void whoeverWatchesWaitsUntilTheBlackScreenIsGone() throws Exception {
+        TakeControlTest.Pictures pictures = video();
+        for (boolean byAgent : new boolean[] {false, true}) {
+            assertTrue(watch(0).getBoolean("key"));
+            cover(byAgent);
+            int polls = pictures.polls;
+            int captured = service.captured.size();
+            refused("black_screen", watch(1));
+            assertEquals(polls, pictures.polls);
+            assertEquals(captured, service.captured.size());
+            assertNotNull("watching ends nothing", service.blackScreen);
+            shows(RED, pixel(agent("screenshot"), 100, 300));
+            service.dismissBlackScreen(service.blackScreen);
+            idle();
+            refused("black_screen", watch(1));
+            ShadowSystemClock.advanceBy(Duration.ofMillis(200));
+            assertTrue(watch(1).has("video_cursor"));
+            OwnerVideo.stop();
+        }
+    }
+
+    @Test public void theBlackScreenOfTheOtherEditionCountsToo() throws Exception {
+        TakeControlTest.Pictures pictures = video();
+        AccessibilityWindowInfo other = windows.window(AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, AgentOverlay.WINDOW_TITLE,
+                new Rect(0, 0, 320, 470), null);
+        List<AccessibilityWindowInfo> all = new ArrayList<>(service.getWindows());
+        all.remove(other);
+        all.add(0, other);
+        shadowOf(service).setWindows(all);
+        service.otherCovers = true;
+        refused("black_screen", watch(0));
+        take();
+        shows(RED, pixel(videoFrame(0), 100, 300));
+        assertEquals(0, pictures.polls);
+    }
+
+    /** What the encoder has by then may show the black, or what was there before it. */
+    @Test public void aBlackScreenThatComesDuringARequestLeavesNoPicture() throws Exception {
+        TakeControlTest.Pictures pictures = video();
+        take();
+        pictures.meanwhile = () -> {
+            assertTrue(service.startBlackScreen());
+            idle();
+        };
+        JSONObject nothing = videoFrame(0);
+        assertEquals(nothing.toString(), 30, nothing.getInt("retry_ms"));
+        assertFalse(nothing.toString(), nothing.has("base64"));
+        shows(RED, pixel(videoFrame(0), 100, 300));
+    }
+
+    /** Android 13 cannot draw what is behind it. The owner waits there, as with pictures. */
+    @Test @Config(sdk = 33) public void withoutAWayBehindItThereIsNoVideoEither() throws Exception {
+        TakeControlTest.Pictures pictures = video();
+        cover(false);
+        take();
+        refused("screenshot_failed", videoFrame(0));
+        assertEquals(0, pictures.polls);
+    }
+
     // ------------------------------------------------------------ a pause
+
+    @Test public void aPauseEndsTheVideoOfWhoeverWatchesAndOfTheOwnerInControl() throws Exception {
+        TakeControlTest.Pictures pictures = video();
+        try (FakeTsfunnel server = new FakeTsfunnel().status("{\"paused\":true,\"client_count\":0,\"take_blocked\":false}")) {
+            for (boolean control : new boolean[] {false, true}) {
+                if (control) take();
+                assertTrue((control ? videoFrame(0) : watch(0)).getBoolean("key"));
+                int stops = pictures.stops, polls = pictures.polls;
+                BridgeService.setPaused(service, true);
+                idle();
+                assertTrue("the encoder ends at once", pictures.stops > stops);
+                refused("paused", control ? videoFrame(1) : watch(1));
+                assertEquals(polls, pictures.polls);
+                BridgeService.setPaused(service, false);
+                idle();
+            }
+            // The phone stays the owner's, and the old viewer does not get it back by itself.
+            refused("owner_control", videoFrame(0));
+            refused("owner_control", watch(0));
+            giveBack();
+            assertTrue(watch(0).getBoolean("key"));
+            TestApp.settle();
+        }
+    }
 
     @Test public void aPauseStopsTheOwnerTooAndGivesTheAgentsNothing() throws Exception {
         try (FakeTsfunnel server = new FakeTsfunnel().status("{\"paused\":true,\"client_count\":0,\"take_blocked\":true}")) {

@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.json.JSONObject;
@@ -45,6 +46,11 @@ final class Screenshot {
 
         static ScreenContext sizeOnly(int width, int height) {
             return new ScreenContext(width, height, 0, null, -1);
+        }
+
+        boolean same(ScreenContext o) {
+            return width == o.width && height == o.height && rotation == o.rotation
+                    && windowId == o.windowId && Objects.equals(fgPkg, o.fgPkg);
         }
     }
 
@@ -305,6 +311,17 @@ final class Screenshot {
         if (w != screenWidth || h != screenHeight) {
             throw BridgeException.notSent("stale_screenshot", "The screen size changed since the screenshot.");
         }
+    }
+
+    /**
+     * Whether a point in an uncropped picture means the same in {@code o}: the
+     * same window on the same display, and a picture of the same size. A JPEG
+     * and a video picture of one screen differ in size.
+     */
+    boolean sameGeometry(Screenshot o) {
+        return windowId == o.windowId && Objects.equals(fgPkg, o.fgPkg)
+                && screenWidth == o.screenWidth && screenHeight == o.screenHeight
+                && rotation == o.rotation && width == o.width && height == o.height;
     }
 
     int[] map(int x, int y) throws BridgeException {
