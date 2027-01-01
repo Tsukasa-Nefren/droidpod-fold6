@@ -158,7 +158,7 @@ func exerciseOptions(t *testing.T, s, m map[string]any, check func(map[string]an
 // Every client pays for this list in every session. Before raising the limit, look
 // for text that is said twice; what only the server checks stays out (publishedTools).
 func TestToolsListStaysSmall(t *testing.T) {
-	const limit = 63_000
+	const limit = 63_400
 	resp := (&App{}).handleRPC(context.Background(), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	list := string(compactJSON(resp))
 	if len(list) > limit {

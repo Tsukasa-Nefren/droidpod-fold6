@@ -195,6 +195,8 @@ func argumentRules(action string, props map[string]any) []argumentRule {
 		add(when(coordMods, requires("x", "y")), "Use coord_space and screenshot_id with x and y only.")
 		add(alternatives("oneOf", requires("node_id"), requires("target"), sel, requires("x", "y")), "Provide exactly one target: node_id, a selector, target, or x and y.")
 		add(when(fieldIs("long_click", true), ifPresent("double_click", false)), "Cannot combine long_click and double_click.")
+		add(when(fieldIs("raw", true), all(requires("x", "y"), without("window"), ifPresent("long_click", false), ifPresent("double_click", false))),
+			"raw:true is a single tap at x and y, without window, long_click or double_click. A script that was started with window cannot use it.")
 	case "type":
 		add(when(requires("target"), without("node_id")), "Provide either node_id or target, not both.")
 		add(alternatives("anyOf", requires("text"), fieldIs("submit", true)), "text is required unless submit is true.")

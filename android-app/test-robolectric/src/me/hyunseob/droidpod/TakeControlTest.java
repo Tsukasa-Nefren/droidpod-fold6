@@ -245,6 +245,31 @@ public class TakeControlTest {
         assertFalse(call("status", new JSONObject()).has("take_blocked"));
     }
 
+    @Test public void noRawTapOfAnAgentGetsIntoTheOwnersHands() throws Exception {
+        begin();
+        refusal(rawTap(), "owner_control");
+        rpc = new RpcDispatcher(service); // the block outlives a restart of the dispatcher
+        refusal(rawTap(), "owner_control");
+        assertEquals(0, shadowOf(service).getGesturesDispatched().size());
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        JSONObject after = rawTap();
+        assertEquals(after.toString(), "sent", after.optString("outcome"));
+        assertEquals(1, shadowOf(service).getGesturesDispatched().size());
+    }
+
+    private JSONObject rawTap() throws Exception {
+        JSONObject p = new JSONObject().put("x", 90).put("y", 130).put("raw", true).put("return_tree", false);
+        FutureTask<JSONObject> tap = new FutureTask<>(() -> call("click", p));
+        new Thread(tap).start();
+        for (long end = System.currentTimeMillis() + 3000; !tap.isDone() && System.currentTimeMillis() < end; Thread.sleep(2)) {
+            if (shadowOf(service).getGesturesDispatched().isEmpty()) continue;
+            org.robolectric.shadows.ShadowAccessibilityService.GestureDispatch g = shadowOf(service).getGesturesDispatched().get(0);
+            g.callback().onCompleted(g.description());
+            break;
+        }
+        return tap.get(5, TimeUnit.SECONDS);
+    }
+
     @Test public void binaryRoutesAreBlockedBeforeHandlingAnyPayload() throws Exception {
         begin();
         for (LocalLink.Answer answer : new LocalLink.Answer[]{

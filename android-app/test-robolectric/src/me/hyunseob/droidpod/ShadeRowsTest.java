@@ -20,6 +20,7 @@ import android.service.notification.StatusBarNotification;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -219,6 +220,20 @@ public class ShadeRowsTest {
 
         Prefs.setSensitiveGuard(TestApp.app(), false);
         sent("click", "{\"x\":90,\"y\":170}");
+    }
+
+    /** A raw tap may go through what covers the shade, so that the row under it counts. */
+    @Test
+    public void noRawTapReachesTheRowUnderACover() throws Exception {
+        shade("Card payment", "Your code is 482913");
+        post(BANK, 1, "Card payment", "Your code is 482913");
+        List<AccessibilityWindowInfo> all = new ArrayList<>(a.service.getWindows());
+        all.add(0, a.window(AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, "Controls", new Rect(0, 100, 320, 470),
+                Node.of(CHAT, "View", 0, 100, 320, 470)));
+        shadowOf(a.service).setWindows(all);
+        refused("click", "{\"x\":90,\"y\":170,\"raw\":true}");
+        refused("click", "{\"x\":250,\"y\":315,\"raw\":true}");
+        sent("click", "{\"x\":90,\"y\":270,\"raw\":true}");
     }
 
     @Test

@@ -476,6 +476,11 @@
               "minimum": 1,
               "type": "integer"
             },
+            "raw": {
+              "default": false,
+              "description": "Single x/y tap, not with window. Skips the covering window check, so it may reach another app. Not for retrying obscured.",
+              "type": "boolean"
+            },
             "res_id": {
               "description": "Resource id, # optional.",
               "minLength": 1,
@@ -1085,6 +1090,47 @@
                       "const": false
                     }
                   }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "raw": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "raw"
+                  ]
+                },
+                "then": {
+                  "allOf": [
+                    {
+                      "required": [
+                        "x",
+                        "y"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "window": false
+                      }
+                    },
+                    {
+                      "properties": {
+                        "long_click": {
+                          "const": false
+                        }
+                      }
+                    },
+                    {
+                      "properties": {
+                        "double_click": {
+                          "const": false
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             ]

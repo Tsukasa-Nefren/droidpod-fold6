@@ -1034,7 +1034,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             "text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index", "max", "max_chars", "offset", "settle", "window");
     private static final Set<String> CLICK_KEYS = keys(
             "node_id", "target", "text", "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within", "index",
-            "x", "y", "coord_space", "screenshot_id", "long_click", "double_click",
+            "x", "y", "coord_space", "screenshot_id", "raw", "long_click", "double_click",
             "return_screenshot", "return_tree", "settle", "window");
     private static final Set<String> DRAG_KEYS = keys(
             "from_node_id", "from", "x1", "y1", "to_node_id", "to", "x2", "y2", "via",
@@ -1074,7 +1074,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean valid;
         switch (key) {
             case "grid": case "only_interactive": case "editable": case "clickable":
-            case "long_click": case "double_click": case "return_tree": case "return_screenshot":
+            case "raw": case "long_click": case "double_click": case "return_tree": case "return_screenshot":
             case "append": case "at_cursor": case "ime_fallback": case "submit": case "exact": case "allow_deep_link": case "start_page":
             case "only_replyable": case "allow_duplicate": case "gone": case "unique": case "display_in_use":
                 strictBool(p, key, input);
@@ -1952,8 +1952,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         List<AccessibilityWindowInfo> ws = windowsSafe();
         for (AccessibilityWindowInfo w : ws) { // topmost first, as in rejectIfCovered
             if (!windowContains(w, x, y) || isAccessoryBarWindow(w)) continue;
-            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) return;
-            break;
+            if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) break;
+            if (!p.optBoolean("raw")) return; // a raw tap can go through it to the app below
         }
         JSONObject crop = p.optJSONObject("crop");
         WindowQuery q = "window".equals((crop == null ? p : crop).optString("coord_space")) ? parseWindow(p, input) : null;
@@ -2596,6 +2596,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (type == AccessibilityWindowInfo.TYPE_APPLICATION) return;
             if (type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && allowIme) return;
         }
+        throw obscured(top, x, y, nodeWindowId);
+    }
+
+    /** The refusal of a gesture at a point where top would get it. */
+    private BridgeException obscured(AccessibilityWindowInfo top, int x, int y, int nodeWindowId) {
+        int type = top.getType();
         BridgeException e = BridgeException.notSent("obscured",
                 "Point (" + x + "," + y + ") is covered by another window (" + windowTypeName(type) + ").");
         try {
@@ -2611,7 +2617,30 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         } catch (Exception ignored) {
         }
-        throw e.withScreen();
+        return e.withScreen();
+    }
+
+    /**
+     * What a raw tap may not touch either. Android gives it to the first window at that point that takes it, and does
+     * not say which: so all of them count, not only the topmost.
+     *
+     * @param allowIme as for {@link #rejectIfCovered}
+     */
+    private void rejectRaw(int x, int y, boolean allowIme) throws BridgeException {
+        // The wait for a keyboard is over, and maybe one for a turn. A lock screen is no covering window here.
+        recheckScreen();
+        guardInput(false);
+        boolean guard = Prefs.sensitiveGuardEnabled(this) && !Prefs.sensitiveApps(this).added().isEmpty();
+        for (AccessibilityWindowInfo w : windowsSafe()) {
+            if (!windowContains(w, x, y)) continue;
+            if (isProtectedBar(w)) throw protectedBar(w);
+            ShadeRows.refuse(this, w, x, y);
+            int type = w.getType();
+            // A new window shows nothing yet, and can be a protected app's bar or the shade with its notification.
+            boolean unknown = guard && type != AccessibilityWindowInfo.TYPE_APPLICATION
+                    && type != AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER && !hasContent(w);
+            if (unknown || type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && !allowIme) throw obscured(w, x, y, -1);
+        }
     }
 
     /** Whether w, a shortcut bar, is the home app's and the window with this id, if any, another app's. */
@@ -2641,6 +2670,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         private final int rotation = displayRotation();
         private final boolean byNode;
         private boolean allowIme;
+        /** The caller lets Android choose which of the windows at the point gets it. */
+        private boolean raw;
         /** x, y and the window id, as {@link #rejectIfCovered} takes them. */
         private final List<int[]> points = new ArrayList<>();
         private final List<Rect> windows = new ArrayList<>();
@@ -2659,6 +2690,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         void coordinatesOf(JSONObject p) throws BridgeException {
             requireSeen(p, ScreenLayout.of(size, rotation), true);
             call = p;
+            raw = p.optBoolean("raw");
             allowIme &= ScreenLayout.mayTouchKeys(p.optString(RpcDispatcher.PARAM_COORDS_LAYOUT, ""));
         }
 
@@ -2684,11 +2716,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (now() < touched + KEYBOARD_START_MS && touched != 0 && keyboardMayOpen()) awaitKeyboardOf(touched, KEYBOARD_START_MS);
             else awaitKeyboard(0);
             checkGiven();
-            rejectIfCovered(x, y, windowId, allowIme);
-            rejectProtectedRow(x, y);
+            requireFree(x, y, windowId);
             points.add(new int[] {x, y, windowId});
             windows.add(windowBounds(windowId));
             return this;
+        }
+
+        private void requireFree(int x, int y, int windowId) throws BridgeException {
+            if (raw) {
+                rejectRaw(x, y, allowIme);
+                return;
+            }
+            rejectIfCovered(x, y, windowId, allowIme);
+            rejectProtectedRow(x, y);
         }
 
         /** The middle of a pinch: the shade opens the notification between the fingers, not under them. */
@@ -2726,10 +2766,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 throw BridgeException.notSent(staleCode(), msg).withScreen();
             }
             checkGiven();
-            for (int[] p : points) {
-                rejectIfCovered(p[0], p[1], p[2], allowIme);
-                rejectProtectedRow(p[0], p[1]);
-            }
+            for (int[] p : points) requireFree(p[0], p[1], p[2]);
             if (middle != null) rejectProtectedRow(middle[0], middle[1]);
         }
     }
@@ -8619,6 +8656,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.notSent("invalid_args", "Coordinate clicks need both x and y.");
         }
         boolean byNode = nodeId != null || sel != null;
+        boolean raw = p.optBoolean("raw", false);
+        // With a window only that one is the caller's, and what lies over it can be where another client works.
+        if (raw && (!hasCoords || longClick || doubleClick || hasWindowParam(p))) {
+            throw BridgeException.notSent("invalid_args",
+                    "raw:true is a single tap at x and y, without long_click, double_click or window.");
+        }
         if (hasCoordMod && !hasCoords) {
             throw BridgeException.notSent("invalid_args", "Use coord_space and screenshot_id with x and y only.");
         }
@@ -8671,7 +8714,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 out.put("method", "gesture_double_tap_xy");
             } else {
                 cursorPress(tx, ty, longClick ? longPressMs() : TAP_MS);
-                AccessibilityNodeInfo row = deafTo(tx, ty, longClick);
+                AccessibilityNodeInfo row = raw ? null : deafTo(tx, ty, longClick);
                 if (row != null) aim.check();
                 if (row != null && act(row, longClick ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK,
                         null, sentAt)) {

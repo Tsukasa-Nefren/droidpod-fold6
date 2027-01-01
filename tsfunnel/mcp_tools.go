@@ -345,6 +345,7 @@ var mcpTools = []map[string]any{
 			"coord_space":       coordSpaceProp,
 			"screenshot_id":     screenshotIDProp,
 			"window":            windowProp,
+			"raw":               withDefault(prop("boolean", "Single x/y tap, not with window. Skips the covering window check, so it may reach another app. Not for retrying obscured."), false),
 			"long_click":        withDefault(prop("boolean", "Do not combine with double_click."), false),
 			"double_click":      withDefault(prop("boolean", "Do not combine with long_click."), false),
 			"return_screenshot": returnScreenshotProp,

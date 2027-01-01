@@ -42,6 +42,7 @@ On an unfamiliar screen, explore one input at a time: read the verdict and the s
 - `phone_type` and script `type()` take selector keys only under `target: {...}`, because top-level `text` is the string to type. `phone_click` and script `click()` take them at the top level or under `target`, not both.
 - Choose one targeting mode per call (`node_id` OR top-level selector OR `target` OR `x,y`). Unknown arguments or conflicting modes fail immediately with `not_sent` / `invalid_args` before touching the phone.
 - On `ambiguous_selector`, use one of `candidates[].node_id`, or add `index` or a narrower key, rather than guessing. Of two candidates in the same place, the one with `covered` or `maybe_covered` is the hidden one.
+- `phone_click` with `x`, `y` and `raw:true` taps a point also where another window covers it. Android chooses who gets the touch, mostly the window on top, so never use it just to get past `obscured`, and look at the screen afterwards. It takes no `window`.
 
 ### Long texts, values and errors
 

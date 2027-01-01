@@ -792,10 +792,42 @@ public class BlackScreenTest {
         });
     }
 
+    /** A window over the app at 10, 30, and under it maybe the small bar of an app the owner protects. */
+    private void coverPoint(boolean bar) {
+        List<AccessibilityWindowInfo> all = new ArrayList<>();
+        all.add(windows.window(AccessibilityWindowInfo.TYPE_SYSTEM, "Popup", new Rect(0, 0, 80, 80),
+                Node.of("com.example.float", "View", 0, 0, 80, 80)));
+        if (bar) all.add(windows.window(AccessibilityWindowInfo.TYPE_SYSTEM, "Call", new Rect(0, 15, 320, 45),
+                Node.of("com.private.app", "View", 0, 15, 320, 45)));
+        for (AccessibilityWindowInfo w : service.getWindows()) {
+            if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) all.add(w);
+        }
+        shadowOf(service).setWindows(all);
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void aProtectedBarThatComesDuringRoutingRejectsARawTap() throws Exception {
+        assertChangeRejectsTap("blocked_app", at(10, 30).put("raw", true), () -> coverPoint(true));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void aRawTapGoesThroughTheBlackScreenAndACover() throws Exception {
+        coverPoint(false);
+        start();
+        assertEquals("obscured", input("click", at(10, 30), null).getString("error_code"));
+        JSONObject reply = input("click", at(10, 30).put("raw", true), null);
+        assertEquals(reply.toString(), "sent", reply.getString("outcome"));
+        assertEquals(1, shadowOf(service).getGesturesDispatched().size());
+    }
+
     private void assertChangeRejectsTap(String code, Runnable change) throws Exception {
+        assertChangeRejectsTap(code, at(10, 30), change);
+    }
+
+    private void assertChangeRejectsTap(String code, JSONObject tap, Runnable change) throws Exception {
         BlackScreen screen = start();
         service.duringWait = change;
-        JSONObject reply = input("click", at(10, 30), null);
+        JSONObject reply = input("click", tap, null);
         assertTrue(reply.toString(), service.regionChecks >= 2);
         assertEquals(reply.toString(), "not_sent", reply.getString("outcome"));
         assertEquals(code, reply.getString("error_code"));
@@ -938,6 +970,7 @@ public class BlackScreenTest {
             assertEquals(action + reply, "obscured", reply.getString("error_code"));
             assertTrue(action + reply, reply.getString("hint").contains("Only the user can end it"));
         }
+        assertEquals("obscured", input("click", at(10, 30).put("raw", true), null).getString("error_code"));
         assertTrue(shadowOf(service).getGesturesDispatched().isEmpty());
         // The other one is no black screen of this edition, and is not told of as one.
         assertFalse(call("status", new JSONObject()).has("black_screen"));

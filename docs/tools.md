@@ -11,7 +11,7 @@ line per node.
 | `phone_get_tree` | The current screen as a compact tree (`format: "json"` for one object per node). `only_interactive`, `max_nodes` |
 | `phone_screenshot` | Visual fallback for canvases, maps and images (web pages and WebView apps are in the tree): a JPEG with optional `grid`, `grid_step`, `zoom` and `crop`, plus a short-lived `file_id` for `phone_files`. See [image coordinates](#image-coordinates). An app that forbids screenshots comes out black although the call succeeds: use `phone_get_tree` instead. On Android 10 and older the user has to enable it first, as described below |
 | `phone_wait` | Wait up to 10 s for `text`, `text_gone` (optional `exact: true`), `package` and/or a node matching [selector](#selectors) keys (`desc`, `hint`, `text_regex`, `res_id`, `class`, `editable`, `clickable`, `within`), then return the screen. Use instead of polling |
-| `phone_click` | Click by `node_id`, a top-level [selector](#selectors), a `target` selector alias (compatible with `phone_type.target`; do not mix with top-level selector keys), or `x`/`y` (`coord_space: "screenshot"` for image pixels); `long_click`, `double_click` and `return_screenshot`. Never delivered twice |
+| `phone_click` | Click by `node_id`, a top-level [selector](#selectors), a `target` selector alias (compatible with `phone_type.target`; do not mix with top-level selector keys), or `x`/`y` (`coord_space: "screenshot"` for image pixels, `raw` to [tap where another window covers the point](#raw-coordinate-taps)); `long_click`, `double_click` and `return_screenshot`. Never delivered twice |
 | `phone_clipboard` | `{"action":"read"}` returns the first clipboard item's text. `{"action":"write","text":"hello"}` replaces the clipboard without pasting. Both require control access and an unlocked screen. Both are refused while DroidPod or a protected app is visible. A read takes the focus and with it the whole screen, and waits up to 5 seconds for it: `clipboard_unavailable` means that nothing was read and the call can be repeated, `clipboard_empty` that there is no text. A write runs beside another client's work. |
 | `phone_files` | Bidirectional file transfer (`phone:control`, no screen lease): `copy` (a `file_id` as `source` → `gallery` or `downloads`), `write` (inline Base64 ≤ 700 KiB with `operation_id`), `list` (`inbox` or `handles`), and `get` (inline Base64 or `metadata`); paired with OAuth binary endpoints `POST /files` and `GET /files/{id}` (up to 8 MiB). See [file transfers](#file-transfers-phone_files-post-files-get-filesid) |
 | `phone_type` | Set the text of the focused field, of `node_id`, or of the field a `target` [selector](#selectors) names (any Unicode); `replace` (only one part of the text), `append` (at the very end), `at_cursor` (where the cursor is), `submit` (the field's IME action) |
@@ -524,6 +524,24 @@ in `phone_scroll` for both swipe endpoints, in `phone_drag` and `phone_pinch`, a
 with `stale_screenshot` even if the new image has the same dimensions. Omitting the ID uses this
 client's latest mapping. Omitting both fields uses physical screen pixels.
 
+### Raw coordinate taps
+
+`phone_click` with `{"x":90,"y":130,"raw":true}` touches that point also where DroidPod would answer `obscured`, because
+another window lies over the app. Android chooses who gets the touch. Mostly that is the window on top, such as a
+floating control. It is the app below when the window has gone by then or lets touches through there. Check the screen
+before the next input. Do not repeat a tap that was `obscured` with `raw: true` unless either of them may get it.
+
+- It is one short touch. `long_click`, `double_click`, selectors and `node_id` answer `invalid_args`. It is never
+  replaced by an accessibility action, so a [list that hears only a finger](#safety-behaviors) ignores it.
+- It needs the whole screen and takes no `window`: what lies over your window can be where another client works. In a
+  script that was started with `window` it answers `invalid_args`. When only the covering window is meant, pass its id
+  as `window` and leave `raw` out.
+- Pause, Take Control, the lock screen, Sensitive App Guard and DroidPod's own screen refuse it like any other tap. A
+  notification or the small bar of a protected app is out of reach also when something else covers it. While apps are
+  protected, a window at the point that shows nothing yet answers `obscured`.
+- Old coordinates answer `stale_screenshot`, also when another app has opened under the covering window. A key of an
+  on-screen keyboard that your last answer did not show still answers `obscured`.
+
 ### AMOLED black screen
 
 On Android 13 and later the owner can cover the phone in black while agents work: **Settings → Display → AMOLED black
@@ -970,7 +988,7 @@ return {total: total, count: items.length};
 | `status()`, `read(opts)` | `phone_status` (including `screen_lease`, `scripts`, `resources`); unwrapped JSON screen (`phone_get_tree` defaulting to `format: "json"`, with `nodes[].node_id`, always-boolean `enabled`, `checked` on checkable nodes, and folded clickable-row text `"a \| b"`). In the dark `read` throws `screen_off` with a `window`; without one `screen_on` is `false`, and `nodes` has at most the lock screen or a system bar. When it was the last look of a script, the result says so in `hint` |
 | `find(selector, opts)` | Read-only: `{package, count, matches: [{node_id, text, desc, hint, res_id, class, bounds, clickable, editable, enabled, checked?, password?, state?, value?, error?}]}` (`text`/`desc` are each node's own unfolded strings, `label` is there when a button has no `text` of its own and is what `read()` shows as its text, `checked` is boolean on checkable nodes and labels in a row with one, and omitted otherwise, and `clickable` reflects effective clickability including a clickable ancestor); optional `opts` adds `editable`, `clickable`, `within`, `index`, `max` (1–200, default 50), `settle`, and for long texts `max_chars` (1–20000 per text, default 500) and `offset`. A cut text comes with `text_length`, its whole length (`desc_length`, `label_length`), and ends in `…`; with `offset` the parts are exact and join to the whole text. On an unchanged screen earlier ids stay valid |
 | `readField(selector, {take, regex, flags, index, max_chars, offset, window, within, settle})` | One match's `text`, else its `desc`, else its `label` (or the `take` field: `text`, `desc`, `hint`, `res_id`, `class`, `state`, `checked` (true or false), `value` (a slider's number, an input's content) or `error`, `""` when there is none); with `regex`, its first group. `readField({res_id: "body"}, {max_chars: 20000})` reads a long mail in one go. Throws `no_match` if unmatched and `invalid_args` on unknown options or bad `take` |
-| `click(target, opts)`, `type(text or opts, opts)`, `scroll(direction or opts, opts)` | The input tools; for `click`, a string target is `text`, an integer is `node_id`, and an options object accepts top-level selector keys, a `target` selector alias (compatible with `type()`, not mixed with top-level selector keys), or `x`/`y` (`long_click` and `double_click`, not both). `type` accepts either `type("hi", opts)` or `type({text: "hi", target: {...}})` (put selector keys inside `target`, never top-level). Each waits for and returns the settled tree; pass `{return_tree: false}` for a tap that changes no screen, `{return_tree: false, settle: "fast"}` to settle without a tree, or `{settle: "fast" \| "none"}` for faster steps |
+| `click(target, opts)`, `type(text or opts, opts)`, `scroll(direction or opts, opts)` | The input tools; for `click`, a string target is `text`, an integer is `node_id`, and an options object accepts top-level selector keys, a `target` selector alias (compatible with `type()`, not mixed with top-level selector keys), or `x`/`y` (`long_click` and `double_click`, not both; `raw` for a [raw tap](#raw-coordinate-taps)). `type` accepts either `type("hi", opts)` or `type({text: "hi", target: {...}})` (put selector keys inside `target`, never top-level). Each waits for and returns the settled tree; pass `{return_tree: false}` for a tap that changes no screen, `{return_tree: false, settle: "fast"}` to settle without a tree, or `{settle: "fast" \| "none"}` for faster steps |
 | `drag(opts)`, `pinch(scale or opts, opts)`, `key(name, opts)` | Compound gestures and special keys, as the tools of the same name (`pinch(2.0)` zooms in; `key("backspace", {repeat: 3})` repeats; no `return_screenshot` in scripts) |
 | `wait(text or selector, opts)` | `phone_wait`; `wait("Done")` is `wait({text: "Done"})`, an object may hold selector keys, and `opts` adds `timeout_ms` / `settle`. Defaults to `return_tree: false` (unlike `phone_wait`'s `true`) and throws `wait_timeout` when the condition did not hold |
 | `globalAction(name, opts)`, `openApp(app, opts)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name (`opts` accepts e.g. `{return_tree: false, settle: "fast"}`) |
@@ -1107,7 +1125,7 @@ the answer of a `phone_update` whose access ended while it asked GitHub.
 ## Safety behaviors
 
 - **Click:** several distinct targets for one `text` → `ambiguous_selector` with `candidates[]` instead of
-  a guess. A coordinate tap under a heads-up notification, the status bar or another overlay → `obscured`. So does a
+  a guess. A coordinate tap under a heads-up notification, the status bar or another overlay → `obscured` (see [raw coordinate taps](#raw-coordinate-taps)). So does a
   touch on a control that lies under the taskbar, which would open another app, and one on a label or view that
   another control of the same app is drawn over, such as a floating button (`covered_by`).
   Locked phone → `device_locked` (see [the lock screen](#the-lock-screen)).
