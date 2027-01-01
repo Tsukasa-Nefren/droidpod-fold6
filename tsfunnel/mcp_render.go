@@ -46,6 +46,7 @@ var errorHints = map[string]string{
 	"ambiguous_text":                 "Nothing was typed. Repeat replace with more of the text around the part you mean, and the same surroundings in text.",
 	"not_editable":                   "If it is a picker, a drop-down or a search bar that opens its field, click it and go on in what opens. Otherwise target the input field itself.",
 	"app_slow":                       appSlowHint,
+	"partly_read":                    "It may be on the screen all the same. Name its window, scroll towards it, or take a phone_screenshot.",
 	"no_match":                       "Check the attached screen for the exact text, or scroll with until_text, which passes over input fields.",
 	"reached_end":                    "Already at the end in this direction; scroll the other way or look elsewhere.",
 	"other_app":                      "Nothing was sent. Click the app's own back button, or close what is in front first (dismiss_notifications for the shade).",

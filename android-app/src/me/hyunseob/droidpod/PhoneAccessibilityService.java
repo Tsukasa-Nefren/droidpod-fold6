@@ -5947,8 +5947,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return walked(root, v, Math.min(now() + CAPTURE_BUDGET_MS, limit), null) == Walked.ALL;
     }
 
-    /** How a walk ended: all was seen; something was left out, or the visitor had enough; too many nodes; the time ran out. */
-    private enum Walked { ALL, PART, MANY, LATE }
+    /**
+     * How a walk ended: all was seen; something was left out, or the visitor had enough; a node did not come, as when the
+     * screen changes under the walk; too many nodes; the time ran out.
+     */
+    private enum Walked { ALL, PART, GONE, MANY, LATE }
 
     /**
      * How long a walk may take that has to see everything: longer than others when the app is slow and the call
@@ -5969,7 +5972,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** @param owner only for the owner's own field in Take Control: also goes through what agents may not see, and nothing of it is told */
     private static Walked walked(AccessibilityNodeInfo root, Visitor v, long deadline, Visitor leftOut, boolean owner) {
         if (root == null || (!owner && isProtectedNode(root))) return Walked.PART;
-        boolean complete = true;
+        boolean complete = true, gone = false;
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
         stack.push(root);
         int visited = 0;
@@ -5990,7 +5993,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             for (int i = n.getChildCount() - 1; i >= 0; i--) {
                 AccessibilityNodeInfo c = nodes.child(n, i);
                 if (c == null) {
-                    complete = false;
+                    gone = true;
                 } else if (!owner && isProtectedNode(c)) {
                     complete = false;
                     if (leftOut != null && c.isVisibleToUser() && !leftOut.visit(c)) return Walked.PART;
@@ -6003,7 +6006,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         if (opened > MAX_VISIT || !stack.isEmpty() && visited >= MAX_VISIT) return Walked.MANY;
         if (!stack.isEmpty()) return Walked.LATE;
-        return complete ? Walked.ALL : Walked.PART;
+        return gone ? Walked.GONE : complete ? Walked.ALL : Walked.PART;
     }
 
     /** Text and description a node shows, minus placeholders and passwords. */
@@ -6195,6 +6198,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean cut;
         /** The window has more nodes than a search looks at. */
         boolean many;
+        /** A part of the window did not come: mostly the screen changed while it was read. */
+        boolean gone;
+        /** A text is so long that Android handed over only its start, and what the selector asks for is not in that. */
+        boolean textCut;
         /** There is a row that has what the selector asks for besides words, see {@link #canBeRow}. */
         boolean row;
 
@@ -6215,6 +6222,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             Walked end = walked(scope, v, limit, null);
             cut |= end == Walked.LATE;
             many |= end == Walked.MANY;
+            gone |= end == Walked.GONE;
         }
 
         /** {@link ScreenTree#foldedRows} */
@@ -6222,6 +6230,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             boolean[] left = new boolean[2];
             List<ScreenTree.N> rows = ScreenTree.foldedRows(scope, limit, left);
             cut |= left[1];
+            many |= left[0] && !left[1];
             return rows;
         }
     }
@@ -6229,16 +6238,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /**
      * Searches a window, and once more when the time ran out before all of it was read: by then the app has mostly
      * caught up. The second search may take most of the time the call has left. Android's cache is kept, so it asks
-     * only for what the first did not get to.
+     * only for what the first did not get to. It also searches once more when nothing was found and a part of the window
+     * did not come, but then without the cache, which may still have the screen from before.
      */
     private Look look(AccessibilityNodeInfo root, Selector sel) throws BridgeException {
         Look first = new Look(now() + CAPTURE_BUDGET_MS);
         first.hits = collectMatches(root, sel, first);
-        boolean back = !first.cut && first.found() == 0 && timeForAnother() && awaitPageBack(root);
+        boolean back = !first.cut && first.found() == 0 && timeForAnother() && (first.gone ? renewed(root) : awaitPageBack(root));
         if (!back && (!first.cut || !timeForAnother())) return first;
         Look again = new Look(now() + Math.min(PATIENT_MS, Ask.left() - UNANSWERED_MS));
         again.hits = collectMatches(root, sel, again);
         return again.cut && first.found() > again.found() ? first : again;
+    }
+
+    /** Whether root is still there, and then the next search reads the window as it is now. */
+    private boolean renewed(AccessibilityNodeInfo root) {
+        refreshCache();
+        return Ask.refresh(root);
     }
 
     private static final long PAGE_BACK_MS = 1000, VAIN_MS = 10_000;
@@ -6476,6 +6492,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (skipScope && n.equals(scope)) return true;
                     int q = rate(n, sel, half);
                     if (q != Selector.NONE && !out.containsKey(n)) out.put(n, new Hit(n, q));
+                    if (q == Selector.NONE && sel.words() && n.getText() != null) look.textCut |= LongText.mayBeCut(n.getText());
                     if (pair && !look.row) look.row = canBeRow(n, sel);
                     return true;
                 });
@@ -7170,6 +7187,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throw BridgeException.failed("invalid_args",
                     "Give a selector: text, desc, hint, text_regex, res_id, class, editable or clickable.");
         }
+        sel.searchWholeTexts();
         int max = boundedInt(p, "max", 50, 1, 200, false);
         Integer maxChars = hasValue(p, "max_chars") ? boundedInt(p, "max_chars", FIND_CHARS, 1, 20000, false) : null;
         Integer offset = strictInt(p, "offset", false);
@@ -7200,6 +7218,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (root == null || !err.isEmpty()) {
                 requireLitWindows();
                 out.put("count", 0);
+                out.put("truncated", true);
+                out.put("hint", "The app in front shows nothing that can be read so far: look again in a moment, or take a phone_screenshot.");
                 out.put("matches", new JSONArray());
                 return out;
             }
@@ -7218,11 +7238,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             requireLitWindows();
             if (look.cut) throw appSlow(sel, false);
             // Of one match (exists) only whether it is there is asked.
-            if (max > 1) {
-                String where = notSeen(root, sel, false, true, PAST_EDGE_FIND_MS);
-                out.put("hint", where != null || !look.many ? where : "The page holds more than one search looks at, so it may"
-                        + " be there all the same: scroll towards it, or take a phone_screenshot.");
-            }
+            String where = max > 1 ? notSeen(root, sel, false, true, PAST_EDGE_FIND_MS) : null, part = unreadPart(look, root);
+            if (part != null) out.put("truncated", true);
+            out.put("hint", where != null ? where : part);
         }
         long half = halfArea(root);
         JSONArray matches = new JSONArray();
@@ -7268,10 +7286,22 @@ public class PhoneAccessibilityService extends AccessibilityService {
             matches.put(o);
         }
         out.put("count", nodes.size());
-        if (nodes.size() > matches.length() || look.cut || look.many || labelsCut) out.put("truncated", true);
+        if (nodes.size() > matches.length() || look.cut || look.many || look.gone || labelsCut) out.put("truncated", true);
         if (look.cut) out.put("app_slow", true);
         out.put("matches", matches);
         return out;
+    }
+
+    /** Why what a search did not find may be there all the same; null when it got to see everything. */
+    private String unreadPart(Look look, AccessibilityNodeInfo root) {
+        if (look.many) return "The page holds more than one search looks at, so it may be there all the same: scroll towards it, or take a phone_screenshot.";
+        if (look.gone) return "A part of the screen did not come, as when it changes while it is read: look again in a moment, or take a phone_screenshot.";
+        if (look.textCut) return "Android hands over only the start of a very long text here, and it is not in that.";
+        try {
+            return showsEmptyPage(root) ? STILL_BLANK_HINT : null;
+        } catch (Ask.AppSlow e) {
+            return null; // the search was over by then
+        }
     }
 
     // ---------------------------------------------------------------- gestures

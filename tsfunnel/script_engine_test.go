@@ -274,6 +274,34 @@ func TestScriptTellsASlowAppFromAMissingNode(t *testing.T) {
 	}
 }
 
+// Where the phone did not get to see all of the screen, a boolean could only be a guess: exists gives none.
+func TestExistsDoesNotDenyWhatWasNotAllRead(t *testing.T) {
+	answers := map[string]map[string]any{
+		"Whole":  {"count": 0, "matches": []any{}},
+		"Part":   {"count": 0, "matches": []any{}, "truncated": true},
+		"Hinted": {"count": 0, "matches": []any{}, "truncated": true, "hint": "The page holds more."},
+		"Seen":   {"count": 1, "matches": []any{map[string]any{"node_id": 7, "text": "Seen"}}, "truncated": true},
+	}
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action != "find" {
+			return nil
+		}
+		text, _ := req.Params["text"].(string)
+		return answers[text]
+	})
+	out := runTestScript(t, app, fullCaller, `
+		return ["Whole", "Part", "Hinted", "Seen"].map(function (t) {
+			try { return String(exists(t)); } catch (e) { return [e.code, e.call, e.hint, e.result.count].join("/"); }
+		}).concat(find("Part").count).join("; ");
+	`, nil)
+	if want := "false; partly_read/exists/" + errorHints["partly_read"] + "/0; partly_read/exists/The page holds more./0; true; 0"; out["result"] != want {
+		t.Errorf("result = %v (%v)\n     want %s", out["result"], out["error"], want)
+	}
+	if !activityCodes["partly_read"] || errorHints["partly_read"] == "" {
+		t.Error("partly_read has no hint, or the activity log does not know it")
+	}
+}
+
 // On a dark phone nothing can be looked for, and nothing a script reads there says that it is missing.
 func TestScriptTellsADarkScreenFromAMissingNode(t *testing.T) {
 	app, b := newScriptApp(t, func(req bridgeRequest) any {
