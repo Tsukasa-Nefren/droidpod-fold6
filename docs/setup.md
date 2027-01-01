@@ -406,8 +406,8 @@ DroidPod looks for a new release on GitHub once a day. When there is one, a noti
    On Android 10 and older, tap **Enable screenshots** again: Android ends that consent whenever the app
    restarts.
 
-An agent with control access hears about the new version too and can install it with
-[`phone_update`](tools.md#updating-droidpod). Two switches under **Settings → Updates** turn off the daily
+Agents hear about the new version too, once each. They are told to ask you first, and with control access can install
+it with [`phone_update`](tools.md#updating-droidpod) after your yes. Two switches under **Settings → Updates** turn off the daily
 check and updates by agents.
 
 On a Samsung phone, **Auto Blocker** (**Settings → Security and privacy**) stops updates: turn it off, update, and
@@ -415,7 +415,8 @@ turn it on again.
 
 **The first version that can do this has to be installed by hand**, over the version you have, like any
 later one if you prefer: download the APK from [Releases](https://github.com/HyunSeob/droidpod/releases) and
-open it. A copy you built yourself is signed with another key and cannot update itself, so it shows new
+open it. DroidPod Fold6 has [releases of its own](https://github.com/Tsukasa-Nefren/droidpod-fold6/releases/latest), and
+only those install over it. A copy you built yourself is signed with another key and cannot update itself, so it shows new
 releases in the app but sends no notification; see
 [Build from source](development.md#build-from-source).
 

@@ -1075,8 +1075,15 @@ owner's face or fingerprint has just unlocked it and the lock screen is still sh
 ## Updating DroidPod
 
 DroidPod looks for a new release on GitHub once a day, unless the owner switched that off. While there is one
-that a client may install, the first successful result each client gets ends with a short note about it, at
-most once a day per client and version. `phone_status` and `phone_update` do not carry the note.
+that a client may install, the next successful result each client gets ends with a short note about it, with the
+address of the release. It tells the agent to ask the user after the current task, to call `phone_update` only after
+a yes, and to leave it at a no. Each client gets the note once per version, also across restarts: DroidPod never hears
+of a no in a chat, so a second note would ask again. Nobody gets one for a version that was declined in Android's own
+question, until someone tries it again, nor right after an update that the owner stopped. `phone_status` and
+`phone_update` do not carry the note.
+
+That the agent asks first is an instruction to it, and DroidPod cannot check it. What holds on the phone is
+**Settings → Updates → Let agents update DroidPod**: while it is off, no client can start an update.
 
 `phone_status.update` holds:
 
@@ -1084,9 +1091,11 @@ most once a day per client and version. `phone_status` and `phone_update` do not
 | --- | --- |
 | `current` | The installed version |
 | `available`, `latest` | Whether a newer release is known, and which |
+| `release_url` | The page of that release, in the project this app gets its updates from. Not given by a copy that no release can be installed over |
+| `hint` | While there is one: to install it only after the user's yes, and not to offer it because of this field |
 | `state` | `idle`, `downloading` (with `progress_percent`), `installing` or `waiting_for_confirmation` |
 | `blocked_by` | Why `phone_update` would be refused now, as one of the codes below |
-| `error_code` | How the last update ended, if it did not install |
+| `error_code` | How the last update ended, if it did not install. `update_declined` stays until the version is tried again or a newer one is out |
 | `checked_at` | When GitHub was last asked, in Unix milliseconds; `auto_check: false` while the daily check is off |
 
 `phone_update` asks GitHub again, then starts the download and answers at once: `sent` with `from` and `to`,

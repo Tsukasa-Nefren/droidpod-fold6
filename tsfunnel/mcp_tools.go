@@ -604,7 +604,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_update",
-		"description": "Update DroidPod to its latest official release between tasks only. Returns sent with from/to when the download starts, or up_to_date. Android asks on the phone if state is waiting_for_confirmation. Expect about a minute offline during restart. Retry phone_status to check update.current or update.error_code. " + connectionHelp,
+		"description": "Update DroidPod to its latest official release, only after the user said yes to it and between tasks. Returns sent with from/to when the download starts, or up_to_date. Android asks on the phone if state is waiting_for_confirmation. Expect about a minute offline during restart. Retry phone_status to check update.current or update.error_code. " + connectionHelp,
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{

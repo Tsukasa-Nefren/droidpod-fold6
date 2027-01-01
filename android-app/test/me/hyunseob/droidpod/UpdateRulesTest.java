@@ -5,6 +5,8 @@ final class UpdateRulesTest {
         String tag = UpdateRules.RELEASES + "/tag/";
         Check.eq("0.8.0", UpdateRules.versionOfRelease(tag + "v0.8.0"), "the version GitHub redirected to");
         Check.eq("10.20.30", UpdateRules.versionOfRelease(tag + "v10.20.30"), "versions with more digits");
+        Check.eq("https://github.com/HyunSeob/droidpod/releases/tag/v0.8.0", UpdateRules.releasePage("0.8.0"), "the page of a release");
+        Check.eq("0.8.0", UpdateRules.versionOfRelease(UpdateRules.releasePage("0.8.0")), "the page a version was read from");
         String[] notAReleasePage = {
             null, "", UpdateRules.RELEASES, tag + "0.8.0", tag + "v0.8", tag + "v0.8.0-beta", tag + "v0.8.0/../../x",
             tag + "v0.8.0?x", tag + "v0.8.0\n", tag + "v9999999.0.0",

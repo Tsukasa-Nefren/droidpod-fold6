@@ -62,6 +62,11 @@ final class UpdateRules {
         return m != null && m.matches() ? m.group(1) : "";
     }
 
+    /** The page of a release, as {@link #versionOfRelease} reads it: always of the project this app is updated from. */
+    static String releasePage(String version) {
+        return RELEASES + "/tag/" + Edition.TAG + version;
+    }
+
     /** Whether candidate is a later version than current. False when either is not a plain x.y.z. */
     static boolean newer(String candidate, String current) {
         Matcher a = VERSION.matcher(candidate == null ? "" : candidate);

@@ -277,6 +277,75 @@ public class UpdaterTest {
     }
 
     @Test
+    public void agentsDoNotOfferAVersionThatWasDeclined() throws Exception {
+        check();
+        Updater.start(ctx);
+        TestApp.settle();
+        androidAsks();
+        answer(PackageInstaller.STATUS_FAILURE_ABORTED);
+        assertNull("right after it", Updater.noticeJson(ctx));
+        check();
+        assertNull("nor after the next check", Updater.noticeJson(ctx));
+
+        BridgeState.update(bs -> bs.updateError = "");
+        start();
+        assertNull("nor after a restart", Updater.noticeJson(ctx));
+        assertEquals("phone_status still says why", UpdateRules.DECLINED, Updater.statusJson(ctx).optString("error_code"));
+        assertTrue("and that it is there", Updater.statusJson(ctx).optBoolean("available"));
+
+        github.publish("99.0.1", APK);
+        check();
+        assertEquals("a later version is another question", "99.0.1", Updater.noticeJson(ctx).optString("latest"));
+        assertFalse(Updater.statusJson(ctx).has("error_code"));
+    }
+
+    @Test
+    public void tryingAgainTakesTheNoBack() throws Exception {
+        check();
+        Updater.start(ctx);
+        TestApp.settle();
+        androidAsks();
+        answer(PackageInstaller.STATUS_FAILURE_ABORTED);
+        Updater.start(ctx);
+        TestApp.settle();
+        answer(PackageInstaller.STATUS_FAILURE);
+        assertEquals(UpdateRules.INSTALL_FAILED, Updater.statusJson(ctx).optString("error_code"));
+        assertNotNull(Updater.noticeJson(ctx));
+    }
+
+    @Test
+    public void anUpdateThatTheOwnerStoppedIsNotOfferedAtOnce() throws Exception {
+        github.midway = () -> BridgeService.setPaused(ctx, true);
+        wasCancelled("pause");
+        assertNull(Updater.noticeJson(ctx));
+        BridgeState.update(bs -> bs.updateError = "");
+        start();
+        assertNotNull("which was no answer to the version", Updater.noticeJson(ctx));
+    }
+
+    /** The page is the one of the project this app is updated from, never of the other DroidPod. */
+    @Test
+    public void agentsAreGivenTheReleasePageThatWasFound() throws Exception {
+        String page = UpdateRules.RELEASES + "/tag/" + Edition.TAG + NEW;
+        assertFalse("nothing new", Updater.statusJson(ctx).has("release_url"));
+        check();
+        assertEquals(page, Updater.noticeJson(ctx).optString("release_url"));
+        assertEquals(page, Updater.statusJson(ctx).optString("release_url"));
+        assertTrue(Updater.statusJson(ctx).optString("hint").contains("only after the user said yes"));
+        own.signingInfo = signedWith(new Signature(new byte[] {1, 2, 3}));
+        assertFalse("a copy that cannot install it names none", Updater.statusJson(ctx).has("release_url"));
+    }
+
+    @Test
+    public void findingANewVersionFetchesNothing() {
+        check();
+        assertNotNull(Updater.noticeJson(ctx));
+        assertEquals("only GitHub's redirect was read", 1, github.asked.size());
+        assertEquals(0, sessions().size());
+        assertEquals(UpdateRules.IDLE, BridgeState.get().updatePhase);
+    }
+
+    @Test
     public void anAnswerAboutAnotherSessionChangesNothing() throws Exception {
         check();
         Updater.start(ctx);

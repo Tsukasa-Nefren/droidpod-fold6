@@ -147,7 +147,7 @@ To open or dismiss a notification or press one of its buttons, use `phone_notifi
 
 ## Update DroidPod
 
-A result can end with a note from DroidPod that a new version is out; `phone_status.update` says the same. Finish the current task first, then call `phone_update` (no arguments) and tell the user. The connection drops for about a minute: call `phone_status` again and compare `update.current`, or read `update.error_code`. On `waiting_for_confirmation`, Android asks on the phone screen: read it with `phone_get_tree` and confirm, or ask the user to. On `update_permission_missing`, ask the user to tap **Allow** in the DroidPod app under **Settings → Updates**.
+A result can end with a note from DroidPod that a new version is out, once per version. Finish the current task first. Then tell the user in a sentence, with the link to what is new, and ask whether to update. Call `phone_update` (no arguments) only after they said yes: it downloads and installs at once. If they say no, or `phone_status.update.error_code` is `update_declined` or `update_cancelled`, do not offer that version again unless they ask. `phone_status.update` shows a new version as long as there is one; that alone is no reason to bring it up. After `phone_update` the connection drops for about a minute: call `phone_status` again and compare `update.current`, or read `update.error_code`. A new version can change the tools, so read `droidpod://guide` again. On `waiting_for_confirmation`, Android asks on the phone screen: read it with `phone_get_tree` and confirm, or ask the user to. On `update_permission_missing`, ask the user to tap **Allow** in the DroidPod app under **Settings → Updates**.
 
 ## If the phone stays unreachable
 
