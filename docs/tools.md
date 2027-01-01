@@ -828,6 +828,9 @@ When a single key makes a click match nothing, the `hint` of `no_match` names it
 When an app does not answer in time, only a part of its screen can be read. The search is then repeated once; after that
 an input answers `not_sent` / `app_slow` rather than `no_match` or a guess at the only match, `phone_wait` adds
 `app_slow: true` to `matched: false`, and `find()` fails with `app_slow` or, with matches, adds `truncated` and `app_slow`.
+Other reasons why `find()` cannot see all of a screen only add `truncated`, and a `hint` when nothing matched: more than 2,000 nodes,
+a part that did not come although the search was repeated, an app or a web page that has nothing to read so far, or a very long
+text of which Android gives only the start. `count: 0` then does not say that it is not there, and `exists()` throws `partly_read`.
 `phone_scroll` with `until_text` (with `found: false`) and `phone_read_list` add `app_slow: true` when they may have missed
 something, and the note of a tree says that parts are missing.
 
@@ -976,7 +979,7 @@ return {total: total, count: items.length};
 | `globalAction(name, opts)`, `openApp(app, opts)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name (`opts` accepts e.g. `{return_tree: false, settle: "fast"}`) |
 | `blackScreen(action)` | As `phone_black_screen`: `blackScreen("on")`, `blackScreen("off")` |
 | `notifications(opts)`, `replyNotification(opts)`, `notificationAction(opts)`, `readList(opts)` | As the tools of the same name. In a script for one `window`, `notificationAction` opens no app (`needs_screen`) |
-| `exists(sel, opts)`, `waitGone(sel, opts)` | Boolean `find` (`max:1`; it throws `screen_off` in the dark) and wait for a match to disappear (`gone:true`); `waitGone` throws `wait_timeout` |
+| `exists(sel, opts)`, `waitGone(sel, opts)` | Boolean `find` (`max:1`; it throws `screen_off` in the dark, and `partly_read` when it found nothing and not all of the screen could be read) and wait for a match to disappear (`gone:true`); `waitGone` throws `wait_timeout` |
 | `pixel(x, y, opts)`, `pixels(opts)`, `matchPixel(x, y, color, opts)`, `waitPixel(x, y, color, opts)` | `phone_get_pixels` helpers for canvases/games: one color object, points/region grid, tolerance compare (default 16), and polling wait (`present:false` waits until it stops matching) |
 | `ocr(opts)`, `dismissAd(opts)` | `phone_ocr`; and an ad-close helper that clicks a close/skip candidate (`x`, `×`, `Close`, `Close ad`, `Skip`, `No thanks`, `Not now`, `Later`, `닫기`, `나중에`, `건너뛰기`, close ids) or taps the window's top-right corner, whatever is there (`{dismissed, method, attempts, match?}`; `dismissed: true` when what it clicked is gone, `null` when a corner tap changed the screen: check it) |
 | `sleep(ms)` | Integer from 0 to 5000 ms per call |

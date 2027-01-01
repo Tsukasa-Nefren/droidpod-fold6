@@ -80,6 +80,8 @@ final class Selector {
     private final String descLc;
     private final String hintLc;
     private final Pattern regex;
+    /** Whether the regex is looked for in all of a long text. Else, as for an input, only where {@link #find} looks. */
+    private boolean wholeTexts;
 
     /** Thrown for a text_regex that is not a valid Java regular expression. */
     static final class InvalidRegex extends IllegalArgumentException {
@@ -520,9 +522,19 @@ final class Selector {
         if (descLc != null) quality = Math.min(quality, rate(d, descLc));
         if (hintLc != null) quality = Math.min(quality, rate(norm(nz(nodeHint)), hintLc));
         if (quality == NONE) return NONE;
-        if (regex != null && !find(regex, nz(nodeText)) && !find(regex, nz(nodeDesc))) return NONE;
+        if (regex != null && !finds(nz(nodeText)) && !finds(nz(nodeDesc))) return NONE;
         if (clickable != null && clickable.booleanValue() != nodeClickable.getAsBoolean()) return NONE;
         return quality;
+    }
+
+    private boolean finds(String s) {
+        return wholeTexts ? findInLong(regex, s) : find(regex, s);
+    }
+
+    /** From now on it and its within look in all of a long text, for a search that says whether something is there. */
+    void searchWholeTexts() {
+        wholeTexts = true;
+        if (within != null) within.searchWholeTexts();
     }
 
     /** Whether text or desc is matched by the selector's text / text_regex keys (no other keys). */

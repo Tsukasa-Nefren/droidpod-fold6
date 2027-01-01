@@ -1156,6 +1156,10 @@ func (s *scriptRun) install() error {
 			} else if arr, ok := res["matches"].([]any); ok {
 				n = len(arr)
 			}
+			// Like app_slow: what nobody looked at may hold it.
+			if n == 0 && res["truncated"] == true {
+				s.throw("exists", "partly_read", "", "only part of the screen was read, and it is not in that part", res)
+			}
 			return vm.ToValue(n > 0)
 		},
 		"waitGone": func(call goja.FunctionCall) goja.Value {

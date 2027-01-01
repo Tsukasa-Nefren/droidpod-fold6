@@ -133,7 +133,7 @@ var activityCodes = func() map[string]bool {
 		"needs_screen", "no_scroll_area", "node_disabled", "not_dismissable", "not_editable", "not_openable", "not_replyable", "not_scrollable", "not_visible",
 		"notification_changed", "notification_gone", "notification_listener_disabled",
 		"notification_listener_unbound", "obscured",
-		"operation_id_conflict", "other_app", "out_of_bounds", "owner_control", "paused", "protected_ui", "reached_end", "region_too_large",
+		"operation_id_conflict", "other_app", "out_of_bounds", "owner_control", "partly_read", "paused", "protected_ui", "reached_end", "region_too_large",
 		"replace_unsupported", "request_cancelled", "revoked", "save_failed", "save_unconfirmed", "screen_off", codeScreenUsed, "screenshot_consent",
 		"screenshot_failed", "screenshot_timeout", "script_changed", "script_delete_failed", "script_disabled", "script_not_approved", "script_not_found",
 		"script_policy_blocked", "script_save_failed", "set_text_failed", "stale_input", "stale_node", "stale_screenshot", "storage_error",
