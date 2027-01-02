@@ -21,6 +21,7 @@ import android.os.SystemClock;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityRecord;
 import android.view.accessibility.AccessibilityWindowInfo;
+import java.lang.management.ManagementFactory;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.FutureTask;
@@ -42,8 +43,15 @@ import org.robolectric.shadows.ShadowPowerManager;
 import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 
-/** Which lock screens DroidPod opens, how it asks, and what it reports (LockScreen, LockScreenActivity). */
+/**
+ * Which lock screens DroidPod opens, how it asks, and what it reports (LockScreen, LockScreenActivity).
+ *
+ * <p>LockScreen is instrumented here, so the time that it gives Android is that of the test's clock. That one goes on with each
+ * look of the call at the lock screen and stands still while this class plays Android. On a busy computer the two seconds used
+ * to be over before the activity was up.
+ */
 @RunWith(RobolectricTestRunner.class)
+@Config(shadows = LockScreenTest.Keyguard.class, instrumentedPackages = "me.hyunseob.droidpod.LockScreen")
 public class LockScreenTest {
     private static final String APP = "com.example.app";
     private static final long LEASE_MS = 30_000;
@@ -100,8 +108,18 @@ public class LockScreenTest {
     }
 
     private JSONObject call(String action, JSONObject params) {
+        return call(action, params, 10_000);
+    }
+
+    private JSONObject call(String action, JSONObject params, long budgetMs) {
         boolean owner = TakeControl.ACTIONS.contains(action);
-        return rpc.dispatch(action, params, SystemClock.uptimeMillis() + 10_000, owner ? "" : "test", owner ? 0 : LEASE_MS);
+        // On this thread nobody else moves the clock meanwhile.
+        Keyguard.alone = Looper.myLooper() == Looper.getMainLooper();
+        try {
+            return rpc.dispatch(action, params, SystemClock.uptimeMillis() + budgetMs, owner ? "" : "test", owner ? 0 : LEASE_MS);
+        } finally {
+            Keyguard.alone = false;
+        }
     }
 
     private void pause() {
@@ -133,15 +151,29 @@ public class LockScreenTest {
     /** What Android does with the activity: shows it or not, and puts the lock screen away or not. */
     private enum Android { OPENS, REFUSES, NEVER_SHOWS_IT }
 
-    /** Runs one call while this thread plays Android. */
+    /** How often this thread, which looks every 5 ms, may find a call waiting. None waits for half as long. */
+    private static final int WAITS = 3000;
+    /** How much work a call may be. The first one in a process is less than 2 s of it. */
+    private static final long WORK_S = 20;
+
+    /**
+     * Runs one call while this thread plays Android. How long that takes says nothing: a busy computer can keep the call from
+     * running. One that hangs waits all the time, or works all the time.
+     */
     private JSONObject callWith(Android android, String action, JSONObject params) throws Exception {
         FutureTask<JSONObject> task = new FutureTask<>(() -> call(action, params));
         ShadowAccessibilityService service = shadowOf(a.service);
         int swipes = service.getGesturesDispatched().size();
         int locks = locksAsked();
-        new Thread(task).start();
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-        while (!task.isDone() && System.nanoTime() < end) {
+        Thread caller = new Thread(task);
+        caller.start();
+        for (int waits = 0, looks = Keyguard.looks.get(); !task.isDone(); ) {
+            if (caller.getState() != Thread.State.RUNNABLE) waits++;
+            if (waits > WAITS || ManagementFactory.getThreadMXBean().getThreadCpuTime(caller.getId()) > TimeUnit.SECONDS.toNanos(WORK_S)) {
+                AssertionError hangs = new AssertionError(action + " hangs");
+                hangs.setStackTrace(caller.getStackTrace());
+                throw hangs;
+            }
             Intent started = shadowOf(app).peekNextStartedActivity();
             if (started != null && started.getComponent() != null
                     && LockScreenActivity.class.getName().equals(started.getComponent().getClassName())) {
@@ -162,10 +194,15 @@ public class LockScreenTest {
                 locks++;
                 whenLocked.run();
             }
+            // One step at most, however long this thread has played Android.
+            if (Keyguard.looks.get() > looks) {
+                Keyguard.goOn();
+                looks = Keyguard.looks.get();
+            }
             shadowOf(Looper.getMainLooper()).idle();
             Thread.sleep(5);
         }
-        return task.get(1, TimeUnit.SECONDS);
+        return task.get();
     }
 
     private ShadowPowerManager power() {
@@ -340,17 +377,29 @@ public class LockScreenTest {
         assertEquals(new RectF(160, 94, 160, 376), path);
     }
 
-    /** Keeps the callback, so that a test can let Android say yes before the lock screen is gone, and counts who looks at that. */
+    /** Counts the looks at the lock screen. {@link #callWith} moves the clock on with them, and without it they do so themselves. */
     @Implements(KeyguardManager.class)
-    public static class SlowKeyguard extends ShadowKeyguardManager {
-        static KeyguardManager.KeyguardDismissCallback asked;
+    public static class Keyguard extends ShadowKeyguardManager {
         static final AtomicInteger looks = new AtomicInteger();
+        static volatile boolean alone;
 
         @Implementation
         protected boolean isKeyguardLocked() {
             looks.incrementAndGet();
+            if (alone) goOn();
             return super.isKeyguardLocked();
         }
+
+        /** LockScreen waits for so long between two looks. */
+        static void goOn() {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(50));
+        }
+    }
+
+    /** Keeps the callback, so that a test can let Android say yes before the lock screen is gone. */
+    @Implements(KeyguardManager.class)
+    public static class SlowKeyguard extends Keyguard {
+        static KeyguardManager.KeyguardDismissCallback asked;
 
         @Implementation
         protected void requestDismissKeyguard(Activity activity, KeyguardManager.KeyguardDismissCallback callback) {
@@ -358,12 +407,8 @@ public class LockScreenTest {
         }
     }
 
-    /**
-     * LockScreen is instrumented here, so the two seconds it gives Android are those of the test's clock, and that one stands
-     * still while the activity comes up. On a busy computer they used to be over by then, and the swipe was due.
-     */
     @Test
-    @Config(shadows = SlowKeyguard.class, instrumentedPackages = "me.hyunseob.droidpod.LockScreen")
+    @Config(shadows = SlowKeyguard.class)
     public void waitsForALockScreenThatGoesAfterAndroidSaidYes() throws Exception {
         openToAll(false);
         whenAsked = () -> {
@@ -847,7 +892,7 @@ public class LockScreenTest {
         openToAll(false);
         assertTrue(call("take_begin", viewer().put("keep_dark", true)).getBoolean("ok"));
         for (String action : new String[] {"take_wake", "take_begin"}) {
-            JSONObject r = rpc.dispatch(action, viewer(), SystemClock.uptimeMillis() + 7000, "", 0);
+            JSONObject r = call(action, viewer(), 7000);
             if (action.equals("take_wake")) assertRefused(r, "device_locked", false);
             else assertTrue(r.toString(), r.getBoolean("ok"));
             assertLeftAlone(action);
