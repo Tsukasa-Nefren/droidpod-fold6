@@ -1,8 +1,10 @@
 package me.hyunseob.droidpod;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -32,12 +34,16 @@ final class ListAnswer {
 
     private final List<Screen> screens = new ArrayList<>();
     private List<ListRow> prev;
+    /** The last screen that was looked at, and the one that was furthest on. */
+    private List<ListRow> latest, furthest;
     /** Views (or numbers) that came again with another row in them, in all and on the last screen, see {@link #dropTold}. */
     private final Set<Object> reused = new HashSet<>();
     private boolean reuses;
     private int items;
     /** The list was scrolled back for the screen that comes next. */
     boolean wentBack;
+    /** The screen that comes next shows nothing that was not read, whatever its rows say. */
+    boolean behind;
 
     ListAnswer(boolean up, int max, Predicate<ListRow> stop) {
         this.up = up;
@@ -72,6 +78,34 @@ final class ListAnswer {
         if (prev == null || prev.isEmpty() || screen.isEmpty() || !recycles || ListMerge.numbered(prev) || ListMerge.numbered(screen)) return meets(screen, recycles);
         ListMerge.Result r = ListMerge.find(prev, screen, true, false);
         return r.aligned() && (r.kept || r.sure && r.overlap > 1 || !hasTwins(rows) && !hasTwins(screen)) || comesAgain(screen, true);
+    }
+
+    /**
+     * The browser tells of the page that this was read from with other nodes: those of screen take the place of the ones before.
+     *
+     * @param went, sure see {@link ListMerge#renewed}
+     * @param apart nothing that was read but the bars is in view any more
+     * @return false when nothing says for certain which those are
+     */
+    boolean renew(List<ListRow> screen, int[] went, boolean sure, boolean apart) {
+        if (prev == null) return true;
+        if (furthest != null) prev = furthest;
+        Map<Object, Object> now = apart ? ListMerge.bars(prev, screen) : ListMerge.renewed(prev, screen, went, sure);
+        if (now == null) return false;
+        List<List<ListRow>> all = new ArrayList<>(Arrays.asList(rows, prev));
+        for (Screen s : screens) all.add(s.rows);
+        for (List<ListRow> some : all) for (ListRow r : some) if (now.containsKey(r.view)) r.view = now.get(r.view);
+        return true;
+    }
+
+    /** Whether the rows bear out that the page went so far between the last screen and this one. */
+    boolean fits(List<ListRow> screen, int[] went) {
+        return furthest != null && ListMerge.fits(furthest, screen, went, null) > 0;
+    }
+
+    /** The last screen that was added is the one that the reading goes on from. */
+    void goesOn() {
+        furthest = latest;
     }
 
     private static boolean hasTwins(List<ListRow> rows) {
@@ -221,6 +255,10 @@ final class ListAnswer {
      *              {@code PASSED} when some were and none comes again, {@code SKIPPED} when some were, whatever the rows say
      */
     void add(List<ListRow> screen, boolean recycles, Predicate<ListRow> opens, int joint) {
+        if (behind) {
+            progress = fresh = false;
+            return;
+        }
         boolean again = false;
         for (Screen s : screens) again |= open(s.rows, opens);
         open(screen, opens);
@@ -231,7 +269,7 @@ final class ListAnswer {
             rows.clear();
             gaps.clear();
             reused.clear();
-            prev = null;
+            prev = furthest = null;
             items = 0;
             for (int i = 0; i < screens.size() && !full && !stopped; i++) lineUp(screens.get(i), recycles);
         }
@@ -255,6 +293,7 @@ final class ListAnswer {
         // Copies: what is lined up takes over what later screens show of it.
         List<ListRow> now = new ArrayList<>();
         for (ListRow r : screen.rows) now.add(new ListRow(r));
+        latest = now;
         List<ListRow> before = new ArrayList<>();
         int from = 0;
         progress = prev == null;

@@ -928,6 +928,8 @@ that a dialog holds the page still, or that the keyboard leaves the app no room 
 - Parameters: `direction` (`down` / `up`), `max_scrolls` (default 10, 0–30), `max_items` (default 100,
   1–500), `within`, `item_res_id`, `stop_on_text` + `exact`, `stop_regex`, `group_selector`, `return_tree`
   (default `false`), `window`.
+- One look takes in up to 501 rows. Where the screen shows more, as a grid of small cells can, the answer has the first 500 at most, with
+  `stopped_by: "max_items"` and `truncated: true`.
 - It stops when the list ends (`reached_end: true`), at `max_scrolls` or `max_items` (`truncated: true`),
   after the screen where a row matches `stop_on_text` / `stop_regex`, when its 45 s budget runs low
   (`stopped_by: "budget"`), or when the foreground app changes (`stopped_by: "app_changed"`): it never
@@ -973,6 +975,11 @@ that a dialog holds the page still, or that the keyboard leaves the app no room 
   The text of a row with several cells stands for that row.
 - A browser can show a page before it tells of it: Samsung Internet does so until the page is loaded to its end, up to 20 seconds with many
   ads. When there is nothing else to read, the call waits up to 15 seconds for that. After that it is `no_list`, and the `hint` says how to go on.
+  It can also tell nothing of a page for some seconds after a scroll, as of one that loads more rows then. The call waits as long for that, within
+  its budget, and reads on where it was, also when the page has gone on by itself meanwhile. So does `phone_scroll` with `until_text`, which
+  searches the screen that comes back first. Where the page does not come back in time it is `list_gone` or `budget` (`budget_exhausted` in
+  `phone_scroll`), with that `hint`. It is `list_gone` at once when another page, tab or app is there, and when the page comes back in such a way
+  that nothing tells which of its rows were read before, as where every text stands there twice: read again from a known place then.
 - When a scroll goes further than the list shows, as on a page that gets more rows at that moment, or a web page goes on
   by itself, the list goes back and the rows between are read. This is told by the numbers of the rows or their places on
   the page, and where neither is known by two screens that share no row. `rows_skipped: true` (with `truncated: true`): it
@@ -991,7 +998,7 @@ that a dialog holds the page still, or that the keyboard leaves the app no room 
   its header has collapsed, as around the tabs of Samsung Internet: the list in it goes on then, never one beside it, and
   `phone_read_list` reads on there. With `return_tree: false` or `settle: "none"` the last scroll without `until_text`
   is mostly not waited for, so `moved` is missing there unless the app refused it at once. `stopped_by: "list_gone"`: the app took
-  the list away under the scroll. `found: true` with an `offscreen` match: the text is in the page, but no scroll this way
+  the list away under the scroll, or the browser shows another page. `found: true` with an `offscreen` match: the text is in the page, but no scroll this way
   brought it into view. `scrolled_instead` (`class`, `res_id`, `bounds`) names the list that moved because
   a larger one beside it is at its end. `rows_skipped`: a scroll went too far and the list did not go back.
 - `max_scrolls` without `until_text` scrolls so many times, and less when the list ends before (`reached_end`) or the time is up

@@ -3,8 +3,10 @@ package me.hyunseob.droidpod;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.IntPredicate;
 
@@ -134,6 +136,86 @@ final class ListMerge {
             }
         }
         return r;
+    }
+
+    /**
+     * Which rows of next are those of prev, when the browser tells of the same page with other nodes: the view that each was read from
+     * before, and the one that it is read from now.
+     *
+     * @param went how far the page moved meanwhile, and whether across it (0) or down (1); null where nobody knows
+     * @param sure that is known for certain; otherwise the rows have to bear it out
+     * @return null when nothing says for certain which those are
+     */
+    static Map<Object, Object> renewed(List<ListRow> prev, List<ListRow> next, int[] went, boolean sure) {
+        Map<Object, Object> now = bars(prev, next);
+        if (went != null) {
+            Map<Object, Object> moved = new HashMap<>();
+            int fits = fits(prev, next, went, moved);
+            if (fits > 0 || fits == 0 && sure && moved.isEmpty()) {
+                moved.putAll(now);
+                return moved;
+            }
+        }
+        Result r = find(prev, next, false, false);
+        if (!r.sure || !r.before.isEmpty()) return null;
+        for (int i = 1; i <= Math.min(r.prevEnd, r.fresh); i++) {
+            ListRow p = prev.get(r.prevEnd - i), n = next.get(r.fresh - i);
+            // One of several that say the same can pass for a bar, where another one stood there before.
+            if (i > r.overlap && compare(p, n, false, false) == OTHER) break;
+            now.put(p.view, n.view);
+        }
+        return now;
+    }
+
+    /** The same for what stays where it is, whatever lies between the two screens. */
+    static Map<Object, Object> bars(List<ListRow> prev, List<ListRow> next) {
+        Map<Object, Object> now = new HashMap<>();
+        for (ListRow p : prev) for (ListRow n : next) if (isBar(p, n, prev, next)) now.put(p.view, n.view);
+        return now;
+    }
+
+    /**
+     * Whether the rows of prev that are in view still, when the page moved so far, are there.
+     *
+     * @param now gets the views of those that are, or null
+     * @return how many more are there than are not; 0 also where none should be
+     */
+    static int fits(List<ListRow> prev, List<ListRow> next, int[] went, Map<Object, Object> now) {
+        int a = went[1], first = Integer.MAX_VALUE, last = Integer.MIN_VALUE, fits = 0;
+        for (ListRow n : next) {
+            if (isBar(n, next, prev)) continue;
+            first = Math.min(first, n.bounds[a]);
+            last = Math.max(last, n.bounds[a + 2]);
+        }
+        for (ListRow p : prev) {
+            if (isBar(p, prev, next)) continue;
+            int from = p.bounds[a] + went[0], to = p.bounds[a + 2] + went[0];
+            ListRow same = null;
+            for (ListRow n : next) if (same == null && isMoved(p, n, went) && compare(p, n, false, false) != OTHER) same = n;
+            // What little of a row is in view may not be told of.
+            if (same != null) fits++;
+            else if (Math.min(to, last) - Math.max(from, first) > (to - from) / 2) fits--;
+            if (same != null && now != null) now.put(p.view, same.view);
+        }
+        return fits;
+    }
+
+    private static boolean isBar(ListRow row, List<ListRow> its, List<ListRow> others) {
+        for (ListRow o : others) if (isBar(row, o, its, others)) return true;
+        return false;
+    }
+
+    /** Whether both are one that stays. Another of several that say the same can come to where one of them stood. */
+    private static boolean isBar(ListRow p, ListRow n, List<ListRow> prev, List<ListRow> next) {
+        return sticks(p, n) && once(prev, p.key) && once(next, p.key);
+    }
+
+    /** Whether n is where p is by now, as far as the edges of the list do not cut them off. */
+    private static boolean isMoved(ListRow p, ListRow n, int[] went) {
+        int a = went[1], from = p.bounds[a] + went[0], to = p.bounds[a + 2] + went[0];
+        boolean cut = p.atStart || p.atEnd || n.atStart || n.atEnd;
+        boolean start = Math.abs(from - n.bounds[a]) <= 4, end = Math.abs(to - n.bounds[a + 2]) <= 4;
+        return start && end || cut && (start || end || Math.min(to, n.bounds[a + 2]) - Math.max(from, n.bounds[a]) > Math.min(to - from, n.bounds[a + 2] - n.bounds[a]) / 2);
     }
 
     /** Where the new rows of next start; changes nothing. */

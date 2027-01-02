@@ -217,6 +217,42 @@ public class ReadListRowsTest {
         return s.shownIn(null);
     }
 
+    /** A grid that shows all of its cells at once, as of a calendar or of emoji, and does not scroll. */
+    private static JSONObject readGrid(int cells, String args) throws Exception {
+        A11y.reset();
+        A11y a = new A11y();
+        int across = 20, down = (cells + across - 1) / across, high = (BOTTOM - TOP) / down;
+        Node grid = view("GridView", 0, TOP, 320, BOTTOM);
+        grid.info.setCollectionInfo(CollectionInfo.obtain(down, across, false));
+        for (int i = 0; i < cells; i++) {
+            int l = i % across * 16, t = TOP + i / across * high;
+            grid.add(label("Cell " + i, l, t, l + 16, t + high).id(APP + ":id/cell"));
+        }
+        a.app("Chat", view("FrameLayout", 0, 0, 320, 470).add(grid));
+        return a.service.readList(new JSONObject(args), android.os.SystemClock.uptimeMillis() + 45_000);
+    }
+
+    /** All of them are read, and where the answer has no room for that it does not call the last one it has the end. */
+    @Test
+    public void aGridWithManyCellsOnOneScreenIsNotCutWithoutAWord() throws Exception {
+        for (int cells : new int[] {299, 300, 301, 320, 500, 501, 620}) {
+            for (boolean named : new boolean[] {false, true}) {
+                // Whoever names the rows gets a swipe where the list offers none, so none is asked for here: nobody knows the end then.
+                JSONObject r = readGrid(cells, "{\"max_items\":500" + (named ? ",\"item_res_id\":\"cell\",\"max_scrolls\":0}" : "}"));
+                String what = cells + (named ? " named: " : ": ") + r.getInt("count") + " " + r.opt("reached_end") + " " + r.opt("stopped_by") + " " + r.opt("truncated");
+                int all = Math.min(cells, 500);
+                assertEquals(what, all, r.getInt("count"));
+                assertEquals(what, "Cell " + (all - 1), r.getJSONArray("items").getJSONObject(all - 1).getString("text"));
+                assertEquals(what, named || cells > 500, r.getBoolean("truncated"));
+                assertEquals(what, cells > 500 ? "max_items" : named ? "max_scrolls" : "end", r.getString("stopped_by"));
+                assertEquals(what, !named && cells <= 500, r.getBoolean("reached_end"));
+                assertFalse(what, r.has("app_slow"));
+            }
+        }
+        JSONObject r = readGrid(320, "{\"max_items\":310}");
+        assertTrue(r.getInt("count") + "", r.getInt("count") == 310 && r.getBoolean("truncated") && !r.getBoolean("reached_end"));
+    }
+
     @Test
     public void aWebChatIsReadMessageByMessage() throws Exception {
         for (String dir : new String[] {"down", "up"}) {

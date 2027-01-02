@@ -37,6 +37,8 @@ final class LastSeen {
     private static final int MOVERS = 8;
     /** So many nodes are asked for to find what came in behind the last thing that went along. */
     private static final int BEHIND = 120;
+    /** A long article has some ten thousand nodes. */
+    private static final int MAX_PAGE = 30_000;
 
     private final AccessibilityNodeInfo list;
     private final boolean forward, across, web;
@@ -60,6 +62,8 @@ final class LastSeen {
     private AccessibilityNodeInfo last;
     /** What the last look found. */
     private int joint = ListMerge.JOINED;
+    /** Some of the marks are not on the page any more, as far as it tells. */
+    private boolean lacks;
 
     private LastSeen(AccessibilityNodeInfo list, String dir) {
         this.list = list;
@@ -68,6 +72,65 @@ final class LastSeen {
         web = TouchPoint.ofChrome(list);
         if (web) mark();
         else if (!across && (row = outermost(forward)) < 0) markRows();
+    }
+
+    /**
+     * The same for a page that the browser tells of anew, with other nodes: what says the same there stands for what was seen,
+     * where neither has that twice. Nobody knows of the rest whether it moved.
+     */
+    private LastSeen(LastSeen was, AccessibilityNodeInfo page, Map<String, AccessibilityNodeInfo> says) {
+        list = page;
+        forward = was.forward;
+        across = was.across;
+        web = true;
+        edge = was.edge;
+        Map<String, Integer> times = new HashMap<>();
+        for (AccessibilityNodeInfo n : was.from.keySet()) times.merge(key(n), 1, Integer::sum);
+        Map<AccessibilityNodeInfo, AccessibilityNodeInfo> now = new IdentityHashMap<>();
+        for (Map.Entry<AccessibilityNodeInfo, int[]> e : was.from.entrySet()) {
+            String key = key(e.getKey());
+            AccessibilityNodeInfo n = key == null || times.get(key) > 1 ? null : says.get(key);
+            if (n == null) continue;
+            now.put(e.getKey(), n);
+            from.put(n, new int[] {e.getValue()[0], n.hashCode()});
+        }
+        for (AccessibilityNodeInfo n : was.marks) {
+            if (now.containsKey(n)) marks.add(now.get(n));
+            else lacks = true;
+        }
+    }
+
+    /** What n says and what it is, or null for one without words. */
+    private static String key(AccessibilityNodeInfo n) {
+        if (TextUtils.isEmpty(n.getText()) && TextUtils.isEmpty(n.getContentDescription())) return null;
+        return n.getText() + "\u0001" + n.getContentDescription() + "\u0001" + n.getViewIdResourceName() + "\u0001" + n.getClassName();
+    }
+
+    /**
+     * What this saw, on a page that the browser tells of anew; or null where that cannot be told in time.
+     *
+     * @param until the uptime until when it may look
+     */
+    LastSeen on(AccessibilityNodeInfo page, long until) {
+        if (!web) return null;
+        Map<String, AccessibilityNodeInfo> says = new HashMap<>();
+        ArrayDeque<AccessibilityNodeInfo> left = new ArrayDeque<>();
+        left.push(page);
+        NodeBlocks nodes = new NodeBlocks(page);
+        for (int reads = 0; !left.isEmpty(); reads++) {
+            if (reads == MAX_PAGE || SystemClock.uptimeMillis() >= until) return null;
+            AccessibilityNodeInfo n = left.pop();
+            String key = n.getChildCount() > 0 ? null : key(n);
+            if (key != null) says.put(key, says.containsKey(key) ? null : n);
+            for (int i = n.getChildCount() - 1; i >= 0; i--) {
+                AccessibilityNodeInfo k = nodes.child(n, i);
+                if (k == null) return null; // it changes again
+                if (!PhoneAccessibilityService.isProtectedNode(k)) left.push(k);
+            }
+        }
+        LastSeen now = new LastSeen(this, page, says);
+        now.look();
+        return now;
     }
 
     /** To be asked for right before the scroll. */
@@ -204,7 +267,7 @@ final class LastSeen {
         list.getBoundsInScreen(view);
         // The view may have another size by now, as after a keyboard: what was at its edge has to be in it still.
         int size = forward ? edge - (across ? view.left : view.top) : (across ? view.right : view.bottom) - edge;
-        boolean gone = false;
+        boolean gone = lacks;
         // The one that went furthest tells, not the outermost alone: rows that come in before a line at the end of a
         // page, such as "Loading more", push it on by their height.
         int most = 0, movers = 0;
@@ -280,6 +343,24 @@ final class LastSeen {
         if (Math.abs(by) <= SLACK) return false;
         moved = by;
         return true;
+    }
+
+    /** How far what is on the page has moved on the screen, and whether across it (0) or down (1); null when nobody knows. */
+    int[] went() {
+        return joint == ListMerge.JOINED || moved != 0 ? new int[] {forward ? -moved : moved, across ? 0 : 1} : null;
+    }
+
+    /** Whether the page was told of anew since, and not all of it was found again: what was may stand for something else. */
+    boolean isVague() {
+        return lacks;
+    }
+
+    /** Whether a page has only gone back since, and shows nothing beyond what it showed then. */
+    boolean isBehind() {
+        if (!web || moved >= 0) return false;
+        Rect view = new Rect();
+        list.getBoundsInScreen(view);
+        return forward ? (across ? view.right : view.bottom) <= edge + SLACK : (across ? view.left : view.top) >= edge - SLACK;
     }
 
     /**
