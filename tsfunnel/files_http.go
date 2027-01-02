@@ -62,11 +62,8 @@ func (a *App) authenticateFileRequest(w http.ResponseWriter, r *http.Request) (r
 	return caller, true
 }
 
-func (a *App) recordFileHTTP(caller rpcCaller, detail string, startedMs int64, ok bool, errCode string) {
-	res := outcomeSent
-	if !ok {
-		res = outcomeNotSent
-	}
+// recordFileHTTP puts a transfer into the activity log. outcome is what became of it on the phone.
+func (a *App) recordFileHTTP(caller rpcCaller, detail string, startedMs int64, outcome, errCode string) {
 	dur := a.now().UnixMilli() - startedMs
 	if dur < 0 {
 		dur = 0
@@ -78,7 +75,7 @@ func (a *App) recordFileHTTP(caller rpcCaller, detail string, startedMs int64, o
 		ClientName: caller.ClientName,
 		Tool:       "phone_files",
 		Detail:     detail,
-		Result:     res,
+		Result:     outcome,
 		ErrorCode:  errCode,
 		DurationMS: dur,
 	})
@@ -119,7 +116,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 
 	data, declaredMIME, partFilename, errCode, status, errMsg := a.readUploadPayload(w, r)
 	if errCode != "" {
-		a.recordFileHTTP(caller, "upload", started, false, errCode)
+		a.recordFileHTTP(caller, "upload", started, outcomeNotSent, errCode)
 		resp := map[string]any{"error": errCode, "error_code": errCode, "message": errMsg}
 		if errCode == "file_too_large" {
 			resp["max_bytes"] = maxHTTPFileBytes
@@ -139,7 +136,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		rawFilename = partFilename
 	}
 	if len(data) == 0 {
-		a.recordFileHTTP(caller, "upload", started, false, "invalid_args")
+		a.recordFileHTTP(caller, "upload", started, outcomeNotSent, "invalid_args")
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"error":      "invalid_args",
 			"error_code": "invalid_args",
@@ -148,7 +145,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(data) > maxHTTPFileBytes {
-		a.recordFileHTTP(caller, "upload", started, false, "file_too_large")
+		a.recordFileHTTP(caller, "upload", started, outcomeNotSent, "file_too_large")
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error":      "file_too_large",
 			"error_code": "file_too_large",
@@ -163,7 +160,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		normMIME = detectAllowedMIME(declaredMIME, rawFilename, data)
 	}
 	if normMIME == "" || !isAllowedFileMIME(normMIME) || !matchesMIMEContent(normMIME, data) {
-		a.recordFileHTTP(caller, "upload", started, false, "invalid_file_type")
+		a.recordFileHTTP(caller, "upload", started, outcomeNotSent, "invalid_file_type")
 		writeJSON(w, http.StatusUnsupportedMediaType, map[string]any{
 			"error":      "invalid_file_type",
 			"error_code": "invalid_file_type",
@@ -174,7 +171,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 
 	if expectedSha != "" {
 		if !isValidSHA256Hex(expectedSha) {
-			a.recordFileHTTP(caller, "upload", started, false, "invalid_args")
+			a.recordFileHTTP(caller, "upload", started, outcomeNotSent, "invalid_args")
 			writeJSON(w, http.StatusBadRequest, map[string]any{
 				"error":      "invalid_args",
 				"error_code": "invalid_args",
@@ -183,7 +180,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if sha256HexBytes(data) != expectedSha {
-			a.recordFileHTTP(caller, "upload", started, false, "checksum_mismatch")
+			a.recordFileHTTP(caller, "upload", started, outcomeNotSent, "checksum_mismatch")
 			writeJSON(w, http.StatusBadRequest, map[string]any{
 				"error":      "checksum_mismatch",
 				"error_code": "checksum_mismatch",
@@ -207,7 +204,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 	})
 	frame, err := encodeFileFrame(metaBytes, data)
 	if err != nil {
-		a.recordFileHTTP(caller, "upload", started, false, "internal_error")
+		a.recordFileHTTP(caller, "upload", started, outcomeNotSent, "internal_error")
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal_error"})
 		return
 	}
@@ -215,7 +212,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 	linkStatus, body, lerr := a.link.call(ctx, a.httpClient, a.localFileURL(linkFileUploadPath), http.MethodPost, frame)
 	if lerr != nil {
 		pe := linkPhoneError(lerr)
-		a.recordFileHTTP(caller, "upload", started, false, pe.Code)
+		a.recordFileHTTP(caller, "upload", started, pe.Outcome, pe.Code)
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error":      pe.Code,
 			"error_code": pe.Code,
@@ -226,7 +223,7 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 
 	var parsed map[string]any
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		a.recordFileHTTP(caller, "upload", started, false, "bridge_bad_response")
+		a.recordFileHTTP(caller, "upload", started, outcomeUnknown, "bridge_bad_response")
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "bridge_bad_response"})
 		return
 	}
@@ -235,12 +232,12 @@ func (a *App) handleFileUpload(w http.ResponseWriter, r *http.Request) {
 		if code == "" {
 			code = "bridge_error"
 		}
-		a.recordFileHTTP(caller, "upload", started, false, code)
+		a.recordFileHTTP(caller, "upload", started, outcomeNotSent, code)
 		writeJSON(w, linkStatus, parsed)
 		return
 	}
 	delete(parsed, "ok")
-	a.recordFileHTTP(caller, "upload", started, true, "")
+	a.recordFileHTTP(caller, "upload", started, outcomeSent, "")
 	log.Printf("[Files] upload ok (client=%s, bytes=%d)", caller.ClientID, len(data))
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, parsed)
@@ -342,7 +339,7 @@ func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 	defer interruptWriteOnCancel(ctx, w)()
 	fileID := strings.TrimPrefix(r.URL.Path, "/files/")
 	if !isValidFileID(fileID) {
-		a.recordFileHTTP(caller, "download", started, false, "invalid_args")
+		a.recordFileHTTP(caller, "download", started, outcomeNotSent, "invalid_args")
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"error":      "invalid_args",
 			"error_code": "invalid_args",
@@ -358,7 +355,7 @@ func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 	linkStatus, body, lerr := a.link.call(ctx, a.httpClient, a.localFileURL("/rpc/file-download"), http.MethodPost, reqBody)
 	if lerr != nil {
 		pe := linkPhoneError(lerr)
-		a.recordFileHTTP(caller, "download", started, false, pe.Code)
+		a.recordFileHTTP(caller, "download", started, outcomeNotSent, pe.Code)
 		writeJSON(w, http.StatusBadGateway, map[string]any{
 			"error":      pe.Code,
 			"error_code": pe.Code,
@@ -375,14 +372,14 @@ func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 		if code == "" {
 			code = "bridge_error"
 		}
-		a.recordFileHTTP(caller, "download", started, false, code)
+		a.recordFileHTTP(caller, "download", started, outcomeNotSent, code)
 		writeJSON(w, linkStatus, parsed)
 		return
 	}
 
 	metaJSON, data, err := decodeFileFrame(body)
 	if err != nil {
-		a.recordFileHTTP(caller, "download", started, false, "bridge_bad_response")
+		a.recordFileHTTP(caller, "download", started, outcomeNotSent, "bridge_bad_response")
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "bridge_bad_response"})
 		return
 	}
@@ -392,7 +389,7 @@ func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 		Sha256   string `json:"sha256"`
 	}
 	if err := json.Unmarshal(metaJSON, &meta); err != nil {
-		a.recordFileHTTP(caller, "download", started, false, "bridge_bad_response")
+		a.recordFileHTTP(caller, "download", started, outcomeNotSent, "bridge_bad_response")
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": "bridge_bad_response"})
 		return
 	}
@@ -401,7 +398,7 @@ func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.isPaused() {
-		a.recordFileHTTP(caller, "download", started, false, "paused")
+		a.recordFileHTTP(caller, "download", started, outcomeNotSent, "paused")
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "server_paused", "message": pausedMessage})
 		return
 	}
@@ -411,7 +408,7 @@ func (a *App) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 		mimeType = "application/octet-stream"
 	}
 	safeName := sanitizeFilename(meta.Filename, mimeType, "file")
-	a.recordFileHTTP(caller, "download", started, true, "")
+	a.recordFileHTTP(caller, "download", started, outcomeSent, "")
 	log.Printf("[Files] download ok (client=%s, bytes=%d)", caller.ClientID, len(data))
 
 	setCORS(w)

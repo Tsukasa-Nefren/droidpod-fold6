@@ -125,6 +125,67 @@ func TestNotificationOpensPastTheLockOnAWindowThatIsGone(t *testing.T) {
 	}
 }
 
+// A notification that is not there any more opens nothing, so nobody has to wait for the client that asked.
+func TestANotificationThatOpensNothingKeepsNobodyOut(t *testing.T) {
+	click := map[string]any{"text": "OK", "window": "left"}
+	refusal := func(code string) map[string]any {
+		return map[string]any{"outcome": outcomeNotSent, "error_code": code, "error": "refused"}
+	}
+	for name, c := range map[string]struct {
+		args   map[string]any
+		answer map[string]any
+		holds  bool
+	}{
+		"gone":                  {map[string]any{"action": "open"}, refusal("notification_gone"), false},
+		"protected":             {map[string]any{"action": "open"}, refusal("blocked_app"), false},
+		"a button that is gone": {map[string]any{"action": "button", "button": "Track"}, refusal("notification_gone"), false},
+		"opened":                {map[string]any{"action": "open"}, map[string]any{"outcome": outcomeSent}, true},
+		// The app may be about to open.
+		"not known": {map[string]any{"action": "open"}, map[string]any{"outcome": outcomeUnknown, "error_code": "action_timeout", "error": "late"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, _, clock := newSplitApp(t, func(req bridgeRequest) any {
+				if req.Action != "notification_action" {
+					return nil
+				}
+				if req.LeaseTTLMs == 0 {
+					return refusal("needs_screen")
+				}
+				return c.answer
+			})
+			c.args["notification_key"] = "k~1"
+			text, _ := callTool(t, app, ctxAlpha, "phone_notification_action", c.args)
+			if m := decode(t, text); m["outcome"] != c.answer["outcome"] || m["error_code"] != c.answer["error_code"] {
+				t.Fatalf("the answer changed: %s", text)
+			}
+			if !c.holds {
+				mustCall(t, app, ctxBeta, "phone_click", click)
+				return
+			}
+			mustBeBusy(t, app, ctxBeta, "phone_click", click)
+			clock.t = clock.t.Add(screenLeaseControlTTL)
+			mustCall(t, app, ctxBeta, "phone_click", click)
+		})
+	}
+}
+
+// What the client holds from before does not end with the refusal, and does not last longer for it.
+func TestARefusedNotificationLeavesTheClientWhatItHeld(t *testing.T) {
+	app, _, clock := newSplitApp(t, func(req bridgeRequest) any {
+		if req.Action == "notification_action" {
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "notification_gone", "error": "gone"}
+		}
+		return nil
+	})
+	mustCall(t, app, ctxAlpha, "phone_click", map[string]any{"text": "OK"})
+	clock.t = clock.t.Add(20 * time.Second)
+	callTool(t, app, ctxAlpha, "phone_notification_action", map[string]any{"notification_key": "k~1", "action": "open"})
+	if h := held(app, "client_a"); !strings.HasSuffix(h, " 10000") {
+		t.Errorf("20 s after its click the client holds %q, want the whole screen for 10 s more", h)
+	}
+	mustBeBusy(t, app, ctxBeta, "phone_click", map[string]any{"text": "OK"})
+}
+
 func TestNotificationActionErrorsHaveHints(t *testing.T) {
 	for _, code := range []string{"needs_screen", "button_not_found", "not_dismissable", "not_openable", "notification_changed", "notification_gone"} {
 		if errorHints[code] == "" || !activityCodes[code] {

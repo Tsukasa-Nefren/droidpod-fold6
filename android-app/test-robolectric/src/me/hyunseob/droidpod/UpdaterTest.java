@@ -28,10 +28,12 @@ import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowPackageManager;
 import org.robolectric.shadows.ShadowSigningInfo;
+import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
@@ -584,6 +586,99 @@ public class UpdaterTest {
         androidAsks();
         assertFalse(UpdateRules.RUNNING.equals(
                 bridge.dispatch("open_app", "{\"app\":\"com.example\"}").optString("error_code")));
+    }
+
+    // ---- Without an answer from Android -----------------------------------------------
+
+    /** Android is done with the session, and what it said about the end never got here. */
+    private void endsUntold() {
+        ctx.getPackageManager().getPackageInstaller().abandonSession(session());
+        assertEquals(0, sessions().size());
+    }
+
+    private static void later(long seconds) {
+        ShadowSystemClock.advanceBy(seconds, TimeUnit.SECONDS);
+    }
+
+    private BridgeService service() {
+        BridgeService service = Robolectric.buildService(BridgeService.class).get();
+        ReflectionHelpers.setField(service, "running", true);
+        return service;
+    }
+
+    @Test
+    public void anUpdateCanBeTriedAgainWhenAndroidNeverToldItsEnd() throws Exception {
+        for (boolean asked : new boolean[] {false, true}) {
+            String how = asked ? "after Android's question" : "without a question";
+            assertEquals(how, "sent", call().optString("outcome"));
+            TestApp.settle();
+            if (asked) androidAsks();
+            endsUntold();
+            later(200); // until then every input is turned away
+            assertEquals(how + ": the answer may still be on its way", UpdateRules.RUNNING, call().optString("error_code"));
+            later(30);
+            assertEquals(how, "sent", call().optString("outcome"));
+            TestApp.settle();
+            assertHandedOver();
+            answer(PackageInstaller.STATUS_FAILURE);
+            ctx.getPackageManager().getPackageInstaller().abandonSession(session());
+        }
+    }
+
+    @Test
+    public void noSecondInstallStartsWhileAndroidHasTheFirst() throws Exception {
+        for (boolean asked : new boolean[] {false, true}) {
+            String how = asked ? "waiting for the owner" : "installing";
+            call();
+            TestApp.settle();
+            if (asked) androidAsks();
+            String phase = asked ? UpdateRules.CONFIRM : UpdateRules.INSTALLING;
+            int first = session();
+            for (int i = 0; i < 4; i++) {
+                later(1200);
+                service().sync();
+                assertEquals(how, UpdateRules.RUNNING, call().optString("error_code"));
+                TestApp.settle();
+                assertEquals(how, 1, sessions().size());
+                assertEquals(how, first, session());
+                assertEquals(how, phase, BridgeState.get().updatePhase);
+            }
+            answer(PackageInstaller.STATUS_FAILURE);
+            assertEquals("its answer still counts", UpdateRules.INSTALL_FAILED, BridgeState.get().updateError);
+            ctx.getPackageManager().getPackageInstaller().abandonSession(first);
+        }
+    }
+
+    @Test
+    public void aLateNoStillCounts() throws Exception {
+        call();
+        TestApp.settle();
+        androidAsks();
+        int id = session();
+        endsUntold();
+        call();
+        later(2);
+        call();
+        Updater.onInstallStatus(ctx, new Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_ABORTED)
+                .putExtra(PackageInstaller.EXTRA_SESSION_ID, id));
+        assertEquals(UpdateRules.DECLINED, BridgeState.get().updateError);
+        assertNull("nobody offers it again", Updater.noticeJson(ctx));
+    }
+
+    /** The owner has no button to press on the card while it says that Android installs the update. */
+    @Test
+    public void theAppNoticesByItself() throws Exception {
+        check();
+        Updater.start(ctx);
+        TestApp.settle();
+        endsUntold();
+        service().sync();
+        assertEquals(UpdateRules.INSTALLING, BridgeState.get().updatePhase);
+        later(300);
+        service().sync();
+        assertEquals(UpdateRules.IDLE, BridgeState.get().updatePhase);
+        assertEquals(UpdateRules.INSTALL_FAILED, BridgeState.get().updateError);
+        assertFalse(Updater.installing());
     }
 
     // ---- Afterwards ------------------------------------------------------------------

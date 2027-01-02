@@ -359,6 +359,9 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 		return
 	}
+	notes := &updateNotes{}
+	defer notes.settle(a)
+	ctx = context.WithValue(ctx, updateNotesKey{}, notes)
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		var batch []map[string]any
@@ -411,7 +414,7 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 					resps[i] = a.unlessTaken(resp)
 				}
 			}
-			writeJSON(w, http.StatusOK, resps)
+			writeAnswers(w, r, resps, resps, notes)
 		}
 		return
 	}
@@ -431,7 +434,7 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 		if admitted {
 			resp = a.unlessTaken(resp)
 		}
-		writeJSON(w, http.StatusOK, resp)
+		writeAnswers(w, r, resp, []map[string]any{resp}, notes)
 	}
 }
 

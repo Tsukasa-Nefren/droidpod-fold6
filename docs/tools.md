@@ -238,7 +238,8 @@ what came up instead.
 
 A client that uses the screen keeps it for 30 seconds after its last call (10 seconds if it only read the
 screen), so that it can think between steps. Until then another client's screen tools answer `busy` with
-`retry_after_ms`, which starts again with each call of the first. Notifications, `phone_status` and `phone_list_apps`
+`retry_after_ms`, which starts again with each call of the first. A `phone_notification_action` that opens nothing, for
+example because the notification is gone, does not count as such a call. Notifications, `phone_status` and `phone_list_apps`
 stay available to everyone. A script holds the screen only from its first step that needs it (see [Scripts](#scripts)).
 A client that names a `window` keeps only that window, and gives up the whole screen if it held it from an earlier
 call; `busy_scope` then says which one, and a call that names another window works at once. A call that needs the
@@ -1095,9 +1096,10 @@ DroidPod looks for a new release on GitHub once a day, unless the owner switched
 that a client may install, the next successful result each client gets ends with a short note about it, with the
 address of the release. It tells the agent to ask the user after the current task, to call `phone_update` only after
 a yes, and to leave it at a no. Each client gets the note once per version, also across restarts: DroidPod never hears
-of a no in a chat, so a second note would ask again. Nobody gets one for a version that was declined in Android's own
-question, until someone tries it again, nor right after an update that the owner stopped. `phone_status` and
-`phone_update` do not carry the note.
+of a no in a chat, so a second note would ask again. A note that did not get out is not counted, for example because the
+owner took control or the client hung up before its answer was sent: the next result has it. Nobody gets one for a
+version that was declined in Android's own question, until someone tries it again, nor right after an update that the
+owner stopped. `phone_status` and `phone_update` do not carry the note.
 
 That the agent asks first is an instruction to it, and DroidPod cannot check it. What holds on the phone is
 **Settings → Updates → Let agents update DroidPod**: while it is off, no client can start an update.
@@ -1119,7 +1121,9 @@ That the agent asks first is an instruction to it, and DroidPod cannot check it.
 or `not_sent` with `up_to_date: true`. It needs `phone:control`, and answers `busy` while another client is
 using the phone. Nothing in the call says which version or file to install: it is always the latest official
 release, and DroidPod checks it before Android installs it
-(see [updates](security.md#updates)). Other inputs are refused with `update_running` during the installation.
+(see [updates](security.md#updates)). Other inputs are refused with `update_running` during the installation, and so is a
+second `phone_update` for as long as Android has the first one. If Android is done without having said how it ended,
+DroidPod notices that after a while, `error_code` is `update_install_failed`, and the update can be tried again.
 On Android 10 and older, `screenshot_consent` is `not_granted` afterwards until the owner enables screenshots
 again.
 
@@ -1144,7 +1148,7 @@ MCP exposes only the instructions for finding the report.
 | `update_check_failed` | GitHub did not answer |
 | `update_download_failed`, `update_no_apk`, `update_storage_full` | The file could not be fetched, the release has none for this phone, or there is no room for it |
 | `update_verify_failed` | The file is damaged, or not a newer DroidPod from the same signer. It was not installed |
-| `update_declined`, `update_cancelled`, `update_install_failed` | Someone declined Android's question, the client's access ended (pause, revoke, switch, Take Control), or Android refused the file |
+| `update_declined`, `update_cancelled`, `update_install_failed` | Someone declined Android's question, the client's access ended (pause, revoke, switch, Take Control), or Android refused the file or ended without an answer |
 
 On a Samsung phone, **Auto Blocker** (Settings → Security and privacy) stops updates. The owner has to turn it off for
 the update.

@@ -56,6 +56,8 @@ final class Updater {
     private static final long MAX_JOB_MS = TimeUnit.MINUTES.toMillis(20);
     /** Longest an install may hold back other inputs. Android normally restarts the app well before. */
     private static final long MAX_INSTALL_MS = TimeUnit.MINUTES.toMillis(3);
+    /** How long what Android says about a session may take to get here once the session is gone. */
+    private static final long ANSWER_MS = 10_000;
     private static final long MAX_APK_BYTES = 300L << 20;
     private static final int MAX_SUMS_BYTES = 64 << 10;
 
@@ -106,6 +108,8 @@ final class Updater {
         volatile int session = -1;
         volatile Intent confirm;
         volatile long installingSince;
+        /** When the session was first seen to be gone, or 0. */
+        volatile long goneSince;
 
         Job(Context ctx, String version, String clientId) {
             this.ctx = ctx;
@@ -349,6 +353,7 @@ final class Updater {
         String blocked = blocker(ctx, true);
         // Without the permission it can still be said that there is nothing to install.
         if (!blocked.isEmpty() && !UpdateRules.PERMISSION_MISSING.equals(blocked)) throw refusal(blocked);
+        endIfOver();
         if (job != null) {
             // Someone may have closed Android's question; this brings it back.
             showConfirmation();
@@ -624,6 +629,24 @@ final class Updater {
                         ? j.cancelled ? UpdateRules.CANCELLED : UpdateRules.DECLINED
                 : status == PackageInstaller.STATUS_FAILURE_STORAGE ? UpdateRules.STORAGE_FULL
                 : UpdateRules.INSTALL_FAILED);
+    }
+
+    /**
+     * Ends an update that Android is done with without having said so. Until DroidPod restarts it would be in the way of
+     * every other one. Android keeps a session for as long as it installs it or waits for the owner's answer, however
+     * long that takes, so only one that is gone is over. And what Android says about it may still be on its way.
+     */
+    static void endIfOver() {
+        Job j = job;
+        if (j == null || j.session < 0) return;
+        try {
+            if (j.ctx.getPackageManager().getPackageInstaller().getSessionInfo(j.session) != null) return;
+        } catch (RuntimeException e) {
+            return; // not known, so it may still run
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (j.goneSince == 0L) j.goneSince = now;
+        if (now - j.goneSince >= ANSWER_MS) finish(j, j.cancelled ? UpdateRules.CANCELLED : UpdateRules.INSTALL_FAILED);
     }
 
     /** Opens the system's question again, for an owner who left it. */
