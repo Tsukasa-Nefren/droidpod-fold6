@@ -8,13 +8,11 @@ import android.graphics.PathMeasure;
 import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityWindowInfo;
-import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -27,13 +25,12 @@ import org.robolectric.shadows.ShadowSystemClock;
 /** Where the fingers of a pinch go on an unfolded Fold6, and what a picture after it waits for. */
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(qualifiers = "w1856dp-h2160dp-mdpi")
+@Config(qualifiers = "w1856dp-h2160dp-mdpi", shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
 public class PinchTest {
     private static final String WEB = "org.browser", MAPS = "org.maps", UI = "com.android.systemui";
     private static final int APP = AccessibilityWindowInfo.TYPE_APPLICATION, SYSTEM = AccessibilityWindowInfo.TYPE_SYSTEM;
     private final Rect page = new Rect(0, 255, 1856, 2013);
     private A11y a;
-    private Thread clock;
 
     @Before public void setup() {
         TestApp.reset();
@@ -42,12 +39,6 @@ public class PinchTest {
         PhoneAccessibilityService.instance = a.service;
         a.window(SYSTEM, "Taskbar", new Rect(0, 2013, 1856, 2160), Node.of("org.launcher", "FrameLayout", 0, 2013, 1856, 2160));
         a.window(SYSTEM, "", new Rect(0, 0, 1856, 63), Node.of(UI, "FrameLayout", 0, 0, 1856, 63));
-    }
-
-    @After public void stopClock() throws Exception {
-        if (clock == null) return;
-        clock.interrupt();
-        clock.join();
     }
 
     private static Node view(String cls, Rect r) {
@@ -144,7 +135,6 @@ public class PinchTest {
     @Test public void aPinchThatFellShortSaysWhatToDo() throws Exception {
         String advice = "The fingers had no room for more: pinch again to go on, or center farther from the edge.";
         browser();
-        runClock();
         for (boolean tree : new boolean[] {false, true}) {
             JSONObject edge = run("pinch", at(3.5, 240, 1000).put("return_tree", tree));
             assertEquals(edge.toString(), 2.48, edge.getDouble("reached_scale"), 0.001);
@@ -366,23 +356,6 @@ public class PinchTest {
 
     // ------------------------------------------------------------ the picture that comes with it
 
-    /** Runs the clock of the phone with the real one. */
-    private void runClock() {
-        clock = new Thread(() -> {
-            long at = System.nanoTime();
-            try {
-                while (true) {
-                    Thread.sleep(5);
-                    long t = System.nanoTime();
-                    ShadowSystemClock.advanceBy(Duration.ofNanos(t - at));
-                    at = t;
-                }
-            } catch (InterruptedException ignored) {
-            }
-        });
-        clock.start();
-    }
-
     private long took(String action, JSONObject p) throws Exception {
         long t = SystemClock.uptimeMillis();
         JSONObject res = run(action, p);
@@ -393,7 +366,6 @@ public class PinchTest {
 
     @Test public void aPictureOfAMovedMapTakesItsTime() throws Exception {
         browser();
-        runClock();
         JSONObject drag = new JSONObject().put("x1", 900).put("y1", 900).put("x2", 700).put("y2", 900)
                 .put("hold_ms", 0).put("return_tree", false);
         JSONObject click = new JSONObject().put("x", 900).put("y", 900).put("return_tree", false);

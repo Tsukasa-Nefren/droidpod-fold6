@@ -158,6 +158,15 @@ final class Node {
         return this;
     }
 
+    /** Before the others. */
+    Node addFirst(Node child) {
+        add(child);
+        kids.add(0, kids.remove(kids.size() - 1));
+        List<Object> all = ReflectionHelpers.getField(shadowOf(info), "children");
+        all.add(0, all.remove(all.size() - 1));
+        return this;
+    }
+
     List<Node> kids() {
         return kids;
     }

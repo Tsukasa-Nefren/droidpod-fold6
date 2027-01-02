@@ -142,7 +142,7 @@ final class ListAnswer {
      * @param recycles the list reuses its views, so the same view may be another row
      * @param opens whether a row that was read as one is known to be a wrapper by now
      * @param joint how the list got here: {@code JOINED} when no row was passed for certain,
-     *              {@code PASSED} when some were, whatever the rows say
+     *              {@code PASSED} when some were and none comes again, {@code SKIPPED} when some were, whatever the rows say
      */
     void add(List<ListRow> screen, boolean recycles, Predicate<ListRow> opens, int joint) {
         boolean again = false;
@@ -185,8 +185,8 @@ final class ListAnswer {
         if (prev != null) look(now, recycles);
         int shared = -1;
         boolean gap = false;
-        if (prev != null && screen.joint == ListMerge.PASSED) {
-            gap = !comesAgain(now, recycles);
+        if (prev != null && screen.joint >= ListMerge.PASSED) {
+            gap = screen.joint == ListMerge.SKIPPED || !comesAgain(now, recycles);
             from = follow(now, recycles, gap);
         } else if (prev != null) {
             ListMerge.Result lined = ListMerge.lineUp(prev, now, up, recycles, screen.joint == ListMerge.JOINED);

@@ -1,8 +1,10 @@
 package me.hyunseob.droidpod;
 
+import android.content.res.Resources;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -33,6 +35,8 @@ final class LastSeen {
     private static final int SLACK = 4;
     /** So many things that moved are asked how far. */
     private static final int MOVERS = 8;
+    /** So many nodes are asked for to find what came in behind the last thing that went along. */
+    private static final int BEHIND = 120;
 
     private final AccessibilityNodeInfo list;
     private final boolean forward, across, web;
@@ -54,6 +58,8 @@ final class LastSeen {
     private int moved;
     /** The outermost thing that went along, or null. */
     private AccessibilityNodeInfo last;
+    /** What the last look found. */
+    private int joint = ListMerge.JOINED;
 
     private LastSeen(AccessibilityNodeInfo list, String dir) {
         this.list = list;
@@ -181,7 +187,7 @@ final class LastSeen {
     int look() {
         moved = 0;
         last = null;
-        return web ? lookAtMarks() : lookAtRows();
+        return joint = web ? lookAtMarks() : lookAtRows();
     }
 
     private int lookAtMarks() {
@@ -200,16 +206,15 @@ final class LastSeen {
                 continue;
             }
             if (!went(n)) continue; // a bar, or nothing moved
-            if (last == null || moved > most) {
-                most = moved;
-                last = n;
-            }
+            // The outermost of those that went along, which the page may move by fractions of a pixel.
+            if (last == null || moved > most + SLACK) last = n;
+            most = movers == 0 ? moved : Math.max(most, moved);
             if (most > size + SLACK || ++movers == MOVERS) break;
         }
         if (last != null) {
             moved = most;
             // Where all of them went the other way, none tells how far the list has come.
-            return most > size + SLACK ? ListMerge.PASSED : most > 0 ? ListMerge.JOINED : ListMerge.UNKNOWN;
+            return most > size + SLACK || most > 0 && isPassedBehind(last, view) ? ListMerge.PASSED : most > 0 ? ListMerge.JOINED : ListMerge.UNKNOWN;
         }
         // The innermost first: those around it may move for other reasons.
         for (int i = holders.size() - 1; i >= 0; i--) {
@@ -217,6 +222,49 @@ final class LastSeen {
             if (isThere(n) && went(n)) return moved <= size + SLACK ? ListMerge.JOINED : ListMerge.PASSED;
         }
         return gone || marks.isEmpty() ? ListMerge.UNKNOWN : ListMerge.JOINED;
+    }
+
+    /**
+     * Whether there is something between n, the last thing of before that went along, and the view that was not there
+     * before. What stood behind n then, a line such as "Loading more" or nothing at all, had its place in view, and rows
+     * that come in go there: a page that goes on by less than its view passes them all the same.
+     */
+    private boolean isPassedBehind(AccessibilityNodeInfo n, Rect view) {
+        int from = place(n, forward), to = across ? forward ? view.left : view.right : forward ? view.top : view.bottom;
+        if (forward ? from >= to - SLACK : from <= to + SLACK) return false;
+        int[] left = {BEHIND};
+        for (AccessibilityNodeInfo at = n, in; !at.equals(list); at = in) {
+            in = Ask.parent(at);
+            // Android may still have it with the children of before.
+            if (in == null || !Ask.refresh(in)) return false;
+            // From the far end: what came in last is there, and a list may hold hundreds of rows before n.
+            for (int i = 0, all = in.getChildCount(); i < all; i++) {
+                AccessibilityNodeInfo k = Ask.child(in, forward ? all - 1 - i : i);
+                if (k != null && k.equals(at)) break;
+                if (left[0]-- <= 0) return true; // too many to tell
+                if (k != null && isNewBetween(k, from, to, left)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether n, or a part of it, lies in what the page has passed since, and was not in view before. */
+    private boolean isNewBetween(AccessibilityNodeInfo n, int from, int to, int[] left) {
+        int near = place(n, !forward), far = place(n, forward);
+        if (Math.abs(far - near) <= SLACK || (forward ? near >= to - SLACK || far <= from + SLACK : near <= to + SLACK || far >= from - SLACK)) return false;
+        if (n.getChildCount() == 0) {
+            // What is partly in view has been read.
+            if (forward ? far > to + SLACK : far < to - SLACK) return false;
+            if (TextUtils.isEmpty(n.getText()) && TextUtils.isEmpty(n.getContentDescription())) return false;
+            for (int[] known : this.from.values()) if (known[1] == n.hashCode()) return false;
+            return true;
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            if (left[0]-- <= 0) return true;
+            AccessibilityNodeInfo k = Ask.child(n, i);
+            if (k != null && isNewBetween(k, from, to, left)) return true;
+        }
+        return false;
     }
 
     private boolean went(AccessibilityNodeInfo n) {
@@ -280,6 +328,26 @@ final class LastSeen {
         }
         moved = 0;
         return here;
+    }
+
+    /** Whether this tells by the place of things, and so for certain: a web page has one for each, also out of view. */
+    boolean byPlace() {
+        return web;
+    }
+
+    /**
+     * Looks once more: whether the page stands where the last look found it, or where it was at first when there was none.
+     * By less than a line of text it may have moved: no row gets out of view by that while the next one is read.
+     */
+    boolean stands() {
+        int before = moved;
+        look();
+        return Math.abs(moved - before) < 24 * Resources.getSystem().getDisplayMetrics().density;
+    }
+
+    /** What the last look found, see {@link #look}. */
+    int joint() {
+        return joint;
     }
 
     /** How far the last look saw the list go its way, in pixels; 0 when it did not move or does not tell. */

@@ -691,7 +691,7 @@ public class SplitScreenTest {
 
         @Override public void takeScreenshot(int displayId, java.util.concurrent.Executor executor,
                 TakeScreenshotCallback callback) {
-            long t = System.nanoTime() / 1_000_000;
+            long t = SystemClock.uptimeMillis();
             if (lastAccepted != 0 && t - lastAccepted <= gapMs) {
                 refusals.incrementAndGet();
                 if (onRefusal != null) onRefusal.run();
@@ -737,7 +737,6 @@ public class SplitScreenTest {
     }
 
     private PacedService pacedService(long gapMs) {
-        runClock();
         PacedService svc = Robolectric.buildService(PacedService.class).create().get();
         svc.gapMs = gapMs;
         shadowOf(svc).setWindows(a.service.getWindows());
@@ -747,9 +746,9 @@ public class SplitScreenTest {
         return svc;
     }
 
-    @Test @Config(sdk = 34) public void capturesKeepThePauseOfCurrentAndroid() throws Exception {
-        // 333 ms on a phone; a little less here, as the test clock moves in steps.
-        PacedService svc = pacedService(320);
+    @Test @Config(sdk = 34, shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
+    public void capturesKeepThePauseOfCurrentAndroid() throws Exception {
+        PacedService svc = pacedService(333);
         for (int i = 0; i < 4; i++) {
             assertEquals("image/jpeg", dispatch("screenshot", new JSONObject()).optString("mime_type"));
         }
@@ -758,11 +757,8 @@ public class SplitScreenTest {
         assertEquals("and the pause is not stretched", 334, gap);
     }
 
-    @Test @Config(sdk = 34) public void capturesLearnALongerPause() throws Exception {
-        // The first pictures of a run take longer than the pause that is to be learned.
-        pacedService(0);
-        for (int i = 0; i < 3; i++) dispatch("screenshot", new JSONObject());
-        stopClock();
+    @Test @Config(sdk = 34, shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
+    public void capturesLearnALongerPause() throws Exception {
         PacedService svc = pacedService(600);
         assertEquals("image/jpeg", dispatch("screenshot", new JSONObject()).optString("mime_type"));
         assertEquals(0, svc.refusals.get());
@@ -772,16 +768,12 @@ public class SplitScreenTest {
         assertTrue("the second capture came too soon", learning > 0);
         for (int i = 0; i < 5; i++) {
             assertEquals("image/jpeg", dispatch("screenshot", new JSONObject()).optString("mime_type"));
-            // What a slow machine adds to the pause was not learned: one more step can be missing.
-            if (i == 2) {
-                assertTrue("the pause is known now: " + learning + ", " + svc.refusals.get(), svc.refusals.get() <= learning + 1);
-                learning = svc.refusals.get();
-            }
         }
         assertEquals("the pause is known now", learning, svc.refusals.get());
     }
 
-    @Test @Config(sdk = 34) public void aCaptureThatIsAlwaysRefusedGivesUp() throws Exception {
+    @Test @Config(sdk = 34, shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
+    public void aCaptureThatIsAlwaysRefusedGivesUp() throws Exception {
         PacedService svc = pacedService(60_000);
         assertEquals("image/jpeg", dispatch("screenshot", new JSONObject()).optString("mime_type"));
         JSONObject res = dispatch("screenshot", new JSONObject());
@@ -790,7 +782,8 @@ public class SplitScreenTest {
         assertTrue("it does not hammer the phone: " + svc.refusals.get(), svc.refusals.get() < 40);
     }
 
-    @Test @Config(sdk = 34) public void aProtectedAppThatOpensDuringTheWaitIsNotCaptured() throws Exception {
+    @Test @Config(sdk = 34, shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
+    public void aProtectedAppThatOpensDuringTheWaitIsNotCaptured() throws Exception {
         Prefs.setSensitiveGuard(TestApp.app(), true);
         TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.example.vault").commit();
         PacedService svc = pacedService(60_000);
@@ -811,6 +804,7 @@ public class SplitScreenTest {
     @Test @Config(sdk = 34) public void aProtectedAppThatOpensBehindASlowCaptureIsNotCaptured() throws Exception {
         Prefs.setSensitiveGuard(TestApp.app(), true);
         TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "com.example.vault").commit();
+        runClock();
         PacedService svc = pacedService(320);
         A11y vault = new A11y();
         // Android gives no two windows the same id.

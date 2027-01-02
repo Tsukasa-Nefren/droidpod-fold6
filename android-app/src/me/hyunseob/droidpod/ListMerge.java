@@ -39,9 +39,10 @@ final class ListMerge {
 
     /**
      * How the list got from one screen to the next, the worst last: what lay at its edge, or what follows on it, is
-     * still in view; nobody can tell; or rows were passed.
+     * still in view; nobody can tell; rows were passed, unless one that was read comes again; or the place of things on a
+     * web page says that rows were passed, whatever the rows say.
      */
-    static final int JOINED = 0, UNKNOWN = 1, PASSED = 2;
+    static final int JOINED = 0, UNKNOWN = 1, PASSED = 2, SKIPPED = 3;
 
     private ListMerge() {}
 
