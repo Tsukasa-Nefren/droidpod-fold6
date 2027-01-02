@@ -16,7 +16,13 @@ import (
 
 func takeTestApp(t *testing.T, phone func(bridgeRequest) any) *App {
 	t.Helper()
-	app := newBridgeApp(t, func(req bridgeRequest) any {
+	return takeTestAppWith(t, newBridgeApp(t, takePhone(t, phone)))
+}
+
+// takePhone is what answers the bridge: phone, if it has an answer, or else a
+// phone on which everything works.
+func takePhone(t *testing.T, phone func(bridgeRequest) any) func(bridgeRequest) any {
+	return func(req bridgeRequest) any {
 		if strings.HasPrefix(req.Action, "take_") && req.CallerID != "" {
 			t.Error("owner RPC carries agent metadata")
 		}
@@ -35,7 +41,10 @@ func takeTestApp(t *testing.T, phone func(bridgeRequest) any) *App {
 		}
 		t.Errorf("unexpected bridge action %s", req.Action)
 		return nil
-	})
+	}
+}
+
+func takeTestAppWith(t *testing.T, app *App) *App {
 	t.Cleanup(app.take.interrupt)
 	app.publicBase = "https://phone.example.com"
 	for _, name := range []string{"owner", "second"} {

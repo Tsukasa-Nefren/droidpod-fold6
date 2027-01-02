@@ -136,6 +136,10 @@ decide. Tests that look at the time can fail while something else keeps the comp
 more at the end, on their own, and `PASSED ONLY ON ITS OWN` names those that passed then. Failures, the time of each
 test (`results-*.tsv`) and the output of each process are in `android-app/build/robolectric/run`.
 
+Write a test so that a busy computer changes nothing in it. `WaitsAtOnce` moves the clock on by as much as the
+Accessibility service waits, and by nothing while it works. In `tsfunnel`, a `synctest` bubble with a `virtualNet` does the
+same for the public server and its clients.
+
 ### Checking AMOLED black screen on a phone
 
 Test on Android 13 or 14 and on 15 or later: from 15 on a layer on the display itself covers the phone, before that only

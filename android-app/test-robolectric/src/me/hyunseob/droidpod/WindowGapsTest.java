@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod;
 
+import static me.hyunseob.droidpod.WaitsAtOnce.onTick;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -12,10 +13,9 @@ import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -35,6 +35,7 @@ import org.robolectric.util.ReflectionHelpers;
  */
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
 public class WindowGapsTest {
     private static final int APP = AccessibilityWindowInfo.TYPE_APPLICATION, SYSTEM = AccessibilityWindowInfo.TYPE_SYSTEM;
     private static final String LEFT = "com.example.left", RIGHT = "com.example.right", HOME = "com.example.home";
@@ -42,9 +43,6 @@ public class WindowGapsTest {
     private final Rect LEFT_HALF = new Rect(0, 0, 158, 470), RIGHT_HALF = new Rect(162, 0, 320, 470);
     private A11y a;
     private RpcDispatcher rpc;
-    private Thread clock;
-    /** What the phone does with time, after each step of the clock. */
-    private volatile Runnable onTick;
 
     @Before public void setup() throws Exception {
         TestApp.reset();
@@ -58,27 +56,10 @@ public class WindowGapsTest {
         main.addCategory(Intent.CATEGORY_HOME);
         main.addCategory(Intent.CATEGORY_DEFAULT);
         shadowOf(TestApp.app().getPackageManager()).addIntentFilterForActivity(home, main);
-        clock = new Thread(() -> {
-            long at = System.nanoTime();
-            try {
-                while (true) {
-                    Thread.sleep(5);
-                    long t = System.nanoTime();
-                    ShadowSystemClock.advanceBy(Duration.ofNanos(t - at));
-                    at = t;
-                    Runnable tick = onTick;
-                    if (tick != null) tick.run();
-                }
-            } catch (InterruptedException over) {
-            }
-        });
-        clock.start();
     }
 
-    @After public void stopClock() throws Exception {
+    @After public void nothingMeanwhile() {
         onTick = null;
-        clock.interrupt();
-        clock.join();
     }
 
     private static JSONObject args(Object... pairs) throws Exception {
@@ -93,21 +74,18 @@ public class WindowGapsTest {
 
     /** Runs one call and, after ms, what the phone does meanwhile. Gestures are carried out at once. */
     private JSONObject dispatch(String action, JSONObject params, long ms, Runnable meanwhile) throws Exception {
-        FutureTask<JSONObject> task = new FutureTask<>(() -> dispatch(action, params));
-        long at = System.currentTimeMillis();
-        int done = gestures(); // those of earlier calls are over
-        new Thread(task, action).start();
-        for (boolean ran = false; !task.isDone() && System.currentTimeMillis() - at < 15_000; Thread.sleep(3)) {
-            if (!ran && System.currentTimeMillis() - at >= ms) {
-                ran = true;
-                meanwhile.run();
-            }
-            if (shadowOf(a.service).getGesturesDispatched().size() > done) {
-                GestureDispatch g = shadowOf(a.service).getGesturesDispatched().get(done++);
+        ReflectionHelpers.setField(shadowOf(a.service), "gesturesDispatched", new ArrayList<GestureDispatch>(shadowOf(a.service).getGesturesDispatched()) {
+            @Override public boolean add(GestureDispatch g) {
                 g.callback().onCompleted(g.description());
+                return super.add(g);
             }
+        });
+        WaitsAtOnce.after(ms, meanwhile);
+        try {
+            return dispatch(action, params);
+        } finally {
+            WaitsAtOnce.after(0, null);
         }
-        return task.get(1, TimeUnit.SECONDS);
     }
 
     private static Node button(String pkg, String text, int left, int top) {
@@ -544,7 +522,7 @@ public class WindowGapsTest {
         JSONObject tap = args("text", "10:30", "window", "left", "return_tree", false, "settle", "none", "_caller_id", "one");
         // Nothing was sent just before, or only by someone else in another window: the answer comes at once.
         for (int other = 0; other < 2; other++) {
-            Thread.sleep(other == 0 ? 2100 : 0);
+            WaitsAtOnce.sleep(other == 0 ? 2100 : 0);
             if (other == 1) dispatch("click", args("text", "Other", "window", "right", "return_tree", false, "settle", "none", "_caller_id", "two"));
             long at = SystemClock.uptimeMillis();
             JSONObject r = dispatch(action, new JSONObject(next.toString()));

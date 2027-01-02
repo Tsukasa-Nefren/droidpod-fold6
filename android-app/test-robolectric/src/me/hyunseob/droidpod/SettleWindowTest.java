@@ -1,5 +1,6 @@
 package me.hyunseob.droidpod;
 
+import static me.hyunseob.droidpod.WaitsAtOnce.onTick;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -19,20 +20,18 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 
 /** With apps side by side, settling watches the window a call is about and not what moves beside it. */
 @RunWith(RobolectricTestRunner.class)
+@Config(shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
 public class SettleWindowTest {
     private static final String LEFT = "com.example.left", RIGHT = "com.example.right";
     /** Longer than any settling that had nothing to wait for, shorter than one that ran to its end. */
     private static final int SOON = 900;
 
-    private Thread ticker;
-    private volatile boolean ticking;
-    private volatile Runnable onTick;
-    private volatile Throwable tickFailure;
     private A11y a;
     private Node leftItem, rightItem, leftRoot, rightRoot;
     private AccessibilityWindowInfo left, right;
@@ -42,38 +41,12 @@ public class SettleWindowTest {
         TestApp.reset();
         A11y.reset();
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
-        ticking = true;
-        // The clock runs with the wall clock, as on a phone.
-        ticker = new Thread(() -> {
-            long last = System.nanoTime();
-            while (ticking) {
-                try {
-                    Thread.sleep(10);
-                } catch (InterruptedException e) {
-                    return;
-                }
-                long ms = (System.nanoTime() - last) / 1_000_000L;
-                last += ms * 1_000_000L;
-                ShadowSystemClock.advanceBy(Duration.ofMillis(ms));
-                Runnable r = onTick;
-                try {
-                    if (r != null) r.run();
-                } catch (Throwable t) {
-                    tickFailure = t;
-                }
-            }
-        });
-        ticker.setDaemon(true);
-        ticker.start();
         split(LEFT, RIGHT, true);
     }
 
     @After
-    public void stop() throws Exception {
+    public void stop() {
         onTick = null;
-        ticking = false;
-        ticker.join(1000);
-        if (tickFailure != null) throw new AssertionError(tickFailure);
     }
 
     private void split(String leftApp, String rightApp, boolean divider) {
@@ -176,7 +149,7 @@ public class SettleWindowTest {
         shadowOf(leftRoot.info).setOnPerformActionListener((action, args) -> true);
         leftRoot.info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
         onTick = this::rightIsBusy;
-        Thread.sleep(50);
+        WaitsAtOnce.sleep(50);
         long t0 = SystemClock.uptimeMillis();
         a.service.getTree(params("left", null));
         long tree = SystemClock.uptimeMillis();

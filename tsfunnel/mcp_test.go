@@ -49,14 +49,18 @@ func rawBridge(secret string, h http.HandlerFunc) *httptest.Server {
 // handler's return value becomes the RPC result.
 func newBridgeApp(t *testing.T, handle func(req bridgeRequest) any) *App {
 	t.Helper()
-	bridge := linkedBridge("secret", func(w http.ResponseWriter, r *http.Request) {
+	bridge := linkedBridge("secret", phoneAnswers(handle))
+	t.Cleanup(bridge.Close)
+	return newApp(t.TempDir(), bridge.URL, "secret")
+}
+
+func phoneAnswers(handle func(req bridgeRequest) any) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		var req bridgeRequest
 		body, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &req)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": handle(req)})
-	})
-	t.Cleanup(bridge.Close)
-	return newApp(t.TempDir(), bridge.URL, "secret")
+	}
 }
 
 // callTool runs tools/call and returns the result's text blocks and isError.

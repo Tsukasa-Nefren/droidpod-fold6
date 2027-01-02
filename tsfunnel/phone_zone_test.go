@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
@@ -10,9 +11,18 @@ import (
 	"time"
 )
 
+// A zone can only be set as main does it, before anything else runs: every
+// timer reads time.Local, also one that an earlier test has left. So each zone
+// gets a process of its own.
 func TestPhoneZone(t *testing.T) {
 	const script = `var d = new Date(Date.UTC(2026, 6, 23, 23, 30));
 return [d.getTimezoneOffset(), d.getHours(), d.getDate(), new Date(2026, 6, 24, 8, 30) - d].join() + " " + d.toJSON();`
+	if os.Getenv("DROIDPOD_TEST_CHILD") == "1" {
+		time.Local = phoneZone(os.Getenv("DROIDPOD_TIME_ZONE"), os.Getenv("DROIDPOD_UTC_OFFSET_MIN"))
+		app, _ := newScriptApp(t, nil)
+		fmt.Printf("script says %v\n", runTestScript(t, app, fullCaller, script, nil)["result"])
+		return
+	}
 	const home = "-540,8,24,0 2026-07-23T23:30:00.000Z"
 	for _, c := range []struct{ name, minutes, want string }{
 		{"Asia/Seoul", "540", home},
@@ -34,14 +44,15 @@ return [d.getTimezoneOffset(), d.getHours(), d.getDate(), new Date(2026, 6, 24, 
 		if loc == nil {
 			continue
 		}
-		old := time.Local
-		time.Local = loc
-		app, _ := newScriptApp(t, nil)
-		out := runTestScript(t, app, fullCaller, script, nil)
-		time.Local = old
-		if out["result"] != c.want {
-			t.Errorf("%s %s: %v, want %s", c.name, c.minutes, out["result"], c.want)
-		}
+		t.Run(c.name+" "+c.minutes, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestPhoneZone$")
+			cmd.Env = append(os.Environ(), "DROIDPOD_TEST_CHILD=1", "DROIDPOD_TIME_ZONE="+c.name, "DROIDPOD_UTC_OFFSET_MIN="+c.minutes)
+			out, err := cmd.CombinedOutput()
+			if err != nil || !bytes.Contains(out, []byte("script says "+c.want+"\n")) {
+				t.Errorf("%v, want %s: %s", err, c.want, out)
+			}
+		})
 	}
 }
 

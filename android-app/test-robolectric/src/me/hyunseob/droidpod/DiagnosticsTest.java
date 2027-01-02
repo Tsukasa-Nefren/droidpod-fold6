@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 import java.net.InetAddress;
 import org.json.JSONObject;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -32,7 +33,9 @@ public class DiagnosticsTest {
             + "\"transport\":{\"accepted_at\":1000,\"ok\":3,\"ok_at\":2000,\"failed\":2,\"failed_at\":3000,"
             + "\"timeouts\":1,\"http_at\":4000,\"mcp_at\":5000,\"extra\":\"Private\"}}";
 
-    @Before public void running() {
+    @Before public void running() throws Exception {
+        // What a request ends with also depends on whether anything listens on tsfunnel's port.
+        OnlyOne.take();
         TestApp.reset();
         ctx = TestApp.app();
         TestApp.allow(true, true, true, true);
@@ -45,6 +48,10 @@ public class DiagnosticsTest {
             s.lastStatus = "Private 123456 tskey-secret";
             s.certError = "Private 192.0.2.1";
         });
+    }
+
+    @After public void portBack() throws Exception {
+        OnlyOne.give();
     }
 
     private String report() {
