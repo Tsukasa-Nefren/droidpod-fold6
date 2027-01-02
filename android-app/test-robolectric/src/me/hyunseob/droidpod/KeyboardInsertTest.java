@@ -661,8 +661,29 @@ public class KeyboardInsertTest {
                 onDelete.run();
             } else if (e.getKeyCode() == KeyEvent.KEYCODE_MOVE_END) {
                 from = to = doc.length();
+            } else if (e.getKeyCode() == KeyEvent.KEYCODE_ENTER && e.isShiftPressed()) {
+                doc = doc.substring(0, from) + "\n" + doc.substring(to);
+                to = ++from;
+                onStep.run();
             }
         }
+    }
+
+    /** The keyboard is in code, with its cursor at a place; the tree shows the same little of it. */
+    private Code word(String doc, int at) {
+        kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+        Code code = new Code(doc);
+        code.word = true;
+        code.from = code.to = at;
+        web(code.read(1000).getText().toString(), true);
+        Node box = field;
+        code.onStep = () -> box.text(code.read(1000).getText().toString());
+        EditorInfo info = new EditorInfo();
+        info.packageName = APP;
+        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | kind;
+        editor = code;
+        ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, () -> InputPauseGuard.beforeInput(a.service), code));
+        return code;
     }
 
     /**
@@ -729,24 +750,122 @@ public class KeyboardInsertTest {
         };
         for (String[] c : cases) {
             int at = Integer.parseInt(c[1]);
-            kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
-            Code code = new Code(c[0]);
-            code.word = true;
-            code.from = code.to = at;
-            web(code.read(1000).getText().toString(), true);
-            Node box = field;
-            code.onStep = () -> box.text(code.read(1000).getText().toString());
-            EditorInfo info = new EditorInfo();
-            info.packageName = APP;
-            info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | kind;
-            editor = code;
-            ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, () -> InputPauseGuard.beforeInput(a.service), code));
+            Code code = word(c[0], at);
             JSONObject r = type(new JSONObject().put("text", c[2]).put("at_cursor", true).toString());
             String told = String.join("|", c) + r + code.steps;
             assertEquals(told, c[0].substring(0, at) + c[2] + c[0].substring(at), code.doc);
             assertEquals(told, "[" + c[2] + "]", code.steps.toString());
             assertEquals(told, "sent", r.getString("outcome"));
         }
+    }
+
+    /** "\nbar();" behind a word: the keyboard sees no word at the cursor then, as if nothing had gone in, and a line break does not change that. */
+    @Test public void aTextThatBeginsWithALineBreakGoesOnceIntoAnEditorThatGivesOneWord() throws Exception {
+        for (String[] c : new String[][] {{"foo();", "6", "\nbar();\n"}, {"foo();", "0", "\n\ntwo blank\n"}, {"foo", "3", "\nbar\n"}}) {
+            int at = Integer.parseInt(c[1]);
+            Code code = word(c[0], at);
+            JSONObject r = type(new JSONObject().put("text", c[2]).put("at_cursor", true).toString());
+            String told = String.join("|", c) + r + code.steps;
+            String typed = c[0].substring(0, at) + c[2], after = c[0].substring(at);
+            // One blank line may be too much, and then it says that it does not know.
+            assertTrue(told + code.doc, code.doc.equals(typed + after) || code.doc.equals(typed + "\n" + after) && r.getString("outcome").equals("unknown"));
+            assertFalse(told, r.optBoolean("value_matches"));
+        }
+    }
+
+    /** Only blank lines before a word: nothing of them is to be seen there, and none is missing. */
+    @Test public void blankLinesGoOnceIntoAnEditorThatGivesOneWord() throws Exception {
+        for (String text : new String[] {"\n\n", " \n"}) {
+            Code code = word("foo();", 0);
+            JSONObject r = type(new JSONObject().put("text", text).put("at_cursor", true).toString());
+            assertEquals(r.toString() + code.steps, text + "foo();", code.doc);
+        }
+    }
+
+    /**
+     * CodeMirror without EditContext gives the keyboard the lines on the screen and no others. The same lines once more behind them look as
+     * if nothing had gone in.
+     */
+    @Test public void theLinesOnTheScreenOnceMoreGoInOnce() throws Exception {
+        for (boolean append : new boolean[] {false, true}) {
+            String screen = "line two\nline three\n", lines = "line one\n" + screen, old = "the first line\n" + lines;
+            kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+            web(old, true);
+            editor.text = screen;
+            editor.start = editor.end = screen.length();
+            field.text(screen);
+            Node box = field;
+            String[] doc = {old};
+            Runnable shows = () -> {
+                String[] all = doc[0].split("\n", -1);
+                editor.text = String.join("\n", java.util.Arrays.copyOfRange(all, all.length - 3, all.length));
+                editor.start = editor.end = editor.text.length();
+                box.text(editor.text);
+            };
+            editor.onStep = () -> {
+                doc[0] += editor.steps.get(editor.steps.size() - 1);
+                shows.run();
+            };
+            editor.onEnter = () -> {
+                doc[0] += "\n";
+                shows.run();
+            };
+            JSONObject r = type(new JSONObject().put("text", lines).put(append ? "append" : "at_cursor", true).toString());
+            assertEquals(append + r.toString() + editor.steps, old + lines, doc[0]);
+        }
+    }
+
+    /** All that was typed is there, but of several lines only the last word is to be seen: that is no text that the page has changed. */
+    @Test public void severalLinesInATreeThatShowsOneWordAreNotCompared() throws Exception {
+        // In the last one the word at the cursor is the same as before.
+        for (String[] c : new String[][] {{"foo();", "6", " one two\nbar baz"}, {"foo();", "6", "\nbar"}, {"let a", "4", "b\nlet "}}) {
+            for (boolean append : new boolean[] {false, true}) {
+                int at = Integer.parseInt(c[1]);
+                if (append && !c[2].startsWith(" one")) continue;
+                Code code = word(c[0], at);
+                JSONObject r = type(new JSONObject().put("text", c[2]).put(append ? "append" : "at_cursor", true).toString());
+                String told = append + String.join("|", c) + r + code.steps;
+                assertEquals(told, c[0].substring(0, at) + c[2] + c[0].substring(at), code.doc);
+                assertEquals(told, "sent", r.getString("outcome"));
+                assertTrue(told, r.has("value_matches") && r.isNull("value_matches"));
+                assertTrue(told, r.getString("hint").contains("Do not type it again"));
+            }
+        }
+        // An editor that stays empty has perhaps taken nothing.
+        Code code = word("", 0);
+        code.deaf = true;
+        JSONObject r = type(new JSONObject().put("text", "one\ntwo.").put("at_cursor", true).toString());
+        assertFalse(r.toString() + code.steps, r.isNull("value_matches") && r.optString("hint").contains("was typed"));
+    }
+
+    /** Lexical can lose the line that several lines go into: what is left of it looks like an editor that gives the last line only. */
+    @Test public void aLineThatThePageLostIsNoMatch() throws Exception {
+        kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+        rich("Hello world");
+        editor.start = editor.end = 5;
+        editor.onStep = () -> {
+            editor.text = "three world";
+            editor.start = editor.end = 5;
+            field.text(editor.text);
+        };
+        JSONObject r = type(new JSONObject().put("text", "one\ntwo\nthree").put("at_cursor", true).toString());
+        assertEquals(r.toString() + editor.steps, false, r.opt("value_matches"));
+    }
+
+    /** A page that takes no Shift+Enter: the next line would stand in one line with the one before. */
+    @Test public void aLineBreakThatDoesNothingEndsIt() throws Exception {
+        kind = InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+        web("Dear Anna", true);
+        editor.start = editor.end = 0;
+        editor.onEnter = () -> { };
+        editor.onStep = () -> {
+            if (!editor.steps.get(editor.steps.size() - 1).contains("\n")) return;
+            editor.text = "Dear Anna";
+            editor.start = editor.end = 0;
+        };
+        JSONObject r = type("{\"text\":\"one\\ntwo\\nthree\",\"at_cursor\":true}");
+        assertEquals(r.toString() + editor.steps, "oneDear Anna", editor.text);
+        assertEquals(r.toString(), "unknown", r.getString("outcome"));
     }
 
     /** phone_key select_all in such an editor: the hint of the refusal above asks for it. */

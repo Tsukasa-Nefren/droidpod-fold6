@@ -7238,7 +7238,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             requireLitWindows();
             if (look.cut) throw appSlow(sel, false);
             // Of one match (exists) only whether it is there is asked.
-            String where = max > 1 ? notSeen(root, sel, false, true, PAST_EDGE_FIND_MS) : null, part = unreadPart(look, root);
+            String where = max > 1 ? notSeen(root, sel, false, true, PAST_EDGE_FIND_MS) : null, part = unreadPart(look, root, sel);
             if (part != null) out.put("truncated", true);
             out.put("hint", where != null ? where : part);
         }
@@ -7286,17 +7286,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
             matches.put(o);
         }
         out.put("count", nodes.size());
-        if (nodes.size() > matches.length() || look.cut || look.many || look.gone || labelsCut) out.put("truncated", true);
+        if (nodes.size() > matches.length() || look.cut || look.many || look.gone || labelsCut || sel.gaveUp()) out.put("truncated", true);
         if (look.cut) out.put("app_slow", true);
         out.put("matches", matches);
         return out;
     }
 
     /** Why what a search did not find may be there all the same; null when it got to see everything. */
-    private String unreadPart(Look look, AccessibilityNodeInfo root) {
+    private String unreadPart(Look look, AccessibilityNodeInfo root, Selector sel) {
         if (look.many) return "The page holds more than one search looks at, so it may be there all the same: scroll towards it, or take a phone_screenshot.";
         if (look.gone) return "A part of the screen did not come, as when it changes while it is read: look again in a moment, or take a phone_screenshot.";
         if (look.textCut) return "Android hands over only the start of a very long text here, and it is not in that.";
+        if (sel.gaveUp()) return "text_regex was too slow for all of a very long text here, and it is not in the start of that: use a simpler one, or text.";
         try {
             return showsEmptyPage(root) ? STILL_BLANK_HINT : null;
         } catch (Ask.AppSlow e) {
@@ -10820,7 +10821,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             String value = null, last = null;
             boolean gone = false;
             // All that Android shows of a long text is right, but it does not show the end.
-            boolean endUnseen = false, arrived = false, inTree = true, keys = false;
+            boolean endUnseen = false, arrived = false, inTree = true, keys = false, tooLittle = false;
             int fields = 0, missed = 0;
             // Whether the keyboard's new text makes a difference that can be seen. Spaces do not count in that.
             boolean seen = replace != null ? !EditorText.same(replace, text) : !EditorText.blank(text);
@@ -10871,6 +10872,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
                 if (matches || endUnseen || fields > 0) break;
                 if (now() >= end) {
+                    // The textarea of an editor for code shows as little in the tree as the keyboard gets. Empty before and after, it may
+                    // have taken nothing. An editor with its parts in the tree shows all there is, and can have lost a line.
+                    if (around != null && !over && !password && target.getChildCount() == 0
+                            && !(EditorText.blank(value) && EditorText.blank(valueBefore))) {
+                        ImeEditor open = editorFor(target, previous, 0);
+                        tooLittle = endUnseen = open != null && open.arrived(around[0], around[1]) == null;
+                    }
                     if (keys || around != null || !inWeb || drawn || password || place != null || !seen || !EditorText.blank(valueBefore)
                             || !target.isFocused() || !putsBack(target, value) || showsBeside(target, text)) break;
                     keys = true;
@@ -10941,6 +10949,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (unheard && around == null && !gone && matches && !out.has("hint")) {
                 out.put("hint", "The keyboard did not reach this editor, so the text was set in it, and the page may not know of it. If the page does not"
                         + " react to the text, click into the field and repeat the call.");
+            }
+            if (tooLittle && !gone && !out.has("hint")) {
+                out.put("hint", "The text was typed, but the editor shows too little of it to compare. Do not type it again. A phone_screenshot shows what is in it now.");
             }
             // An ordinary field that was only out of view has its place by now.
             if (drawn && text.isEmpty() && endUnseen && !out.has("hint")) {
@@ -13540,7 +13551,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 return true;
             }
         }
-        return stopRe != null && (Selector.findInLong(stopRe, clip(text, LONG_ROW_TEXT)) || Selector.find(stopRe, clip(desc, ROW_DESC)));
+        return stopRe != null && (Boolean.TRUE.equals(Selector.findInLong(stopRe, clip(text, LONG_ROW_TEXT))) || Selector.find(stopRe, clip(desc, ROW_DESC)));
     }
 
     /** Whether node is ancestor itself or sits below it in the view tree. */

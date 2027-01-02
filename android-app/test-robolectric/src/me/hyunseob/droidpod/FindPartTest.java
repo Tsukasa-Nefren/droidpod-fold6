@@ -195,6 +195,18 @@ public class FindPartTest {
         isNotThere("{\"text_regex\":\"^Order \\\\d+\"}");
     }
 
+    /** An expression that is slow on every part of a long text is given up after a while. The rest of the text is not known then. */
+    @Test
+    public void theRestOfATextThatTakesTooLongIsNotDenied() throws Exception {
+        String text = "a".repeat(90_000);
+        a.app("Log", screen(view("TextView", 0, 400).text(text + "9 done")));
+        mayBeThere("{\"text_regex\":\"a+9\"}", "too slow");
+        mayBeThere("{\"class\":\"Button\",\"within\":{\"text_regex\":\"a+9\"}}", "too slow");
+        assertEquals(1, find("{\"text_regex\":\"9 done\"}").getInt("count"));
+        a.clear().app("Log", screen(view("TextView", 0, 400).text("a".repeat(900))));
+        isNotThere("{\"text_regex\":\"a+9\"}");
+    }
+
     /** Android hands over 10,000 characters of a field in a web page. What comes after them is not known. */
     @Test
     public void theRestOfATextThatAndroidCutsIsNotDenied() throws Exception {
