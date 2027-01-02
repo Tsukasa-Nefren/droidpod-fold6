@@ -25,6 +25,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
@@ -339,10 +340,17 @@ public class LockScreenTest {
         assertEquals(new RectF(160, 94, 160, 376), path);
     }
 
-    /** Keeps the callback, so that a test can let Android say yes before the lock screen is gone. */
+    /** Keeps the callback, so that a test can let Android say yes before the lock screen is gone, and counts who looks at that. */
     @Implements(KeyguardManager.class)
     public static class SlowKeyguard extends ShadowKeyguardManager {
         static KeyguardManager.KeyguardDismissCallback asked;
+        static final AtomicInteger looks = new AtomicInteger();
+
+        @Implementation
+        protected boolean isKeyguardLocked() {
+            looks.incrementAndGet();
+            return super.isKeyguardLocked();
+        }
 
         @Implementation
         protected void requestDismissKeyguard(Activity activity, KeyguardManager.KeyguardDismissCallback callback) {
@@ -350,19 +358,24 @@ public class LockScreenTest {
         }
     }
 
+    /**
+     * LockScreen is instrumented here, so the two seconds it gives Android are those of the test's clock, and that one stands
+     * still while the activity comes up. On a busy computer they used to be over by then, and the swipe was due.
+     */
     @Test
-    @Config(shadows = SlowKeyguard.class)
+    @Config(shadows = SlowKeyguard.class, instrumentedPackages = "me.hyunseob.droidpod.LockScreen")
     public void waitsForALockScreenThatGoesAfterAndroidSaidYes() throws Exception {
         openToAll(false);
         whenAsked = () -> {
             ActivityController<LockScreenActivity> c = Robolectric.buildActivity(LockScreenActivity.class).setup();
             SlowKeyguard.asked.onDismissSucceeded();
             c.pause().stop().destroy();
-            // Longer than the call takes to notice that the activity is gone.
-            try {
-                Thread.sleep(400);
-            } catch (InterruptedException e) {
-                throw new AssertionError(e);
+            // Longer than the call takes to notice that the activity is gone. It looks at the lock screen in every step.
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+            for (int ms = 0; ms < 400; ms += 50) {
+                ShadowSystemClock.advanceBy(Duration.ofMillis(50));
+                int seen = SlowKeyguard.looks.get();
+                while (SlowKeyguard.looks.get() < seen + 2 && swipes() == 0 && System.nanoTime() < end) Thread.yield();
             }
             assertEquals("swiped after a yes", 0, swipes());
             keyguard.setKeyguardLocked(false);
