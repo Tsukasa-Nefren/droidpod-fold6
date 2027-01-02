@@ -11,12 +11,13 @@ import (
 // screen and runs beside another client's work. Opening one brings an app to
 // the front, so it takes the whole-screen lease. Which of the two a button is,
 // only the phone can tell: it answers needs_screen, with nothing sent, and the
-// call is made again with the lease.
+// call is made again with the lease. When nothing was opened after all, as for a
+// notification that is gone, the lease ends with the call.
 func (a *App) handleNotificationAction(ctx context.Context, id any, args map[string]any, caller rpcCaller) map[string]any {
 	const name = "phone_notification_action"
 	action := toolActions[name].action
 	withScreen := func() map[string]any {
-		ttl := screenLeaseControlTTL
+		ttl, hold := screenLeaseControlTTL, true
 		if a.lease != nil && caller.ClientID != "" {
 			release, held, conflict, err := a.acquireScreen(ctx, caller, name, screenControl, "", false)
 			if err != nil {
@@ -26,10 +27,11 @@ func (a *App) handleNotificationAction(ctx context.Context, id any, args map[str
 				log.Printf("[MCP] tools/call %s rejected: busy (client=%s, owner=%s)", name, caller.ClientID, conflict.OwnerID)
 				return leaseBusyResult(id, true, conflict)
 			}
-			defer release(true)
+			defer func() { release(hold) }()
 			ttl = held
 		}
 		res, err := a.callPhoneRPCWithMeta(ctx, action, args, caller, ttl.Milliseconds())
+		hold = readScreenAnswer(res, err).Outcome != outcomeNotSent
 		if err != nil {
 			return errorResult(id, true, err)
 		}

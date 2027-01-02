@@ -357,7 +357,8 @@ func (c *leaseConflict) outlasts(o *leaseConflict) bool {
 // function (which must be called when the tool completes) and the idle TTL
 // that will apply on completion. A step holds the scope only until it is
 // released: it leaves no idle lease behind and renews none. So does a call
-// released with hold false, which is for one that found no such window. Any
+// released with hold false, which is for one that found no such window, or
+// that the phone refused before it did anything for the whole screen. Any
 // other call for a window ends the caller's own idle lease on the whole screen.
 func (l *screenLease) acquireScope(caller rpcCaller, tool string, use screenUse, scope string, step bool, apart map[string]bool) (func(hold bool), time.Duration, *leaseConflict) {
 	if use == screenNone || caller.ClientID == "" {

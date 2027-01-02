@@ -56,7 +56,7 @@ type OAuthClient struct {
 	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
 	CreatedAt               int64    `json:"created_at"`
 	// UpdateTold is the newer DroidPod version this client was told about
-	// last (see takeUpdateNotice).
+	// last (see settleUpdateNote).
 	UpdateTold string `json:"update_told,omitempty"`
 }
 

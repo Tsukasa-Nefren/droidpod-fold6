@@ -306,6 +306,7 @@ public class BridgeService extends Service {
         BridgeState.update(bs -> bs.accessibilityMissed =
                 seen && PhoneAccessibilityService.instance == null ? bs.accessibilityMissed + 1 : 0);
         ControlClient.syncControl(app);
+        Updater.endIfOver();
         Updater.checkIfDue(app);
     }
 
