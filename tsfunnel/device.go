@@ -51,16 +51,11 @@ func (a *App) handleDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, secret, sent := clientCredentials(r, form)
+	// Names it does not know are ignored, as on /oauth/authorize. Unlike there, what is left without phone:control is
+	// read-only, so normalizeScope must not see the raw request.
 	scope := scopeRead
-	for _, s := range strings.Fields(form.Get("scope")) {
-		switch s {
-		case scopeRead:
-		case scopeControl:
-			scope = scopeFull
-		default:
-			oauthError(w, 400, "invalid_scope", "")
-			return
-		}
+	if slices.Contains(strings.Fields(form.Get("scope")), scopeControl) {
+		scope = scopeFull
 	}
 	a.mu.Lock()
 	if a.isPaused() {

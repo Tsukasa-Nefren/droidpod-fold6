@@ -37,6 +37,7 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   notifications; the tools that tap, type, scroll, open apps or links, reply, or act on notifications are left out of its tool list
   and answer `insufficient_scope` without anything being sent to the phone. `phone:control` includes reading.
   With no explicit scope, the authorization-code flow grants both scopes. Device Flow defaults to read-only.
+  A name that DroidPod does not know counts as not being there, in both flows.
   On the consent page, you can narrow a full request to read-only (`phone:read`) before approving; a read-only
   request cannot be widened through the consent selector. Re-approving a client as read-only does not downgrade
   already-issued full tokens — revoke the client first to lower existing access.
