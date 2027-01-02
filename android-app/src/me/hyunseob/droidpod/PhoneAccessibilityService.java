@@ -6473,7 +6473,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return collectMatches(root, sel, new Look(now() + CAPTURE_BUDGET_MS));
     }
 
-    private List<Hit> collectMatches(AccessibilityNodeInfo root, Selector sel, final Look look) throws BridgeException {
+    private List<Hit> collectMatches(AccessibilityNodeInfo root, Selector sel, Look look) throws BridgeException {
+        return collectMatches(root, sel, look, h -> true);
+    }
+
+    /** @param counts what the caller takes of what sel matches, not of its within: anything else is as good as no match, so the search goes on */
+    private List<Hit> collectMatches(AccessibilityNodeInfo root, Selector sel, final Look look, Predicate<Hit> counts) throws BridgeException {
         List<AccessibilityNodeInfo> scopes = new ArrayList<>();
         List<Hit> containers = null;
         if (sel.within != null) {
@@ -6487,9 +6492,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             scopes.add(root);
         }
         look.row = false;
-        List<Hit> hits = matchInside(scopes, sel, sel.within != null, look);
+        List<Hit> hits = only(counts, matchInside(scopes, sel, sel.within != null, look));
         if (!hits.isEmpty()) return hits;
-        if (sel.within == null) return matchFolded(scopes, sel, false, look);
+        if (sel.within == null) return only(counts, matchFolded(scopes, sel, false, look));
         // A list row rarely labels itself: the label is a sibling of the
         // button inside a plain row container. When nothing matched inside
         // the nodes within named, look inside the rows that hold them.
@@ -6499,9 +6504,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo row = rowContainer(h.node);
             if (row != null && !rows.contains(row)) rows.add(row);
         }
-        if (!rows.isEmpty()) hits = matchInside(rows, sel, true, look);
-        if (hits.isEmpty()) hits = matchFolded(scopes, sel, true, look);
-        if (hits.isEmpty()) hits = matchFolded(rows, sel, true, look);
+        if (!rows.isEmpty()) hits = only(counts, matchInside(rows, sel, true, look));
+        if (hits.isEmpty()) hits = only(counts, matchFolded(scopes, sel, true, look));
+        if (hits.isEmpty()) hits = only(counts, matchFolded(rows, sel, true, look));
         if (!hits.isEmpty()) return hits;
         // Last, so that a row's label never wins over the button in its row.
         long half = halfArea(root);
@@ -6510,7 +6515,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (q != Selector.NONE) hits.add(new Hit(h.node, q));
             else noteCut(h.node, sel, half, look);
         }
+        only(counts, hits);
         return hits.size() == 1 ? hits : new ArrayList<>();
+    }
+
+    private static List<Hit> only(Predicate<Hit> counts, List<Hit> hits) {
+        hits.removeIf(counts.negate());
+        return hits;
     }
 
     /**
@@ -15497,14 +15508,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throws BridgeException {
         Scan s = new Scan();
         if (root == null) return s;
-        List<Hit> hits = collectMatches(root, sel, look);
-        if (hits == null) return s;
-        List<Hit> pool = new ArrayList<>();
-        for (Hit h : hits) {
-            if (!fieldsCount && h.node.isEditable()) continue;
-            if (exact && h.quality != Selector.EXACT) continue;
-            pool.add(h);
-        }
+        List<Hit> pool = collectMatches(root, sel, look, h -> (fieldsCount || !h.node.isEditable()) && (!exact || h.quality == Selector.EXACT));
+        if (pool == null) return s;
         List<AccessibilityNodeInfo> nodes = new ArrayList<>();
         for (Hit h : bestQuality(pool)) nodes.add(h.node);
         if (nodes.isEmpty()) return s;

@@ -420,6 +420,39 @@ public class SelectorRowsTest {
         assertEquals("Inbox | Mail - Chrome", waitNow(a, "{\"text\":\"Inbox | Mail\"}").getJSONObject("match").getString("text"));
     }
 
+    /** What a wait leaves out, such as a search box with the same words in it, hides no row that says them in all. */
+    @Test
+    public void aFieldWithTheWordsOfARowDoesNotHideIt() throws Exception {
+        String words = "Wi-Fi | Connected", web = WEB;
+        for (String other : new String[] {"field", "field with more", "label with more", "both"}) {
+            for (boolean there : new boolean[] {true, false}) {
+                A11y a = new A11y();
+                Node page = view(web, "FrameLayout", 0, 0, 320, 470);
+                if (!other.startsWith("label")) page.add(view(web, "EditText", 0, 0, 320, 40).text(other.endsWith("more") ? words + " to" : words).edit());
+                if (!other.startsWith("field")) page.add(view(web, "TextView", 0, 40, 320, 60).text(words + " devices"));
+                Node row = view(web, "LinearLayout", 0, 60, 320, 120).click().id(web + ":id/row").add(view(web, "TextView", 0, 60, 320, 90).text("Wi-Fi"),
+                        view(web, "TextView", 0, 90, 320, 120).text(there ? "Connected" : "Off"));
+                a.app("Settings", page.add(view(web, "ListView", 0, 60, 320, 400).id(web + ":id/list").add(row)));
+                // A label with more words is one that counts, unless the wait is for these words alone.
+                boolean label = !other.startsWith("field");
+                for (String keys : new String[] {"", ",\"clickable\":true", ",\"within\":{\"class\":\"FrameLayout\"}", ",\"res_id\":\"row\""}) {
+                    for (boolean exact : new boolean[] {true, false}) {
+                        for (String say : new String[] {"\"text\":\"" + words + "\"", "\"text_regex\":\"^Wi-Fi \\\\| Connected\""}) {
+                            boolean regex = say.contains("regex");
+                            // To an expression every place is an exact one.
+                            boolean counts = there || label && (!exact || regex) && (keys.isEmpty() || keys.contains("within"));
+                            String condition = "{" + say + keys + (exact ? ",\"exact\":true" : ""), told = other + there + condition;
+                            if (keys.isEmpty() && !regex) condition += ",\"editable\":false";
+                            JSONObject r = waitNow(a, condition + "}"), gone = waitNow(a, condition + ",\"gone\":true}");
+                            assertEquals(told + r, counts, r.getBoolean("matched"));
+                            assertEquals(told + gone, !counts, gone.getBoolean("matched"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @Test
     public void withinCanNameTheControlItself() throws Exception {
         A11y a = new A11y();
