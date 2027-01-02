@@ -246,15 +246,19 @@ final class EditorText {
     /** @param most how much of shown stands before the cursor: a text that begins behind it is a copy */
     private static Own added(String before, String text, String after, CharSequence shown, CharSequence was, int most) {
         String a = bare(after), all = bare(shown), ahead = bare(tail(before)), typed = ahead + bare(text);
-        List<String> rests = new ArrayList<>(List.of(a));
+        List<String> rests = new ArrayList<>(List.of(a)), ends = new ArrayList<>();
         // The tree can show more behind the text than the keyboard gets.
         String old = was == null ? "" : bare(was);
-        for (int i = old.indexOf(ahead + a); i >= 0 && i < old.length(); i = old.indexOf(ahead + a, i + 1)) rests.add(old.substring(i + ahead.length()));
+        for (int i = old.indexOf(ahead + a); i >= 0 && i < old.length(); i = old.indexOf(ahead + a, i + 1)) {
+            String r = old.substring(i + ahead.length());
+            // An empty field fits anywhere, and can have shown what belongs into it. All of that goes with the first letter.
+            (i > 0 && ahead.isEmpty() && a.isEmpty() && isClosing(r, bare(text), a) ? ends : rests).add(r);
+        }
         String end = typed.substring(Math.max(0, typed.length() - 3 * PROOF));
         Own own = Own.UNSEEN;
         for (int i = all.indexOf(end); i >= 0 && i < all.length() && i <= most; i = all.indexOf(end, i + 1)) {
             String rest = all.substring(i + end.length()), added = null;
-            if (a.length() >= PROOF && rest.startsWith(head(a))) return Own.NONE;
+            if (a.length() >= PROOF && rest.startsWith(head(a)) || i + end.length() > typed.length() && ends.contains(rest)) return Own.NONE;
             for (String r : rests) {
                 if (rest.equals(r)) return Own.NONE;
                 // Where a long text goes on, what comes at its end is not about this place. Nor is what the field shows further down.
@@ -265,7 +269,7 @@ final class EditorText {
             }
             // Right behind the text stands what stood there, whatever has changed after that, such as the number of a line.
             if ("".equals(added)) return Own.NONE;
-            if (added != null) own = isClosing(added, bare(text), a) ? Own.MARKS : Own.WORDS;
+            if (added != null) own = isClosing(added, bare(text), a) && (!ends.contains(rest) || closes(rest, bare(text))) ? Own.MARKS : Own.WORDS;
         }
         return own;
     }
@@ -276,6 +280,18 @@ final class EditorText {
         while (i < added.length() && !Character.isLetterOrDigit(added.charAt(i))) i++;
         String copy = added.substring(i);
         return copy.isEmpty() || i > 0 && (text.endsWith(copy) || (text + after).endsWith(copy)) || added.matches("</[^<>]*>");
+    }
+
+    /** Whether marks, see {@link #isClosing}, closes what text has left open. */
+    private static boolean closes(String marks, String text) {
+        if (marks.matches("</[^<>]*>")) return text.contains("<" + marks.substring(2, marks.length() - 1));
+        char c = marks.charAt(0);
+        int pair = "()[]{}<>".indexOf(c);
+        return pair < 0 ? "\"'`".indexOf(c) >= 0 && count(text, c) % 2 == 1 : pair % 2 == 1 && count(text, "()[]{}<>".charAt(pair - 1)) > count(text, c);
+    }
+
+    private static long count(String s, char c) {
+        return s.chars().filter(x -> x == c).count();
     }
 
     /** Whether a line of text that begins in text has more space in front of it in shown, which ends like all of the three. */

@@ -39,8 +39,8 @@ public class EditorAddsTest {
         String text;
         int start, end;
         boolean deafLater, deaf;
-        /** What becomes of the lines below once something is typed. */
-        String belowThen;
+        /** What shows in place of an empty text, and is none to the keyboard; and what becomes of the lines below once something is typed. */
+        String advice, belowThen;
         final List<String> typed = new ArrayList<>();
 
         public SurroundingText read(int limit) {
@@ -73,7 +73,7 @@ public class EditorAddsTest {
             show();
         }
         void show() {
-            field.text(text + below);
+            field.text(advice != null && text.isEmpty() ? advice : text + below);
         }
     }
 
@@ -248,6 +248,29 @@ public class EditorAddsTest {
                     e.instead = is;
                     JSONObject r = type(new JSONObject().put("text", c[0]));
                     assertEquals(is + r, true, r.opt("value_matches"));
+                }
+            }
+        }
+    }
+
+    /** An empty editor can show what belongs into it. That is gone with the first letter, and so is the bracket at its end. */
+    @Test public void aBracketOfThePlaceholderIsNotTheOneBehindTheText() throws Exception {
+        for (String advice : new String[] {"Write a script (optional)", "e.g. foo()", "{ \"name\": \"value\" }"}) {
+            for (String how : new String[] {"append", "at_cursor"}) {
+                String typed = advice.endsWith(")") ? "foo(" : "{", closes = advice.endsWith(")") ? ")" : "}";
+                Editor e = editor(true, "", 0);
+                e.advice = advice;
+                e.adds = closes;
+                e.show();
+                added(text(typed, how), typed + closes);
+                // Nothing is added, and what shows below the empty editor stays there.
+                for (String below : new String[] {"", "\n(none)"}) {
+                    e = editor(true, "", 0);
+                    e.below = below;
+                    if (below.isEmpty()) e.advice = advice;
+                    e.show();
+                    JSONObject r = type(text(typed, how));
+                    assertEquals(advice + how + below + r, true, r.opt("value_matches"));
                 }
             }
         }

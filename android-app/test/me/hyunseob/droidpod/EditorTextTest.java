@@ -150,6 +150,18 @@ final class EditorTextTest {
             {"a\nb", " foo(", "", "a\nb foo(\nLine 10", "a\nb\nLine 1", "NONE"},
             {"a\nb", " foo(", "", "a\nb foo(\nLine 6", "a\nb\nLine 1", "WORDS"},
             {"a(", "(", ")", "a(())", "a()", "MARKS"},
+            // An empty field that showed what belongs into it.
+            {"", "foo(", "", "foo()", "Write (optional)", "MARKS"},
+            {"", "foo(", "", "foo(", "Write (optional)", "NONE"},
+            {"", "foo(", "", "foo(", "", "NONE"},
+            {"", "<b>", "", "<b></b>", "such as <b>x</b>", "MARKS"},
+            {"", "say \"hi", "", "say \"hi\"", "Say \"something\"", "MARKS"},
+            {"", "foo", "", "foo*", "Name*", "WORDS"}, // it may have stood there all the time
+            {"", "foo()", "", "foo())", "(optional)", "WORDS"},
+            {"", "foo(", "", "foo(\n(none)", "\n(none)", "NONE"},
+            {"", "foo(", "", "foo()\n(none)", "\n(none)", "MARKS"},
+            {"", "foo(", "", "foo( Send (beta)", "Write Send (beta)", "NONE"},
+            {"", "foo(", "", "1 foo()", "1 )", "NONE"},
         };
         String line = "word ".repeat(40) + "(";
         Check.eq("MARKS", "" + EditorText.own("if (x) {", "\n" + line, "", "  " + line, "\n" + line), "the indent of the only line there is");
