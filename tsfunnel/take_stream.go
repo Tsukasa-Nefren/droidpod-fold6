@@ -140,7 +140,6 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 		w.Header().Set("Content-Type", "application/x-ndjson")
 	}
 	rc := http.NewResponseController(w)
-	defer rc.SetWriteDeadline(time.Time{})
 	m = takeMessage{Session: m.Session, stream: s}
 	path := 0
 	var previousSeq uint64
@@ -242,15 +241,19 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 					continue
 				}
 			} else {
-				_ = rc.SetWriteDeadline(time.Now().Add(5 * time.Second))
 				record, err := s.record(data)
 				if err != nil {
 					return
 				}
-				if _, err := w.Write(record); err != nil || rc.Flush() != nil {
+				sent, err := a.sendTake(w, r, owner, takeSendTimeout, func(t *takeControl) bool { return t.stream == s }, func() error {
+					if _, err := w.Write(record); err != nil {
+						return err
+					}
+					return rc.Flush()
+				})
+				if !sent || err != nil {
 					return
 				}
-				_ = rc.SetWriteDeadline(time.Time{})
 			}
 		}
 		select {

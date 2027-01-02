@@ -32,7 +32,8 @@ type takeControl struct {
 	lastFrame, lastDigest string // no pixels are retained
 	// Commands can wait for the current local capture, never for another input or a network write.
 	stream     *takeStream
-	watch      *takeWatch // The browser that sees the phone without control.
+	watch      *takeWatch             // The browser that sees the phone without control.
+	sends      map[*takeSend]struct{} // What browsers of the owner are getting right now.
 	command    sync.Mutex
 	op         sync.Mutex
 	cancel     context.CancelFunc
@@ -492,6 +493,7 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		held, code := a.signOutOwner(owner)
 		switch code {
 		case "":
+			a.take.sendsTo(owner).finish(publicConn(r))
 			a.clearOwnerCookie(w, r)
 			writeControlJSON(w, 200, map[string]bool{"ok": true, "held": held})
 		case "unauthorized":
@@ -526,6 +528,18 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusUnauthorized
 		}
 		writeControlJSON(w, status, takeError(data, code))
+		return
+	}
+	if op == "frame" {
+		sent, _ := a.sendTake(w, r, owner, takeStillTimeout, func(t *takeControl) bool { return t.viewer == msg.Session && t.owner == owner }, func() error {
+			writeControlJSON(w, 200, data)
+			return http.NewResponseController(w).Flush()
+		})
+		if !sent && a.ownerSession(r) == "" {
+			writeControlJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		} else if !sent {
+			writeControlJSON(w, http.StatusConflict, map[string]string{"error": "disconnected"})
+		}
 		return
 	}
 	writeControlJSON(w, 200, data)

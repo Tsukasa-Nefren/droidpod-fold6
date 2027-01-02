@@ -28,9 +28,10 @@ func (t *takeControl) endWatchLocked(code string) {
 }
 
 // watchState says why the owner may not watch now. Checked before each request
-// to the phone and again before its answer leaves the server, so that nothing
-// is sent after a pause, a sign-out or the start of a private turn. An ended
-// watch stays ended, whatever the phone allows by now.
+// to the phone and again once it has answered. sendTake looks a last time, right
+// before the answer leaves the server, so that nothing is sent after a pause, a
+// sign-out or the start of a private turn. An ended watch stays ended, whatever
+// the phone allows by now.
 func (a *App) watchState(owner string, s *takeWatch) string {
 	return a.withWatch(owner, func(*takeControl) string { return s.code })
 }
@@ -130,14 +131,24 @@ func (a *App) serveTakeWatch(w http.ResponseWriter, r *http.Request, owner strin
 			if err != nil {
 				return
 			}
-			_ = rc.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if _, err := w.Write(record); err != nil || rc.Flush() != nil {
+			write := func() error {
+				if _, err := w.Write(record); err != nil {
+					return err
+				}
+				return rc.Flush()
+			}
+			if last {
+				_ = rc.SetWriteDeadline(time.Now().Add(takeSendTimeout))
+				_ = write() // shows nothing of the phone
 				return
 			}
-			_ = rc.SetWriteDeadline(time.Time{})
-		}
-		if last {
-			return
+			sent, err := a.sendTake(w, r, owner, takeSendTimeout, func(t *takeControl) bool { return s.code == "" && !t.blocked() }, write)
+			if err != nil {
+				return
+			}
+			if !sent {
+				continue // the next round tells the viewer why it ends
+			}
 		}
 		select {
 		case <-r.Context().Done():

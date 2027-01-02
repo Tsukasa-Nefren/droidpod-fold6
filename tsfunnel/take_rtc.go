@@ -68,6 +68,7 @@ type takePeer struct {
 	owner, session string
 	ctx            context.Context
 	cancel         context.CancelFunc
+	out            *takeSend // until the connection is closed
 	write          sync.Mutex
 	channel        *webrtc.DataChannel
 }
@@ -111,7 +112,7 @@ func (a *App) takeSignal(ctx context.Context, op, owner string, m takeMessage) (
 			p, valid = s.peer, true
 		} else if !s.attempted {
 			lifetime, cancel := context.WithCancel(context.Background())
-			p = &takePeer{app: a, stream: s, owner: owner, session: m.Session, ctx: lifetime, cancel: cancel}
+			p = &takePeer{app: a, stream: s, owner: owner, session: m.Session, ctx: lifetime, cancel: cancel, out: t.sendingLocked(owner, nil, cancel)}
 			s.peer, s.attempted, valid = p, true, true
 		}
 		return nil
@@ -160,6 +161,12 @@ func publicMapping(endpoint string) string {
 }
 
 func (p *takePeer) answer(ctx context.Context, offer, endpoint string) string {
+	opening := false
+	defer func() {
+		if !opening {
+			p.app.take.sent(p.out)
+		}
+	}()
 	var desc sdp.SessionDescription
 	if len(offer) > 16<<10 || desc.Unmarshal([]byte(offer)) != nil || len(desc.MediaDescriptions) != 1 ||
 		desc.MediaDescriptions[0].MediaName.Media != "application" || strings.Contains(strings.ToLower(offer), "candidate:") {
@@ -189,8 +196,10 @@ func (p *takePeer) answer(ctx context.Context, offer, endpoint string) string {
 		return ""
 	}
 	opened := make(chan struct{})
+	opening = true
 	go func() {
-		defer pc.Close()
+		defer p.app.take.sent(p.out)
+		defer pc.Close() // drops what the browser has not taken yet
 		defer p.close()
 		select {
 		case <-p.ctx.Done():
