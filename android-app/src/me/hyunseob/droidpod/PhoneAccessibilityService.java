@@ -1909,8 +1909,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * screen, Android is never asked, so this swipes it up as a person would.
      */
     boolean openLockScreen() throws BridgeException {
-        if (LockScreen.dismiss(this)) return true;
-        if (!canSwipeLockScreen()) return !LockScreen.isShowing(this);
+        return openLockScreen(() -> false);
+    }
+
+    /** The same for the owner in Take Control. */
+    boolean ownerOpenLockScreen(BooleanSupplier off) throws BridgeException {
+        TakeControl.requireTurn(this);
+        return openLockScreen(off);
+    }
+
+    private boolean openLockScreen(BooleanSupplier off) throws BridgeException {
+        if (LockScreen.dismiss(this, off)) return true;
+        if (off.getAsBoolean() || !canSwipeLockScreen()) return !LockScreen.isShowing(this);
         int[] size = screenSize();
         swipe(size[0] / 2, size[1] * 4 / 5, size[0] / 2, size[1] / 5, 250, null);
         return LockScreen.waitGone(this, 1000);
@@ -1925,7 +1935,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private boolean canSwipeLockScreen() {
         refreshCache();
         try {
-            recheckScreen();
+            // What keeps agents out of apps does not keep the owner out, and the lock screen is what this is about.
+            if (TakeControl.isViewerThread()) TakeControl.requireTurn(this);
+            else recheckScreen();
         } catch (BridgeException refused) {
             return false;
         }

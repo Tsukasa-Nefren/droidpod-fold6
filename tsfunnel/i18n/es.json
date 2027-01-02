@@ -134,6 +134,11 @@
   "take_capture_consent": "Comprueba el permiso de captura de pantalla en DroidPod en el teléfono Android.",
   "take_screen_off": "La pantalla del teléfono Android está apagada. Enciéndela para continuar.",
   "take_locked": "Desbloquea el teléfono Android para continuar.",
+  "take_dark": "La pantalla del teléfono Android está apagada. Elige Activar teléfono para encenderla.",
+  "take_lock_screen": "La pantalla de bloqueo de Android no pide PIN. Elige Activar teléfono para abrirla.",
+  "take_wake": "Activar teléfono",
+  "take_waking": "Activando el teléfono…",
+  "take_wake_failed": "La pantalla sigue apagada. Este teléfono no permite que DroidPod la encienda. Enciéndela en el teléfono para continuar.",
   "take_accessibility": "Activa el servicio de accesibilidad de DroidPod en el teléfono Android.",
   "take_unavailable": "Esperando la pantalla del teléfono…",
   "take_code_locked": "Demasiados intentos. Vuelve a intentarlo más tarde.",
@@ -160,5 +165,9 @@
   "take_watch_black": "La pantalla negra está activada. La imagen volverá cuando se desactive.",
   "take_watch_ended": "Alguien ha tomado el control del teléfono.",
   "take_watch_failed": "Este navegador no puede reproducir el vídeo del teléfono.",
-  "take_ended": "Control devuelto. Puedes cerrar esta página."
+  "take_ended": "Control devuelto. Puedes cerrar esta página.",
+  "take_signout": "Cerrar sesión en este navegador",
+  "take_signed_out": "Sesión cerrada en este navegador.",
+  "take_signed_out_held": "Sesión cerrada en este navegador. Los agentes siguen sin poder usar el teléfono. Para permitírselo, vuelve a iniciar sesión y devuelve el control, o finaliza la sesión privada en DroidPod en el teléfono Android.",
+  "take_signout_failed": "No se pudo confirmar que la sesión se haya cerrado en este navegador. Inténtalo de nuevo o elige Revocar todos en DroidPod en el teléfono Android."
 }

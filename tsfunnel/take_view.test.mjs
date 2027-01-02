@@ -23,7 +23,7 @@ function binaryRecord({base64, ...record}, jpeg = base64 ? Buffer.from(base64) :
 
 async function viewer(hash = '#invitation', replies = {}, rtc) {
   const calls = [], el = {}, events = {}, timers = new Map();
-  const blobs = [], revoked = [], draws = [];
+  const blobs = [], revoked = [], draws = [], patience = [];
   for (const [, id] of read('assets/take.html').matchAll(/id="(\w+)"/g)) {
     const classes = new Set();
     el[id] = {
@@ -86,7 +86,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
         if (this.src.endsWith('slow')) await rtc.decoding;
       } },
     performance:rtc || performance, atob, btoa, AbortController, TextDecoder,
-    setTimeout(fn, delay) { if (delay < 10000) timers.set(fn, delay); return fn; },
+    setTimeout(fn, delay) { if (delay < 10000) timers.set(fn, delay); else patience.push(delay); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
   });
   await flush();
@@ -99,7 +99,7 @@ async function viewer(hash = '#invitation', replies = {}, rtc) {
   const claim = async () => { await el.claim.onclick(); await flush(); };
   const tap = () => { el.stage.onpointerdown(event(100, 300)); el.stage.onpointerup(event(100, 300)); };
   return {events, el, calls, api, tick, claim, tap, document, navigator, push, close: () => controller.close(),
-    blobs, revoked, draws, bytes: chunk => controller.enqueue(chunk)};
+    blobs, revoked, draws, patience, bytes: chunk => controller.enqueue(chunk)};
 }
 
 test('only status before explicit owner claim, no automatic claim on reconnect', async () => {
@@ -964,7 +964,7 @@ test('losing the screen closes the decoder', async () => {
 
 async function watcher(replies = {}) {
   const log = decoder();
-  const v = await viewer('', {binary: true, decoder: log.Decoder, status: {state: 'idle', video: true}, frame: {error: 'screenshot_failed'}, ...replies});
+  const v = await viewer(replies.hash || '', {binary: true, decoder: log.Decoder, status: {state: 'idle', video: true}, frame: {error: 'screenshot_failed'}, ...replies});
   const watch = async () => { v.el.watch.onclick(); await flush(); };
   return {...v, log, watch};
 }
@@ -1038,6 +1038,93 @@ test('returning control goes back to watching on the same page', async () => {
     assert.equal(el.status.textContent, 'Watching');
     assert.equal(el.takeOver.disabled, false);
     assert.equal(el.release.disabled, false);
+  }
+});
+
+test('the phone can be taken again on the page that returned it', async () => {
+  // The server refuses an invitation that was used: TestTakeInvitationAndControl.
+  const {el, calls, api, watch, claim} = await watcher({claim: {session: 'mine'}, hash: '#invitation'});
+  const requests = op => calls.filter(c => c.op === op).map(c => c.request);
+  await watch();
+  await claim();
+  await el.return.onclick();
+  await flush();
+  assert.equal(calls.at(-1).op, 'watch');
+  await el.takeOver.onclick();
+  await flush();
+  assert.deepEqual(requests('claim'), ['invitation', '']);
+  assert.equal(el.viewer.hidden, false);
+  // Stop watching asks for the state again, which an old invitation would fail too.
+  await el.return.onclick();
+  api.status = {state: 'idle', video: true};
+  await el.release.onclick();
+  await flush();
+  assert.deepEqual(requests('status'), ['invitation', '']);
+  assert.equal(el.ready.hidden, false);
+});
+
+test('a return that failed keeps the invitation, which is the way back into that turn', async () => {
+  const {el, api, calls, claim} = await viewer('#invitation', {release: {error: 'release_failed'}});
+  await claim();
+  await el.return.onclick();
+  await el.retry.onclick();
+  await claim();
+  delete api.release;
+  await el.return.onclick();
+  await claim();
+  assert.deepEqual(calls.filter(c => c.op === 'claim').map(c => c.request), ['invitation', 'invitation', '']);
+});
+
+test('a page that was hidden while the phone was returned does not ask with the old invitation', async () => {
+  const {el, events, document, api, calls, claim} = await viewer();
+  await claim();
+  let complete;
+  api.release = new Promise(r => { complete = r; });
+  const returned = el.return.onclick();
+  document.hidden = true;
+  events.visibilitychange();
+  complete({ok: true});
+  await returned;
+  document.hidden = false;
+  await el.retry.onclick();
+  assert.equal(calls.at(-1).op, 'status');
+  assert.equal(calls.at(-1).request, '');
+});
+
+test('signing out is offered to a signed-in browser only', async () => {
+  const offered = async (status, hash) => !(await viewer(hash, {status})).el.signout.hidden;
+  assert.equal(await offered({state: 'idle'}, ''), true);
+  assert.equal(await offered({state: 'idle'}, '#setup'), true);
+  assert.equal(await offered({state: 'active'}, ''), true); // Another window has control.
+  assert.equal(await offered({state: 'idle', paused: true}, ''), true);
+  assert.equal(await offered({error: 'request_expired'}), true);
+  assert.equal(await offered({error: 'unauthorized'}, ''), false);
+  assert.equal(await offered({error: 'forbidden'}, ''), false);
+  let complete;
+  assert.equal(await offered(new Promise(r => { complete = r; }), ''), false);
+  complete({state: 'idle'});
+});
+
+test('signing out says so only when the server confirmed it', async () => {
+  const labels = JSON.parse(strings);
+  for (const [answer, panel, text] of [
+    [{ok: true, held: false}, 'login', labels.take_signed_out],
+    [{ok: true, held: true}, 'login', labels.take_signed_out_held],
+    [{error: 'unauthorized'}, 'login', ''],
+    [{error: 'save_failed'}, 'retry', labels.take_signout_failed],
+    [{then: (_, reject) => reject(new TypeError('offline'))}, 'retry', labels.take_signout_failed],
+  ]) {
+    const {el, calls, api} = await viewer('', {signout: answer});
+    await el.signout.onclick();
+    assert.equal(calls.at(-1).op, 'signout');
+    assert.equal(el[panel].hidden, false);
+    assert.equal(el.notice.textContent, text);
+    assert.equal(el.signout.hidden, panel === 'login');
+    if (panel === 'login') continue;
+    // The server may have done it all the same. Asking again tells.
+    api.status = {error: 'unauthorized'};
+    await el.retry.onclick();
+    assert.equal(el.login.hidden, false);
   }
 });
 
@@ -1325,4 +1412,131 @@ test('the black screen ends the video, pictures follow in control and nothing wh
   assert.equal(watching.el.screen.hidden, false);
   assert.equal(watching.el.warning.hidden, true);
   assert.deepEqual(watching.calls.map(c => c.op), ['status', 'watch']);
+});
+
+// What the phone says while it is dark or locked. Only there can a wake help.
+const asleep = (error = 'screen_off', pin = false) => ({error, credential_required: pin});
+
+test('a phone that went dark is woken only by its button, and only where no PIN is due', async () => {
+  const {claim, push, el, calls, tick} = await viewer();
+  await claim();
+  const say = async record => { push(record); await flush(); return [!el.wake.hidden, el.warning.textContent]; };
+  assert.equal(el.wake.hidden, true);
+  assert.deepEqual(await say(asleep()), [true, JSON.parse(strings).take_dark]);
+  assert.deepEqual(await say(asleep('device_locked')), [true, JSON.parse(strings).take_lock_screen]);
+  assert.deepEqual(await say(asleep('screen_off', true)), [false, JSON.parse(strings).take_locked]);
+  assert.deepEqual(await say(asleep('device_locked', true)), [false, JSON.parse(strings).take_locked]);
+  // An answer that does not say whether a PIN is due gives no button.
+  await say(asleep());
+  assert.deepEqual(await say({error: 'screen_off'}), [false, JSON.parse(strings).take_screen_off]);
+  await say(asleep());
+  assert.equal((await say({error: 'protected_ui'}))[0], false);
+  await say(asleep());
+  assert.deepEqual(await say({...frame, seq: 0}), [false, '']);
+  await tick(2000);
+  assert.ok(!calls.some(c => c.op === 'wake'));
+});
+
+test('the button wakes the phone once, and Return waits for it', async () => {
+  let answer;
+  const {claim, push, el, calls, tap, patience} = await viewer('#invitation', {wake: new Promise(done => { answer = done; })});
+  await claim();
+  push(asleep());
+  await flush();
+  el.wake.onclick();
+  el.wake.onclick();
+  await flush();
+  assert.equal(el.wake.disabled, true);
+  assert.equal(el.status.textContent, JSON.parse(strings).take_waking);
+  assert.equal(el.release.disabled, true);
+  await el.return.onclick();
+  // The stream looked just before the phone was on.
+  push(asleep());
+  await flush();
+  assert.equal(el.warning.hidden, true);
+  // Somebody at the phone was faster. The server takes no input until the wake is over.
+  push({...frame, seq: 0});
+  await flush();
+  tap();
+  assert.ok(!calls.some(c => c.op === 'input'));
+  // No record of the stream may cut the phone's time short.
+  assert.equal(patience.at(-1), 15000);
+  answer({ok: true});
+  await flush();
+  assert.equal(patience.at(-1), 10000);
+  assert.equal(el.release.disabled, false);
+  push({...frame, seq: 0});
+  await flush();
+  assert.equal(el.wake.hidden, true);
+  assert.ok(el.screen.src);
+  const wakes = calls.filter(c => c.op === 'wake');
+  assert.deepEqual(wakes, [{op: 'wake', session: 'first'}]);
+  assert.ok(!calls.some(c => c.op === 'release'));
+});
+
+test('a wake that did not help says why', async () => {
+  const {claim, push, el, api} = await viewer();
+  const press = async answer => {
+    push(asleep());
+    await flush();
+    api.wake = answer;
+    el.wake.onclick();
+    await flush();
+  };
+  await claim();
+  await press({error: 'wake_failed'});
+  push(asleep());
+  await flush();
+  assert.equal(el.warning.textContent, JSON.parse(strings).take_wake_failed);
+  assert.equal(el.wake.hidden, false); // somebody may have turned it on and off since
+  // Once it has worked, the next time is a new one.
+  push({...frame, seq: 0});
+  await flush();
+  push(asleep());
+  await flush();
+  assert.equal(el.warning.textContent, JSON.parse(strings).take_dark);
+  // A PIN came due meanwhile: nothing from here can enter it.
+  await press(asleep('device_locked', true));
+  assert.equal(el.warning.textContent, JSON.parse(strings).take_locked);
+  assert.equal(el.wake.hidden, true);
+  await press({error: 'busy'});
+  assert.equal(el.warning.textContent, JSON.parse(strings).take_unavailable);
+  assert.equal(el.wake.hidden, false);
+  await press({error: 'disconnected'});
+  assert.equal(el.viewer.hidden, true);
+  assert.equal(el.wake.hidden, true);
+});
+
+test('a page that only watches cannot wake the phone', async () => {
+  const {push, el, calls, watch} = await watcher({claim: {session: 'mine'}});
+  await watch();
+  for (const code of ['screen_off', 'device_locked']) {
+    push(asleep(code));
+    await flush();
+    assert.equal(el.wake.hidden, true);
+  }
+  assert.equal(el.warning.textContent, JSON.parse(strings).take_locked);
+  await el.wake.onclick();
+  assert.ok(!calls.some(c => c.op === 'wake'));
+});
+
+test('a direct connection is not given up while the phone wakes', async () => {
+  let answer;
+  const {open, send, el, calls, tick, full} = await peerViewer({wake: new Promise(done => { answer = done; })});
+  await open();
+  send({path: 1, ...asleep()});
+  await flush();
+  el.wake.onclick();
+  await flush();
+  await tick(2200);
+  assert.ok(!calls.some(c => c.op === 'relay'));
+  answer({ok: true});
+  await flush();
+  send({...full, screenshot_id: 'awake'});
+  await flush();
+  assert.equal(el.wake.hidden, true);
+  assert.ok(el.screen.src);
+  // From here on the usual patience counts again.
+  await tick(2200);
+  assert.ok(calls.some(c => c.op === 'relay'));
 });

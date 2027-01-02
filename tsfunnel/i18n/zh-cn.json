@@ -134,6 +134,11 @@
   "take_capture_consent": "请在安卓手机的 DroidPod 中检查屏幕捕获权限。",
   "take_screen_off": "安卓手机屏幕已关闭。请点亮屏幕以继续。",
   "take_locked": "请解锁安卓手机以继续。",
+  "take_dark": "安卓手机屏幕已关闭。选择“唤醒手机”即可点亮。",
+  "take_lock_screen": "安卓手机的锁屏无需 PIN 码。选择“唤醒手机”即可打开。",
+  "take_wake": "唤醒手机",
+  "take_waking": "正在唤醒手机…",
+  "take_wake_failed": "屏幕仍未点亮。此手机不允许 DroidPod 点亮屏幕，请在手机上点亮后继续。",
   "take_accessibility": "请在安卓手机上开启 DroidPod 无障碍服务。",
   "take_unavailable": "正在等待手机画面…",
   "take_code_locked": "尝试次数过多。请稍后重试。",
@@ -160,5 +165,9 @@
   "take_watch_black": "黑屏模式已开启。关闭后画面会恢复。",
   "take_watch_ended": "有人接管了手机，查看已结束。",
   "take_watch_failed": "此浏览器无法播放手机视频。",
-  "take_ended": "已交还控制权。可以关闭此页面。"
+  "take_ended": "已交还控制权。可以关闭此页面。",
+  "take_signout": "在此浏览器中退出登录",
+  "take_signed_out": "已在此浏览器中退出登录。",
+  "take_signed_out_held": "已在此浏览器中退出登录。代理仍无法使用手机。如需恢复，请重新登录并交还控制权，或在安卓手机的 DroidPod 中结束私密会话。",
+  "take_signout_failed": "无法确认此浏览器是否已退出登录。请重试，或在安卓手机的 DroidPod 中选择全部撤销。"
 }

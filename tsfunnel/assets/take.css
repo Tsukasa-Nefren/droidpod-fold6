@@ -57,6 +57,7 @@ button:enabled:active { filter: brightness(1.23) }
 details { margin-top: 12px }
 summary, a { cursor: pointer; padding: 12px 0; color: #6cb6ff; font-size: 14px }
 a { display: block }
+#signout { margin-top: 24px }
 details p { margin-top: 0 }
 #code { text-align: center; font: 600 26px ui-monospace, monospace; letter-spacing: .12em; margin: 12px 0 }
 /* Fit the phone to the space Safari actually leaves us. The editor is the
@@ -93,7 +94,18 @@ details p { margin-top: 0 }
   user-select: none;
 }
 #screen { max-width: 100%; max-height: 100%; height: auto; pointer-events: none }
-#warning { position: absolute; max-width: min(90%, 420px); pointer-events: none }
+#overlay {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  max-width: min(90%, 420px);
+  max-height: 92%;
+  overflow: auto;
+  pointer-events: none;
+}
+#warning { margin: 0 }
+#wake { width: auto; min-width: 9em; pointer-events: auto }
 #tools {
   display: flex;
   flex-direction: column;

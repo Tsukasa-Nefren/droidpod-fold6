@@ -101,7 +101,17 @@ const releaseBudget = 3 * time.Second
 // another client can start at once. The phone has to agree: an input goes on
 // there when its client hangs up, and the next client must not meet it. When
 // the phone does not answer, the lease ends by itself as before.
+//
+// An agent that is done needs its owner no more either, so an invitation that
+// nobody has used goes first, whatever becomes of the screen.
 func (a *App) handleRelease(ctx context.Context, id any, caller rpcCaller) map[string]any {
+	withdrawn := a.withdrawTake(caller)
+	answer := func(m map[string]any, failed bool) map[string]any {
+		if withdrawn {
+			m["invitation_withdrawn"] = true
+		}
+		return textResult(id, marshalResult(m), failed)
+	}
 	notReleased := func(reason string) map[string]any {
 		m := map[string]any{"released": false, "reason": reason}
 		if reason == releaseInFlight {
@@ -111,7 +121,7 @@ func (a *App) handleRelease(ctx context.Context, id any, caller rpcCaller) map[s
 				m["busy_scope"], m["hint"] = scopeLabel(scope), formerLockHint
 			}
 		}
-		return textResult(id, marshalResult(m), false)
+		return answer(m, false)
 	}
 	if a.lease == nil {
 		return notReleased(releaseNotHeld)
@@ -123,24 +133,27 @@ func (a *App) handleRelease(ctx context.Context, id any, caller rpcCaller) map[s
 	if a.lease.sharesLogin(caller) {
 		// The phone knows one client only: it would take the screen from the other agent too.
 		if finish(true) {
-			return textResult(id, marshalResult(map[string]any{"released": true}), false)
+			return answer(map[string]any{"released": true}, false)
 		}
 		return notReleased(releaseInFlight)
 	}
 	res, err := a.releaseOnPhone(ctx, caller)
 	if err != nil {
 		finish(false)
-		return errorResult(id, false, err)
+		return answer(errorFields(false, err), true)
 	}
-	var answer struct {
+	var said struct {
 		Released  bool   `json:"released"`
 		ErrorCode string `json:"error_code"`
 	}
-	_ = json.Unmarshal(res, &answer)
-	if finish(answer.Released) {
-		return textResult(id, marshalResult(map[string]any{"released": true}), false)
+	_ = json.Unmarshal(res, &said)
+	if finish(said.Released) {
+		return answer(map[string]any{"released": true}, false)
 	}
-	if !answer.Released && answer.ErrorCode != "busy" {
+	if !said.Released && said.ErrorCode != "busy" {
+		if withdrawn {
+			res = injectField(res, "invitation_withdrawn", true)
+		}
 		text, isError := renderToolResult(res)
 		return textResult(id, text, isError)
 	}

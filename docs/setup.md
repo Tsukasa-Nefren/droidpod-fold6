@@ -148,12 +148,19 @@ Once everything works, consider starring [DroidPod on GitHub](https://github.com
 Use a personal browser on a separate device. Public Funnel works from Safari
 without installing an app on the iPhone. Tailnet Only requires a route to
 the tailnet. Android 9 and 10 also need local screen capture permission.
-The phone must be unlocked. Once you take control, your signed-in browser
+Taking control turns a dark display on and opens a lock screen that asks for
+nothing: one set to Swipe, or one that Extend Unlock holds open. If the phone
+wants a PIN, pattern or password, it stays dark and locked until someone
+unlocks it there. Once you take control, your signed-in browser
 can see and operate DroidPod itself, including the pairing code and security
 settings, as well as apps and notifications protected from agents. Use only
 a browser you trust. Android still hides secure windows, including the
-DroidPod window on Android 11 and 12. Take Control cannot dismiss a lock
-screen or approve screen capture permission for you.
+DroidPod window on Android 11 and 12. Take Control cannot enter a PIN or
+approve screen capture permission for you.
+
+If the display goes off or locks while you are in control, the page shows
+**Wake phone** where that can help. Until the return after five minutes (step 5)
+nothing wakes the phone by itself then, and a page that only watches never does.
 
 Taking and returning control leave the phone's AMOLED black screen in place.
 On Android 13 the viewer waits until someone double-taps the phone to exit
@@ -192,15 +199,23 @@ Android allows. For a moving picture, turn on
    something else is copied, but an agent can still paste it on the screen.
    Content left in an app may still be readable later.
 5. The phone starts a five-minute timer when you take control or reconnect.
-   Successful phone input resets it. Watching the screen or closing the tab
-   does not. DroidPod may wake an unlocked display. It presses Home once
-   and waits up to 10 seconds for the launcher. If the phone is locked, Home
-   cannot be verified or the timer is 30 seconds late, agents stay blocked.
+   Successful phone input and **Wake phone** reset it. Watching the screen or
+   closing the tab does not. When the time is up, DroidPod may wake an unlocked
+   display, but opens no lock screen. It presses Home once and waits up to 10
+   seconds for the launcher. If the phone is locked, Home cannot be verified or
+   the timer is 30 seconds late, agents stay blocked.
    Pause, revocation and restart cancel the timer.
    Reopen `/take` and reconnect explicitly. If a previous connection
    is still active, wait 15 seconds. You can also end the session in the
    DroidPod app. **Revoke All** invalidates all owner sessions and removes
    passkey registrations on the phone. Use the pairing code for recovery.
+6. On a computer that is not yours, choose **Sign out of this browser** on
+   `/take` when you are done. Other browsers, passkeys and agents stay as they
+   are. Return control first. Signing out while in control ends it and gives the
+   phone to nobody: agents stay blocked, also after five minutes, until you sign
+   in again and return it or end the session in the DroidPod app. If the page
+   cannot confirm the sign-out, this browser may still be signed in. Try again or
+   use **Revoke All**.
 
 In Public Funnel mode the browser and phone try a direct WebRTC connection
 after the first screen arrives. They use Cloudflare STUN to learn their

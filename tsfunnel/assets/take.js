@@ -1,10 +1,17 @@
 const $ = id => document.getElementById(id);
 const labels = JSON.parse(document.body.dataset.labels);
 const setupOnly = location.hash === '#setup';
-const request = setupOnly ? '' : location.hash.slice(1);
+let request = setupOnly ? '' : location.hash.slice(1); // The agent's invitation. It opens the phone once.
 let live = null;
 let visibilityEpoch = 0;
 let canWatch = false; // What the phone said last.
+let signedIn = false;
+const wakeTimeout = 15000; // Longer than the phone gets to wake.
+
+// credential says whether only a PIN at the phone helps with a dark or locked screen.
+function refusal(body) {
+  return Object.assign(new Error(body.error || 'failed'), {credential: body.credential_required});
+}
 
 async function post(path, data, keepalive = false) {
   const controller = new AbortController();
@@ -16,7 +23,7 @@ async function post(path, data, keepalive = false) {
       signal: controller.signal, redirect: 'error', keepalive,
     });
     const body = await res.json();
-    if (!res.ok || body.error) throw new Error(body.error || 'failed');
+    if (!res.ok || body.error) throw refusal(body);
     return body;
   } finally {
     clearTimeout(timeout);
@@ -33,6 +40,8 @@ function gate(panel, message, error = false) {
   $('viewer').hidden = true;
   $('gate').hidden = false;
   for (const id of ['login', 'ready', 'retry', 'direct']) $(id).hidden = id !== panel;
+  if (panel === 'login') signedIn = false;
+  $('signout').hidden = !panel || !signedIn;
   notice(message, error);
 }
 
@@ -51,6 +60,7 @@ async function status(problem = '') {
   gate('', labels.take_connecting);
   try {
     const info = await post('api/status', {request, ...(playsVideo && {video:true})});
+    signedIn = true;
     if (info.paused) throw new Error('server_paused');
     if (info.state === 'active') throw new Error('busy');
     const reconnect = info.state === 'disconnected';
@@ -71,7 +81,20 @@ async function status(problem = '') {
       $('register').classList.add('primary');
     }
   } catch (err) {
+    if (err.message === 'request_expired') signedIn = true; // The server looks at the sign-in first.
     gateError(err);
+  }
+}
+
+// Only what the server confirmed counts. A lost answer may mean either.
+async function signOut() {
+  gate('', labels.take_connecting);
+  try {
+    const {held} = await post('api/signout', {});
+    gate('login', held ? labels.take_signed_out_held : labels.take_signed_out, held);
+  } catch (err) {
+    if (err.message === 'unauthorized') return gateError(err);
+    gate('retry', labels.take_signout_failed, true);
   }
 }
 
@@ -186,6 +209,7 @@ function stop(v) {
   v.controller.abort();
   closePeer(v);
   clearTimeout(v.timer);
+  offerWake(false);
   if ($('confirm').open) $('confirm').close();
   clearScreen(v);
   setEditor(false);
@@ -332,6 +356,7 @@ function disconnect(v, message) {
 // Between watching and control the page stays where it is, without a picture.
 function switching(v) {
   if (v.watch) stop(v);
+  offerWake(false);
   $('takeOver').disabled = $('release').disabled = true;
   $('status').textContent = labels.take_connecting;
 }
@@ -389,7 +414,7 @@ function stopWatching() {
 
 async function release() {
   const v = live;
-  if (!v || v.sending) return;
+  if (!v || v.sending || v.waking) return;
   v.ending = true;
   v.sending = 1;
   clearTimeout(v.timer);
@@ -403,9 +428,12 @@ async function release() {
   else gate('', labels.take_connecting);
   try {
     await post('api/release', {session: v.session});
+    // The phone is back, so the invitation is used up, also for a page that
+    // was hidden meanwhile. Until then it is the way back into this turn.
+    request = '';
+    history.replaceState(null, '', '/take');
     if (live !== v) return;
     stop(v);
-    history.replaceState(null, '', '/take');
     if (watching) return watch();
     gate('direct', labels.take_ended);
   } catch {
@@ -416,20 +444,64 @@ async function release() {
   }
 }
 
+function offerWake(show) {
+  $('wake').hidden = !show;
+  $('wake').disabled = !!live?.waking;
+}
+
+// Only the viewer in control can turn the display on, and have the phone open
+// a lock screen that asks for nothing. A PIN is entered on the phone alone.
+async function wake() {
+  const v = live;
+  if (!v || v.watch || v.ending || v.sending || v.waking || v.frame) return;
+  v.waking = true;
+  v.stayedDark = false;
+  offerWake(true);
+  controls();
+  warn('');
+  $('status').textContent = labels.take_waking;
+  const patience = () => { watchdog(v); if (v.peer?.open) v.peer.expectFrame(); };
+  // No frame comes before the phone is done, which can take seconds.
+  patience();
+  let problem;
+  try {
+    await post('api/wake', {session: v.session});
+  } catch (err) {
+    problem = err;
+  }
+  v.waking = false;
+  if (live !== v || v.ending) return;
+  patience();
+  // The stream looks again at once. What it says next puts the button away or offers it again.
+  offerWake(!v.frame);
+  if (problem?.message === 'wake_failed') {
+    v.stayedDark = true;
+    warn(labels.take_wake_failed);
+  } else if (problem && !v.frame) {
+    if (['busy', 'bridge_interrupted', 'internal_error'].includes(problem.message)) warn(labels.take_unavailable);
+    else failure(v, problem, false);
+  }
+  if (!v.frame && live === v) $('status').textContent = labels.take_connecting;
+  controls();
+}
+
 function warn(text) {
   $('warning').textContent = text;
   $('warning').hidden = !text;
 }
 
 function controls() {
-  const ready = live && live.frame && !live.sending && !live.tapOnly;
+  const ready = live && live.frame && !live.sending && !live.waking && !live.tapOnly;
   document.querySelectorAll('[data-action], #keyboard, #zoom, #send').forEach(b => b.disabled = !ready);
-  $('release').disabled = !!live?.sending;
-  $('return').disabled = !!live?.sending;
+  $('release').disabled = $('return').disabled = !!(live?.sending || live?.waking);
 }
 
 function failure(v, err, input, checkingLock = false) {
   if (live !== v) return;
+  const asleep = err.message === 'screen_off' || err.message === 'device_locked';
+  const wakes = asleep && !v.watch && !checkingLock && err.credential === false;
+  if (!input) offerWake(wakes);
+  if (err.message !== 'screen_off') v.stayedDark = false;
   if (!input && err.message === 'stale_screenshot') {
     // A window switch discarded this capture. Keep only the last displayed
     // image briefly, with no usable geometry, patch base or pending decodes.
@@ -466,8 +538,9 @@ function failure(v, err, input, checkingLock = false) {
         protected_ui: labels.take_capture_consent,
         screenshot_consent: v.watch ? labels.take_watch_off : labels.take_capture_consent,
         black_screen: labels.take_watch_black,
-        screen_off: labels.take_screen_off,
-        device_locked: labels.take_locked,
+        screen_off: v.stayedDark ? labels.take_wake_failed : wakes ? labels.take_dark :
+          err.credential && !v.watch ? labels.take_locked : labels.take_screen_off,
+        device_locked: wakes ? labels.take_lock_screen : labels.take_locked,
         accessibility_disabled: labels.take_accessibility,
       })[err.message] || labels.take_unavailable);
       return;
@@ -565,9 +638,9 @@ async function connectPeer(v) {
     if (v.binary) channel.binaryType = 'arraybuffer';
     const active = () => live === v && !v.ending && v.peer === p;
     const fallback = () => relay(v, p);
-    const expectFrame = () => {
+    const expectFrame = p.expectFrame = () => {
       clearTimeout(p.timer);
-      p.timer = setTimeout(fallback, 2200);
+      p.timer = setTimeout(fallback, v.waking ? wakeTimeout : 2200);
     };
     const parse = (v.binary ? binaryRecords : records)(record => {
       if (!active()) return;
@@ -638,7 +711,7 @@ function peerInput(p, message) {
 
 function watchdog(v) {
   clearTimeout(v.timer);
-  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), 10000);
+  v.timer = setTimeout(() => disconnect(v, v.sending ? labels.take_unknown : labels.take_offline), v.waking ? wakeTimeout : 10000);
 }
 
 // Only a browser receiving current frames can renew the viewer. Acks
@@ -667,10 +740,11 @@ function receive(v, frame) {
       if (!v.ending) disconnect(v, labels.take_check);
     }).finally(() => { v.beating = false; });
   }
+  if (v.waking && (frame.error === 'screen_off' || frame.error === 'device_locked')) return; // Said before it wakes.
   if (frame.error) {
     const transient = frame.error === 'screenshot_failed';
     const code = transient && frame.switching ? 'stale_screenshot' : frame.error;
-    failure(v, new Error(code), false, transient && frame.checking_lock);
+    failure(v, Object.assign(refusal(frame), {message: code}), false, transient && frame.checking_lock);
     controls();
     return;
   }
@@ -801,6 +875,7 @@ function present(v, frame) {
   if (frame.seq < v.seq) return;
   clearTimeout(v.transition);
   v.transition = null;
+  v.stayedDark = false;
   if (v.dirty) {
     const screen = $('screen');
     if (screen.width !== w || screen.height !== h) {
@@ -837,6 +912,7 @@ function present(v, frame) {
   v.tapOnly = false;
   $('status').textContent = v.watch ? labels.take_watching : labels.take_live;
   warn('');
+  offerWake(false);
   controls();
 }
 
@@ -847,7 +923,7 @@ const refused = ['stale_screenshot', 'no_focused_field', 'node_disabled', 'not_e
 
 async function input(action, screenshot_id = live?.frame) {
   const v = live;
-  if (!v || !v.frame || !screenshot_id || v.ending || document.hidden) return;
+  if (!v || !v.frame || !screenshot_id || v.ending || v.waking || document.hidden) return;
   const tap = action.action === 'tap';
   if (v.tapOnly && !tap) return;
   if (v.sending && (!tap || !v.tapping || v.sending >= 4)) {
@@ -976,10 +1052,12 @@ $('signin').onclick = () => authenticate('login');
 $('register').onclick = () => authenticate('register');
 $('pair').onsubmit = e => { e.preventDefault(); authenticate('pair'); };
 $('retry').onclick = () => status();
+$('signout').onclick = signOut;
 $('claim').onclick = $('takeOver').onclick = claim;
 $('watch').onclick = watch;
 $('release').onclick = () => live?.watch ? stopWatching() : $('confirm').showModal();
 $('return').onclick = release;
+$('wake').onclick = wake;
 $('cancel').onclick = () => $('confirm').close();
 $('zoom').onclick = () => transform(zoom >= 3 ? 1 : Math.floor(zoom) + 1, 0, 0);
 $('keyboard').onclick = () => setEditor($('editor').hidden);

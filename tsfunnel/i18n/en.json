@@ -134,6 +134,11 @@
   "take_capture_consent": "Check screen capture permission in DroidPod on the Android phone.",
   "take_screen_off": "The Android screen is off. Turn it on to continue.",
   "take_locked": "Unlock the Android phone to continue.",
+  "take_dark": "The Android screen is off. Choose Wake phone to turn it on.",
+  "take_lock_screen": "The Android lock screen asks for no PIN. Choose Wake phone to open it.",
+  "take_wake": "Wake phone",
+  "take_waking": "Waking the phone…",
+  "take_wake_failed": "The screen stayed off. This phone does not let DroidPod turn it on. Turn it on at the phone to continue.",
   "take_accessibility": "Enable the DroidPod accessibility service on the Android phone.",
   "take_unavailable": "Waiting for the phone screen…",
   "take_code_locked": "Too many attempts. Try again later.",
@@ -160,5 +165,9 @@
   "take_watch_black": "Black screen mode is on. The screen will return when it is off.",
   "take_watch_ended": "Someone took control of the phone.",
   "take_watch_failed": "This browser can’t play the phone’s video.",
-  "take_ended": "Control returned. You can close this page."
+  "take_ended": "Control returned. You can close this page.",
+  "take_signout": "Sign out of this browser",
+  "take_signed_out": "Signed out of this browser.",
+  "take_signed_out_held": "Signed out of this browser. Agents still can’t use the phone. To let them, sign in again and return control, or end the private session in DroidPod on the Android phone.",
+  "take_signout_failed": "Couldn’t confirm that this browser is signed out. Try again, or choose Revoke All in DroidPod on the Android phone."
 }

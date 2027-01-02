@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -35,20 +36,24 @@ type takeControl struct {
 	command    sync.Mutex
 	op         sync.Mutex
 	cancel     context.CancelFunc
+	acting     string // The owner whose request cancel ends.
 	generation uint64
 }
 
 type takeDeniedKey struct{}
 
 type takeRequest struct {
-	client rpcCaller
-	expiry time.Time
+	client  rpcCaller
+	session string // of the agent that asked: one login can serve several
+	expiry  time.Time
 }
 
 const (
 	takeRequestTTL = 10 * time.Minute
 	takeHeartbeat  = 15 * time.Second
 	takeIdleLimit  = 5 * time.Minute
+	// The agents of one login must not use up the room of all the others.
+	maxTakeRequests, maxTakeRequestsPerLogin = 64, 16
 	// takeAnswerRoom is what a claim keeps of its time for the phone's answer.
 	takeAnswerRoom = 500 * time.Millisecond
 	// How long until a failed claim that could not be undone is undone again:
@@ -102,6 +107,7 @@ func (t *takeControl) leave() {
 // does not cancel it. A stopped timer may already be waiting on an input.
 type takeIdle struct {
 	timer      *time.Timer
+	owner      string
 	session    string // Android takes the return from this viewer only
 	validUntil int64
 	// A failed reconnect can leave Android with another viewer. Until it knows
@@ -120,7 +126,7 @@ func (a *App) armIdleLocked() {
 	t := &a.take
 	t.cancelIdleLocked()
 	owner := t.owner
-	idle := &takeIdle{session: t.viewer, validUntil: time.Now().Add(takeIdleLimit + 30*time.Second).UnixMilli()}
+	idle := &takeIdle{owner: owner, session: t.viewer, validUntil: time.Now().Add(takeIdleLimit + 30*time.Second).UnixMilli()}
 	msg := takeMessage{Session: idle.session, idle: idle}
 	t.idle = idle
 	idle.timer = time.AfterFunc(takeIdleLimit, func() {
@@ -143,7 +149,7 @@ func (t *takeControl) freezeLocked() {
 	t.generation++
 	if t.cancel != nil {
 		t.cancel()
-		t.cancel = nil
+		t.cancel, t.acting = nil, ""
 	}
 }
 
@@ -200,17 +206,42 @@ func (a *App) requestTake(id any, caller rpcCaller) map[string]any {
 	if t.pending == nil {
 		t.pending = make(map[string]takeRequest)
 	}
+	login := 0
 	for key, p := range t.pending {
-		if !now.Before(p.expiry) || p.client.ClientID == caller.ClientID {
+		// A new link replaces the one before it only for the session that
+		// asked for both. Any other may belong to an agent that waits.
+		if !now.Before(p.expiry) || p.client.ClientID == caller.ClientID && p.session == caller.Session {
 			delete(t.pending, key)
+		} else if p.client.ClientID == caller.ClientID {
+			login++
 		}
 	}
-	if len(t.pending) >= 64 {
+	if len(t.pending) >= maxTakeRequests || login >= maxTakeRequestsPerLogin {
 		return errorResult(id, true, &phoneError{outcomeNotSent, "busy", "Too many pending owner requests."})
 	}
 	key := randomB64(24)
-	t.pending[key] = takeRequest{rpcCaller{ClientID: caller.ClientID, ClientName: caller.displayName()}, now.Add(takeRequestTTL)}
-	return textResult(id, marshalResult(map[string]any{"outcome": outcomeSent, "state": "pending", "url": a.publicBase + "/take#" + key, "expires_in": int(takeRequestTTL.Seconds()), "message": "Share the link with the owner. Wait for explicit return and read the screen again."}), false)
+	t.pending[key] = takeRequest{rpcCaller{ClientID: caller.ClientID, ClientName: caller.displayName()}, caller.Session, now.Add(takeRequestTTL)}
+	return textResult(id, marshalResult(map[string]any{"outcome": outcomeSent, "state": "pending", "url": a.publicBase + "/take#" + key, "expires_in": int(takeRequestTTL.Seconds()), "message": "Share the link with the owner. Wait for explicit return and read the screen again. Do not call phone_release meanwhile: it withdraws the link."}), false)
+}
+
+// withdrawTake takes back what caller asked the owner for in this session, as
+// long as nobody has used it: from then on it is the way back into the owner's
+// turn. A link of another session can be another agent's, and runs out.
+func (a *App) withdrawTake(caller rpcCaller) bool {
+	t := &a.take
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if caller.ClientID == "" || t.blocked() {
+		return false
+	}
+	withdrawn, now := false, a.now()
+	for key, p := range t.pending {
+		if p.client.ClientID == caller.ClientID && p.session == caller.Session && now.Before(p.expiry) {
+			delete(t.pending, key)
+			withdrawn = true
+		}
+	}
+	return withdrawn
 }
 
 func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
@@ -228,6 +259,7 @@ func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
 // from the browser. The only target in this release is the physical phone.
 type takeMessage struct {
 	idle         *takeIdle   // only set by the timer, never decoded from a request
+	undo         bool        // a claim that only makes up for one that failed: nobody looks
 	Binary       bool        `json:"binary,omitempty"`
 	Video        bool        `json:"video,omitempty"`
 	videoAfter   uint64      // The last delivery of the private stream, 0 for none.
@@ -373,7 +405,7 @@ func (a *App) undoneClaim(ctx context.Context, told string, idle *takeIdle) bool
 		defer cancel()
 		op, m := "release", takeMessage{}
 		if idle != nil {
-			op, m.Session = "claim", idle.session
+			op, m.Session, m.undo = "claim", idle.session, true
 		}
 		if _, failed := a.takeRPC(ctx, op, m); failed != "" {
 			return false
@@ -440,6 +472,19 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := r.URL.Path[len("/take/api/"):]
+	if op == "signout" {
+		held, code := a.signOutOwner(owner)
+		switch code {
+		case "":
+			a.clearOwnerCookie(w, r)
+			writeControlJSON(w, 200, map[string]bool{"ok": true, "held": held})
+		case "unauthorized":
+			writeControlJSON(w, 401, map[string]string{"error": code})
+		default:
+			writeControlJSON(w, 500, map[string]string{"error": code})
+		}
+		return
+	}
 	if op == "stream" {
 		a.serveTakeStream(w, r, owner, msg)
 		return
@@ -464,10 +509,39 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		if code == "unauthorized" {
 			status = http.StatusUnauthorized
 		}
-		writeControlJSON(w, status, map[string]string{"error": code})
+		writeControlJSON(w, status, takeError(data, code))
 		return
 	}
 	writeControlJSON(w, 200, data)
+}
+
+// signOutOwner ends one browser's sign-in, and with it all that the browser has
+// of the phone: its control, its watch and the return that its timer would
+// make. Agents get nothing by it. If they were kept out they still are, and
+// held says that nobody but the owner ends that now.
+func (a *App) signOutOwner(owner string) (held bool, code string) {
+	// As with Revoke All, no change that the session asked for comes after this.
+	a.ownerGate.Lock()
+	defer a.ownerGate.Unlock()
+	if err := a.endOwnerSessions(owner); errors.Is(err, errOwnerSignedOut) {
+		return false, "unauthorized"
+	} else if err != nil {
+		return false, "save_failed"
+	}
+	t := &a.take
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.watch != nil && t.watch.owner == owner {
+		t.endWatchLocked("unauthorized")
+	}
+	if t.idle != nil && t.idle.owner == owner {
+		t.cancelIdleLocked()
+	}
+	if t.owner == owner || t.acting == owner {
+		t.freezeLocked()
+	}
+	// A turn that another browser is ending, or a claim that is being undone, opens the phone yet.
+	return t.blocked() && t.idle == nil && !t.orphan && t.cancel == nil, ""
 }
 
 // leaveViewer ends the viewer whose owner gives the phone back, its stream and
@@ -507,7 +581,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	)
 	switch op {
 	case "status", "disconnect", "heartbeat":
-	case "input", "release":
+	case "input", "wake", "release":
 		if m.idle != nil {
 			t.command.Lock()
 		} else if !t.command.TryLock() {
@@ -585,7 +659,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				drain = t.drained
 			}
 			m.Session = randomB64(32)
-		case "disconnect", "frame", "input", "release", "heartbeat":
+		case "disconnect", "frame", "input", "wake", "release", "heartbeat":
 			if m.idle != nil {
 				if m.idle != t.idle {
 					code = "disconnected"
@@ -632,7 +706,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			code = "invalid_args"
 			return nil
 		}
-		t.cancel = cancel
+		t.cancel, t.acting = cancel, owner
 		generation = t.generation
 		return nil
 	})
@@ -645,6 +719,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	if code != "" || answer != nil {
 		return answer, code
 	}
+	defer func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.cancel, t.acting = nil, "" // op is held, so they are still this one's
+	}()
 
 	if op == "claim" {
 		a.cancelRunsWithCause("", errOwnerTook)
@@ -692,9 +771,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			code = "disconnected"
 			return nil
 		}
-		if op == "input" || op == "frame" && code != "" {
+		if op == "input" || op == "wake" || op == "frame" && code != "" {
 			t.lastFrame, t.lastDigest = "", ""
-			if op == "input" && t.stream != nil {
+			if op != "frame" && t.stream != nil {
 				select {
 				case t.stream.wake <- struct{}{}:
 				default:
@@ -702,6 +781,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			}
 		}
 		if code != "" {
+			if data != nil && data.credential != nil {
+				answer = takeLocked(*data.credential)
+			}
 			return nil
 		}
 		switch op {
@@ -714,7 +796,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		case "release":
 			code = a.finishTakeLocked()
 			answer = map[string]bool{"ok": code == ""}
-		case "input":
+		case "input", "wake":
 			a.armIdleLocked()
 			answer = map[string]bool{"ok": true}
 		case "frame":
@@ -758,7 +840,22 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	return answer, code
 }
 
+// takeLocked comes with screen_off and device_locked: whether only the owner
+// can open the phone, with a PIN, so that waking it from here is no use.
+type takeLocked bool
+
+// takeError is what the viewer gets for code. data is what came with it.
+func takeError(data any, code string) map[string]any {
+	m := map[string]any{"error": code}
+	if locked, ok := data.(takeLocked); ok {
+		m["credential_required"] = bool(locked)
+	}
+	return m
+}
+
 type takeFrame struct {
+	credential *bool // never sent: see takeLocked
+
 	Route        string `json:"route,omitempty"`
 	Path         int    `json:"path,omitempty"`
 	PatchX       int    `json:"patch_x,omitempty"`
@@ -824,6 +921,11 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 	switch op {
 	case "claim":
 		action = "take_begin"
+		if m.undo {
+			args["keep_dark"] = true
+		}
+	case "wake":
+		action = "take_wake"
 	case "release":
 		action = "take_end"
 		if m.idle != nil {
@@ -872,10 +974,10 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 
 func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string]any, m takeMessage) (*takeFrame, string) {
 	var budgetMs int64 // the usual one
-	if until, ok := ctx.Deadline(); ok && (op == "claim" || m.idle != nil) {
-		// Android waits for an agent's call that still runs there, or for the
-		// launcher. It must not hand over the phone once nobody here waits for
-		// that any more.
+	if until, ok := ctx.Deadline(); ok && (op == "claim" || op == "wake" || m.idle != nil) {
+		// Android waits for an agent's call that still runs there, for the
+		// lock screen or for the launcher. It must not hand over the phone
+		// once nobody here waits for that any more.
 		budgetMs = max(1, (time.Until(until) - takeAnswerRoom).Milliseconds())
 	}
 	raw, err := a.callPhoneRPCBudget(ctx, action, args, rpcCaller{}, 0, budgetMs)
@@ -892,6 +994,7 @@ func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string
 		OK      bool   `json:"ok"`
 		Outcome string `json:"outcome"`
 		Code    string `json:"error_code"`
+		Locked  *bool  `json:"credential_required"`
 		takeFrame
 	}
 	if json.Unmarshal(raw, &result) != nil {
@@ -901,6 +1004,9 @@ func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string
 		return nil, "unknown"
 	}
 	if result.Code != "" {
+		if result.Locked != nil {
+			return &takeFrame{credential: result.Locked}, result.Code
+		}
 		return nil, result.Code
 	}
 	switch op {
