@@ -228,6 +228,8 @@ func (a *App) checkWindow(ctx context.Context, caller rpcCaller, scope string) e
 	_, err := a.sameWindows(ctx, caller, scope, nil, time.Time{})
 	if revokedContext(ctx) {
 		return &phoneError{outcomeNotSent, "revoked", errAccessRevoked.Error()}
+	} else if takenContext(ctx) {
+		return &phoneError{outcomeNotSent, "owner_control", errOwnerTook.Error()}
 	} else if ctx.Err() != nil {
 		return &phoneError{outcomeNotSent, "request_cancelled", "the request was cancelled"}
 	}

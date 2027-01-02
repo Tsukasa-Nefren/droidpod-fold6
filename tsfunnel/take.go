@@ -608,7 +608,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	}
 
 	if op == "claim" {
-		a.cancelRuns("")
+		a.cancelRunsWithCause("", errOwnerTook)
 		if drain != nil {
 			select {
 			case <-drain:

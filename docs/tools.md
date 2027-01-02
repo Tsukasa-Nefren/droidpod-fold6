@@ -239,7 +239,7 @@ what came up instead.
 A client that uses the screen keeps it for 30 seconds after its last call (10 seconds if it only read the
 screen), so that it can think between steps. Until then another client's screen tools answer `busy` with
 `retry_after_ms`, which starts again with each call of the first. A `phone_notification_action` that opens nothing, for
-example because the notification is gone, does not count as such a call. Notifications, `phone_status` and `phone_list_apps`
+example because the notification is gone, does not count as such a call, not in a script either. Notifications, `phone_status` and `phone_list_apps`
 stay available to everyone. A script holds the screen only from its first step that needs it (see [Scripts](#scripts)).
 A client that names a `window` keeps only that window, and gives up the whole screen if it held it from an earlier
 call; `busy_scope` then says which one, and a call that names another window works at once. A call that needs the

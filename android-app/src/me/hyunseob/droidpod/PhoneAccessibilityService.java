@@ -6933,6 +6933,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         if (!goesOn(scrollers.get(area), dir)) continue; // nothing more comes from there
                         return new Past(n, dir);
                     }
+                    if (sel.gaveUpSince()) noteLeft(n, area, scrollers.get(area), left);
                 }
                 for (int i = n.getChildCount() - 1; i >= 0; i--) {
                     AccessibilityNodeInfo c = nodes.child(n, i);
@@ -7334,6 +7335,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             g = target != null ? scopedCurrent.get(target.getId()) : current;
         }
         Look look = look(root, sel);
+        // Of the screen: the look past its edge tells this apart (see past).
+        boolean gaveUp = sel.gaveUpSince();
         List<AccessibilityNodeInfo> nodes = new ArrayList<>();
         for (Hit h : bestQuality(look.hits)) nodes.add(h.node);
         sortReading(nodes);
@@ -7347,7 +7350,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (look.cut) throw appSlow(sel, false);
             // Of one match (exists) only whether it is there is asked.
             NotSeen where = max > 1 ? notSeen(root, sel, false, true, PAST_EDGE_FIND_MS) : NotSeen.NOTHING;
-            String part = unreadPart(look, root, sel);
+            String part = unreadPart(look, root, gaveUp);
             if (part != null) out.put("truncated", true);
             out.put("hint", where.after(part));
         }
@@ -7395,23 +7398,25 @@ public class PhoneAccessibilityService extends AccessibilityService {
             matches.put(o);
         }
         out.put("count", nodes.size());
-        if (nodes.size() > matches.length() || look.cut || look.many || look.gone || labelsCut || sel.gaveUp()) out.put("truncated", true);
+        if (nodes.size() > matches.length() || look.cut || look.many || look.gone || labelsCut || gaveUp) out.put("truncated", true);
         if (look.cut) out.put("app_slow", true);
         out.put("matches", matches);
         return out;
     }
 
+    private static final String TOO_MANY_HINT = "The page holds more than one search looks at, so it may be there all the same: scroll towards it, or take a phone_screenshot.",
+            PART_GONE_HINT = "A part of the screen did not come, as when it changes while it is read: look again in a moment, or take a phone_screenshot.";
+
     private static String unreadPart(boolean many, boolean gone) {
-        return many ? "The page holds more than one search looks at, so it may be there all the same: scroll towards it, or take a phone_screenshot."
-                : gone ? "A part of the screen did not come, as when it changes while it is read: look again in a moment, or take a phone_screenshot." : null;
+        return many ? TOO_MANY_HINT : gone ? PART_GONE_HINT : null;
     }
 
     /** Why what a search did not find may be there all the same; null when it got to see everything. */
-    private String unreadPart(Look look, AccessibilityNodeInfo root, Selector sel) {
+    private String unreadPart(Look look, AccessibilityNodeInfo root, boolean gaveUp) {
         String part = unreadPart(look.many, look.gone);
         if (part != null) return part;
         if (look.textCut) return "Android hands over only the start of a very long text here, and it is not in that.";
-        if (sel.gaveUp()) return "text_regex was too slow for all of a very long text here, and it is not in the start of that: use a simpler one, or text.";
+        if (gaveUp) return "text_regex was too slow for all of a very long text here, and it is not in the start of that: use a simpler one, or text.";
         try {
             return showsEmptyPage(root) ? STILL_BLANK_HINT : null;
         } catch (Ask.AppSlow e) {
@@ -15340,7 +15345,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // It lacked what is to be there, not only something else the call asks for.
         boolean absent;
         // What it did not see of the screen without finding it there, or null; and whether it was one more for that.
-        String part;
+        String part = null;
         boolean renewed = false;
         AccessibilityNodeInfo seen = null;
         // Whether this look was due, and not brought forward by an event. Only such a one ends a wait in vain.
@@ -15354,6 +15359,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // Before the look: what happens during it may need another one.
             long events = uiEvents;
             slow = absent = false;
+            String before = part;
             part = null;
             // The one look more goes on from what the app has answered.
             if (!extra) refreshCache();
@@ -15386,8 +15392,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (ok && pkg != null && !pkg.equals(target != null ? windowPackage(target) : foregroundPackage())) ok = false;
             boolean present = false;
             if (ok && sel != null) {
-                // Only a whole scan tells that something is gone, so that one may run past the wait's end.
-                long scanLimit = timeout == 0 || extra
+                // Only a whole scan tells that something is gone, or what did not come before, so that one may run past the wait's end.
+                long scanLimit = timeout == 0 || extra || renewed
                         ? now() + CAPTURE_BUDGET_MS
                         : Math.min(now() + CAPTURE_BUDGET_MS,
                                 Math.max(now() + 1, gone ? deadline - TREE_RESERVE_MS : end));
@@ -15398,6 +15404,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 // Near its end a wait looks only as long as it has left, which says nothing about the app.
                 slow = !present && look.cut && now() - from >= STALL_MS;
                 if (!present) part = unreadPart(look.many, look.gone);
+                // One that ended for that has not seen what the look before it did not see either.
+                if (!present && part == null && look.cut && !slow) part = before;
                 // A scan that ran out of time saw only part of the screen, or a part did not come: that
                 // is no proof the match is gone.
                 if (gone && !present && (look.cut || part != null)) ok = false;
@@ -15443,8 +15451,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 extra = isDue = true;
                 continue;
             }
-            // As find does: mostly the screen changed while it was read, and the next look gets all of it.
-            if (part != null && !slow && !renewed && now() >= end && deadline - TREE_RESERVE_MS - now() > UNANSWERED_MS) {
+            // As find does: mostly the screen changed while it was read, and the next look gets all of it. Of a page with too many
+            // nodes it would get no more than this one.
+            if (PART_GONE_HINT.equals(part) && !slow && !renewed && now() >= end && deadline - TREE_RESERVE_MS - now() > UNANSWERED_MS) {
                 renewed = isDue = true;
                 continue;
             }

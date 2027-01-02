@@ -120,8 +120,10 @@ type scriptOptions struct {
 	// Admit is asked before each call to the phone goes out and when the
 	// script comes to its end, and stops it with no. It may be nil.
 	Admit func() bool
-	// WindowUsed is set once a step found the default window; it may be nil.
-	WindowUsed *bool
+	// ScreenUsed is set once a step used the part of the screen that is the
+	// script's: it found the default window or, without one, may have done
+	// something on the whole screen. It may be nil.
+	ScreenUsed *bool
 }
 
 // scriptAbort is the value a script is interrupted with.
@@ -401,10 +403,8 @@ func (s *scriptRun) checkCancellation() *scriptAbort {
 // stopForContext stops the script once its context is done: access was
 // revoked, the request went away, or the time limit passed.
 func (s *scriptRun) stopForContext(call string) {
-	if revokedContext(s.parent) && s.a.take.blocked() && !s.a.callerRevoked(s.opts.Caller) {
-		s.stop("owner_control", "the owner took control of the phone", call)
-	} else if revokedContext(s.parent) {
-		s.stop("revoked", errAccessRevoked.Error(), call)
+	if s.keptOut(call) {
+		return
 	} else if scriptsOffContext(s.parent) {
 		s.stop("script_policy_blocked", "scripting is switched off on this phone", call)
 	} else if errors.Is(context.Cause(s.parent), errScriptPaused) {
@@ -416,6 +416,19 @@ func (s *scriptRun) stopForContext(call string) {
 	} else {
 		s.stop("script_timeout", fmt.Sprintf("the script ran longer than %s", s.opts.Timeout), call)
 	}
+}
+
+// keptOut stops the script when its client has lost its access or the owner
+// has the phone, and reports whether that was so.
+func (s *scriptRun) keptOut(call string) bool {
+	if revokedContext(s.parent) || s.a.callerRevoked(s.opts.Caller) {
+		s.stop("revoked", errAccessRevoked.Error(), call)
+	} else if takenContext(s.parent) {
+		s.stop("owner_control", errOwnerTook.Error(), call)
+	} else {
+		return false
+	}
+	return true
 }
 
 func (s *scriptRun) aborted() *scriptAbort {
@@ -1825,8 +1838,7 @@ func (s *scriptRun) preflight(name string, mutating bool) bool {
 	}
 	// The caller's access is checked again before every step: Revoke on
 	// the phone also cancels the run, and this closes the gap in between.
-	if revokedContext(s.ctx) || s.a.callerRevoked(s.opts.Caller) {
-		s.stop("revoked", errAccessRevoked.Error(), name)
+	if s.keptOut(name) {
 		return false
 	}
 	if mutating && !s.opts.Control {
@@ -1897,10 +1909,15 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		return nil
 	}
 	defer release(true)
-	// Until the phone says that the script's window is not there, a step in it counts as a use.
-	missing := false
-	if s.opts.WindowUsed != nil && actionScreenUse(action) != screenNone && windowScope(s.opts.Window) == scopeFromArgs(params) {
-		defer func() { *s.opts.WindowUsed = *s.opts.WindowUsed || !missing }()
+	// Until the phone says that the script's window is not there, or that it
+	// opened nothing of a notification, a step in it counts as a use.
+	missing, opens := false, action == "notification_action"
+	uses := s.needsScreen(action, params)
+	if s.opts.Window != nil {
+		uses = actionScreenUse(action) != screenNone && windowScope(s.opts.Window) == scopeFromArgs(params)
+	}
+	if s.opts.ScreenUsed != nil && uses {
+		defer func() { *s.opts.ScreenUsed = *s.opts.ScreenUsed || !missing }()
 	}
 	left := s.stepBudget(time.Duration(phoneBudgetFor(action)) * time.Millisecond)
 	if left < 200*time.Millisecond {
@@ -1943,6 +1960,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 			pe = &phoneError{outcomeUnknown, "bridge_error", err.Error()}
 		}
 		notSent(pe.Outcome)
+		missing = opens && pe.Outcome == outcomeNotSent
 		if pe.Outcome == outcomeUnknown {
 			if mutating {
 				s.uncertain = true
@@ -1981,7 +1999,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	outcome, _ := m["outcome"].(string)
 	errorCode, _ := m["error_code"].(string)
 	s.layouts.used(!mutating && errorCode == "")
-	missing = windowUnseen(errorCode, outcome)
+	missing = s.opts.Window != nil && windowUnseen(errorCode, outcome) || opens && outcome == outcomeNotSent
 	notSent(outcome)
 	// The open shade hides the script's window and belongs to nobody's: that is what a step back closes then.
 	if inherits && action == "global_action" && m["shade_open"] == true && outcome == outcomeNotSent {
@@ -2224,8 +2242,7 @@ func (s *scriptRun) throwIfSlow(call string, res map[string]any) {
 }
 
 func (s *scriptRun) sleep(call goja.FunctionCall) goja.Value {
-	if revokedContext(s.ctx) || s.a.callerRevoked(s.opts.Caller) {
-		s.stop("revoked", errAccessRevoked.Error(), "sleep")
+	if s.keptOut("sleep") {
 		return goja.Undefined()
 	}
 	arg := call.Argument(0)

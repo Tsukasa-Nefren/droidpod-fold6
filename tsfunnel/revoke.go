@@ -11,6 +11,10 @@ import (
 // with when the owner taps Revoke All, or Revoke on its client.
 var errAccessRevoked = errors.New("access was revoked on the phone")
 
+// errOwnerTook is the cause when the owner takes control: whoever asked has
+// its access still, and comes back when the owner returns the phone.
+var errOwnerTook = errors.New("the owner took control of the phone")
+
 type scriptEpochKey struct{}
 
 var errScriptPaused = errors.New(pausedMessage)
@@ -145,6 +149,11 @@ func (a *App) cancelCall(ctx context.Context, requestID any) {
 	for _, cancel := range a.calls[key] {
 		cancel(context.Canceled)
 	}
+}
+
+// takenContext reports whether ctx ended because the owner took control.
+func takenContext(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errOwnerTook)
 }
 
 // revokedContext reports whether ctx ended because access was revoked.
