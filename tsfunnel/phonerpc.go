@@ -193,26 +193,6 @@ func (a *App) sendToPhone(ctx context.Context, action string, params map[string]
 	return rpcResp.Result, nil
 }
 
-// isSelfHostURL reports whether raw points at DroidPod's own public host,
-// compared without case, port or a trailing dot. A URL without a scheme is
-// read the way a browser would read it, as https.
-func (a *App) isSelfHostURL(raw string) bool {
-	self := hostOnly(a.publicBase)
-	if self == "" {
-		return false
-	}
-	// Browsers drop tabs and newlines inside a URL and read \ as /.
-	raw = strings.NewReplacer("\t", "", "\n", "", "\r", "", "\\", "/").Replace(strings.TrimSpace(raw))
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		u, err = url.Parse("https://" + raw)
-		if err != nil {
-			return false
-		}
-	}
-	return strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), self)
-}
-
 // hostOnly is the host of a base URL such as https://phone.tailnet.ts.net.
 func hostOnly(base string) string {
 	u, err := url.Parse(base)

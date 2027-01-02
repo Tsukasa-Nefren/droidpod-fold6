@@ -38,6 +38,7 @@ javac -encoding UTF-8 -Xlint:-options -d "$OUT" \
   "$PKG/FileRules.java" \
   "$PKG/GuardRows.java" \
   "$PKG/GuardText.java" \
+  "$PKG/HostNames.java" \
   "$PKG/InputLocks.java" \
   "$PKG/ListAnswer.java" \
   "$PKG/ListMerge.java" \

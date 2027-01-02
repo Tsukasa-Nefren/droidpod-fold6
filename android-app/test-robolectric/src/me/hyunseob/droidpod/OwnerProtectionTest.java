@@ -257,6 +257,7 @@ public class OwnerProtectionTest {
         BridgeState.update(bs -> bs.mcpUrl = "https://droidpod.tail1.ts.net/mcp");
         for (String[] b : new String[][] {{"com.android.chrome", "url_bar", "droidpod.tail1.ts.net/approve/ab12"},
                 {"com.sec.android.app.sbrowser", "location_bar_edit_text", "\u200edroidpod.tail1.ts.net"},
+                {"com.android.chrome", "url_bar", "https:droidpod\u3002tail1.ts.net/approve/ab12?u=https://example.com"},
                 {"org.mozilla.firefox", "mozac_browser_toolbar_url_view", "https://droidpod-fold6.tail1.ts.net/approve/ab12"}}) {
             a.clear().app("Browser", browser(b[0], b[1], b[2], "Approve"));
             for (String[] input : new String[][] {{"click", "{\"text\":\"Approve\"}"}, {"key", "{\"key\":\"enter\"}"}, {"screenshot", "{}"}}) {
@@ -267,6 +268,9 @@ public class OwnerProtectionTest {
         }
         // Another address, and a page or a chat that only names this one.
         for (Node other : new Node[] {browser("com.android.chrome", "url_bar", "example.com/?q=droidpod.tail1.ts.net", "Approve"),
+                browser("com.android.chrome", "url_bar", "example.com/?u=https://droidpod.tail1.ts.net/mcp", "Approve"),
+                browser("com.android.chrome", "url_bar", "\ud55c\uae00.\ud55c\uad6d/\uae38", "Approve"),
+                browser("com.android.chrome", "url_bar", "192.168.0.10:8080/a", "Approve"),
                 browser("com.android.chrome", "url_bar", "what is droidpod.tail1.ts.net", "https://droidpod.tail1.ts.net/mcp"),
                 browser(MAIL, "link_url", "https://droidpod.tail1.ts.net/mcp", "Send")}) {
             a.clear().app("Other", other);
@@ -275,6 +279,29 @@ public class OwnerProtectionTest {
         BridgeState.update(bs -> bs.mcpUrl = "");
         a.clear().app("Browser", browser("com.android.chrome", "url_bar", "", "Approve"));
         phone.guardScreen(true);
+    }
+
+    @Test public void openUrlOpensOrdinaryAddressesAndNoOwnPage() throws Exception {
+        BridgeState.update(bs -> bs.mcpUrl = "https://droidpod-fold6.tail1.ts.net/mcp");
+        while (shadowOf(TestApp.app()).getNextStartedActivity() != null) { }
+        for (String own : new String[] {"https://droidpod-fold6.tail1.ts.net/take", "https://droidpod-fold6\u3002tail1.ts.net/take",
+                "https://droidpod%EF%BC%8Etail1.ts.net/approve/ab12"}) { // the last one is another DroidPod of the tailnet
+            JSONObject r = open(own);
+            assertEquals(own + r, "protected_ui", r.optString("error_code"));
+            assertEquals(own, null, shadowOf(TestApp.app()).getNextStartedActivity());
+        }
+        for (String url : new String[] {"https://example.com/?u=https://droidpod-fold6.tail1.ts.net/take", "http://192.168.0.10:8080/a",
+                "http://localhost:3000/", "http://[::1]:3000/", "https://nas.tail1.ts.net/", "https://\ud55c\uae00.\ud55c\uad6d/\uae38?q=%20",
+                "https://a_b.example.com/", "https://user:pw@example.com:8443/a?b#c", "geo:37.5665,126.9780?q=cafe",
+                "market://details?id=com.example", "mailto:me@droidpod-fold6.tail1.ts.net"}) {
+            JSONObject r = open(url);
+            assertEquals(url + r, "sent", r.optString("outcome"));
+            assertEquals("as it was written", url, shadowOf(TestApp.app()).getNextStartedActivity().getDataString());
+        }
+    }
+
+    private JSONObject open(String url) throws Exception {
+        return call("open_url", new JSONObject().put("url", url).put("allow_deep_link", true).put("return_tree", false).toString());
     }
 
     /** A picture taken of an own page would go out if the owner left the page before the last check: none is taken. */
