@@ -36,6 +36,8 @@ final class ListAnswer {
     private final Set<Object> reused = new HashSet<>();
     private boolean reuses;
     private int items;
+    /** The list was scrolled back for the screen that comes next. */
+    boolean wentBack;
 
     ListAnswer(boolean up, int max, Predicate<ListRow> stop) {
         this.up = up;
@@ -61,6 +63,23 @@ final class ListAnswer {
                 || ListMerge.find(prev, screen, recycles, false).aligned() || comesAgain(screen, recycles);
     }
 
+    /**
+     * The same where nothing but what the rows say speaks for it. In a list that numbers no rows one short text at the edge
+     * of both screens, such as "OK", can be two rows where others say the same as well, unless it kept its view: to go back
+     * and look costs less than a row.
+     */
+    boolean clearlyMeets(List<ListRow> screen, boolean recycles) {
+        if (prev == null || prev.isEmpty() || screen.isEmpty() || !recycles || ListMerge.numbered(prev) || ListMerge.numbered(screen)) return meets(screen, recycles);
+        ListMerge.Result r = ListMerge.find(prev, screen, true, false);
+        return r.aligned() && (r.kept || r.sure && r.overlap > 1 || !hasTwins(rows) && !hasTwins(screen)) || comesAgain(screen, true);
+    }
+
+    private static boolean hasTwins(List<ListRow> rows) {
+        Set<String> keys = new HashSet<>();
+        for (ListRow r : rows) if (!keys.add(r.key)) return true;
+        return false;
+    }
+
     /** The same, but not when the shared row could be another one that says the same. */
     boolean surelyMeets(List<ListRow> screen, boolean recycles) {
         return prev != null && ListMerge.find(prev, screen, recycles, false).sure;
@@ -72,6 +91,7 @@ final class ListAnswer {
      * no other row does: a page may use its nodes again for rows that are all alike.
      */
     private boolean comesAgain(List<ListRow> screen, boolean recycles) {
+        if (recycles && standsIn(screen) != null) return true;
         look(screen, recycles);
         List<ListRow> left = new ArrayList<>(screen);
         left.removeIf(r -> staysIn(prev, r));
@@ -79,6 +99,45 @@ final class ListAnswer {
         dropTold(left, -1, recycles, false);
         for (ListRow r : all.subList(0, all.size() - left.size())) if (isAlone(r)) return true;
         return false;
+    }
+
+    /**
+     * The same for a list that numbers no rows and may use its views again. A row that says what no other does shows where
+     * this screen stands in the answer: one that kept the view it had on the last screen, or two where the list went
+     * back or still is among the rows told, and the rows around it have to be those that were told around it.
+     *
+     * @return where the first row of this screen stands, below 0 for above the first one that was told, and how many of its
+     *         rows are not new; or null
+     */
+    private int[] standsIn(List<ListRow> screen) {
+        if (prev == null || prev.isEmpty() || ListMerge.numbered(prev) || ListMerge.numbered(screen)) return null;
+        // After a way back the screens that follow come by rows that were told, until the last one is there again.
+        int end = rows.indexOf(prev.get(prev.size() - 1).whole);
+        boolean back = wentBack || end >= 0 && end < rows.size() - 1;
+        for (int i = 0; i < screen.size(); i++) {
+            ListRow r = screen.get(i);
+            if (!isAlone(r)) continue;
+            for (int at = 0; at < rows.size(); at++) {
+                if (!rows.get(at).key.equals(r.key)) continue;
+                int first = at - i, n = Math.max(0, -first), alone = 0;
+                if (n > 0 && !back) break;
+                for (; n < screen.size() && first + n < rows.size() && comes(rows.get(first + n), screen.get(n)); n++) if (isAlone(screen.get(n))) alone++;
+                if (n > i && (keptView(r) || back && alone > 1 && (n == screen.size() || first + n == rows.size()))) return new int[] {first, n};
+                break;
+            }
+        }
+        return null;
+    }
+
+    private boolean keptView(ListRow row) {
+        for (ListRow p : prev) if (row.view != null && row.view.equals(p.view) && row.key.equals(p.key)) return true;
+        return false;
+    }
+
+    /** Whether row can be the one that was told: the same, but for what an edge of the list cuts off. */
+    private static boolean comes(ListRow told, ListRow row) {
+        return told.key.equals(row.key) || told.labels().equals(row.labels())
+                || (row.atStart || row.atEnd || told.atStart || told.atEnd) && ListMerge.saysSame(told, row);
     }
 
     private boolean isAlone(ListRow row) {
@@ -104,6 +163,16 @@ final class ListAnswer {
      * @param after where in the answer the shared row before them is, or -1
      */
     private void dropTold(List<ListRow> these, int after, boolean recycles, boolean take) {
+        if (recycles && after >= 0 && !these.isEmpty() && !ListMerge.numbered(these)) {
+            // Only the place in the answer tells: a list that got smaller, or went back, comes by the rows it had.
+            int n = comeAfter(after, these), by = n == 0 && comeAfter(after + 1, these) > 1 ? 2 : 1;
+            for (n = comeAfter(after + by - 1, these); n > 0; n--) {
+                ListRow row = these.remove(0);
+                if (take) (row.whole = rows.get(after + by)).take(row, up);
+                after++;
+            }
+            return;
+        }
         if (reused.size() > 1 || after < 0 && reuses) return;
         while (!these.isEmpty()) {
             int at = told(these.get(0), recycles);
@@ -130,6 +199,13 @@ final class ListAnswer {
         }
         if (floats.size() == fresh.size()) return;
         for (ListRow r : floats) if (!rows.remove(told(r, false)).header) items--;
+    }
+
+    /** How many of these are the rows that were told behind the one at after. */
+    private int comeAfter(int after, List<ListRow> these) {
+        int n = 0;
+        while (n < these.size() && after + 1 + n < rows.size() && comes(rows.get(after + 1 + n), these.get(n))) n++;
+        return n;
     }
 
     private static boolean staysIn(List<ListRow> prev, ListRow row) {
@@ -184,15 +260,17 @@ final class ListAnswer {
         progress = prev == null;
         if (prev != null) look(now, recycles);
         int shared = -1;
-        boolean gap = false;
+        boolean gap = false, again = false;
         if (prev != null && screen.joint >= ListMerge.PASSED) {
             gap = screen.joint == ListMerge.SKIPPED || !comesAgain(now, recycles);
             from = follow(now, recycles, gap);
         } else if (prev != null) {
             ListMerge.Result lined = ListMerge.lineUp(prev, now, up, recycles, screen.joint == ListMerge.JOINED);
-            if (!lined.aligned()) {
+            int[] in = lined.aligned() || !recycles ? null : standsIn(now);
+            if (!lined.aligned() && in == null) {
                 gap = screen.joint != ListMerge.JOINED && !comesAgain(now, recycles);
                 from = follow(now, recycles, gap);
+                if (!gap && recycles && !ListMerge.numbered(now)) shared = rows.indexOf(prev.get(prev.size() - 1).whole);
             }
             for (ListRow r : lined.floated) if (rows.remove(r) && !r.header) items--;
             from = Math.max(from, lined.fresh);
@@ -200,7 +278,16 @@ final class ListAnswer {
             before = lined.before;
             // A bar that was away for one look, or a row that came back when the list got higher at its end.
             before.removeIf(r -> isTold(r, recycles));
+            if (recycles && !before.isEmpty() && !ListMerge.numbered(now)) dropAbove(before, now, lined.fresh - lined.overlap);
             progress = lined.grew || lined.moved;
+            again = wentBack && lined.overlap == now.size();
+            if (in != null) {
+                for (int i = Math.max(0, -in[0]); i < in[1]; i++) (now.get(i).whole = rows.get(in[0] + i)).take(now.get(i), up);
+                from = in[1];
+                shared = in[0] + from - 1;
+                // It stands elsewhere than the last screen, and the next one follows on this.
+                progress = true;
+            }
             for (int i = 0; lined.grew && i < from; i++) {
                 ListRow r = now.get(i).whole;
                 if (!r.header && stop.test(r)) stopped = true;
@@ -225,7 +312,8 @@ final class ListAnswer {
             }
             rows.add(r);
         }
-        if (progress) prev = now;
+        // Scrolled there and back a row can have another view, and the one it had is free for another row.
+        if (progress || again && now.size() == prev.size()) prev = now;
     }
 
     /**
@@ -258,6 +346,29 @@ final class ListAnswer {
     private int told(ListRow row, boolean recycles) {
         for (int i = 0; i < rows.size(); i++) if (ListMerge.isOne(rows.get(i), row, recycles)) return i;
         return -1;
+    }
+
+    /** The same for a list without numbers: the rows right above the first one that came again, as far as they are those that were told before it. */
+    private void dropAbove(List<ListRow> before, List<ListRow> now, int first) {
+        int at = rows.indexOf(now.get(first).whole);
+        for (int i = first - 1; i >= 0 && --at >= 0 && comes(rows.get(at), now.get(i)); i--) {
+            if (before.remove(now.get(i))) (now.get(i).whole = rows.get(at)).take(now.get(i), up);
+        }
+    }
+
+    /**
+     * Takes back the rows that hold the list which is read from here on: what they say comes again, one row at a time.
+     *
+     * @return whether there was any
+     */
+    boolean open(Predicate<ListRow> holds) {
+        List<ListRow> gone = new ArrayList<>(rows);
+        gone.removeIf(holds.negate());
+        if (gone.isEmpty() || prev == null) return false;
+        for (ListRow r : gone) if (rows.remove(r) && !r.header) items--;
+        for (Screen s : screens) s.rows.removeIf(holds);
+        prev.removeIf(r -> gone.contains(r.whole));
+        return true;
     }
 
     /** Whether the view (or number) of row belonged to one that says something else. */
