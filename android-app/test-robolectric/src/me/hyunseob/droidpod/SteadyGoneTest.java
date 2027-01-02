@@ -3,6 +3,7 @@ package me.hyunseob.droidpod;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
 
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityEvent;
@@ -36,7 +37,7 @@ public class SteadyGoneTest {
     private static final int[] REPORTS = {0, 100, -1};
 
     private final A11y a = new A11y();
-    private Node label;
+    private Node label, page;
     private JSONObject answer;
 
     @Before public void setup() {
@@ -66,8 +67,9 @@ public class SteadyGoneTest {
     /** A web page in a browser. */
     private void page() {
         label = chrome(view(WEB, "android.widget.TextView", 100, 140), "staticText");
-        Node page = web(WEB, 40, 470, chrome(view(WEB, "android.widget.TextView", 40, 80).text("Photos"), "heading"), label);
-        a.clear().app(WEB, view(WEB, "android.widget.FrameLayout", 0, 470).add(view(WEB, "android.widget.TextView", 0, 40).text("example.com"), page));
+        Node web = web(WEB, 40, 470, chrome(view(WEB, "android.widget.TextView", 40, 80).text("Photos"), "heading"), label);
+        page = web.kids().get(0);
+        a.clear().app(WEB, view(WEB, "android.widget.FrameLayout", 0, 470).add(view(WEB, "android.widget.TextView", 0, 40).text("example.com"), web));
     }
 
     /** An app without one. */
@@ -136,6 +138,23 @@ public class SteadyGoneTest {
             int from = at, to = at + (gap > 390 ? LONGEST : gap);
             long took = waited(this::page, condition, 2500, reported, t -> t < from || t >= to);
             assertTrue(condition + " without it from " + from + " to " + to + ", reported after " + reported + ": " + answer, !answer.getBoolean("matched") && took == 2500);
+        }
+    }
+
+    /** In between it is there again, and the look at that did not get all of the page: it has not been away since the first time. */
+    @Test public void aTextThatCameBackUnreadIsNotGone() throws Exception {
+        for (String condition : GONE) for (int reported : REPORTS) for (int first = 80; first < 400; first += 80) for (int unread = 200; unread <= 560; unread += 120) {
+            int from = first, again = first + 80, off = again + unread, on = off + 100;
+            boolean[] out = {false};
+            waited(this::page, condition, 2500, reported, t -> t < from || t >= again && t < off || t >= on, t -> {
+                boolean now = t >= again && t < off;
+                if (now == out[0]) return;
+                out[0] = now;
+                // Android has no answer for one of the nodes, which is the one with the text.
+                List<Object> kids = org.robolectric.util.ReflectionHelpers.getField(shadowOf(page.info), "children");
+                kids.set(1, now ? null : label.info);
+            }, 0);
+            assertFalse(condition + " away at " + from + ", back unread at " + again + ", away at " + off + ", reported after " + reported + ": " + answer, answer.getBoolean("matched"));
         }
     }
 

@@ -853,7 +853,7 @@ nothing, and no more often than about that on a screen that changes all the time
 another app is in front it reports once that has stayed so for up to 80 ms, since a screen can be empty for a moment while it changes.
 A browser passes on late what its page does: a text that the page draws anew within a few ms can be missing in the tree for 0.4 s. So
 a text of a web page counts as gone once it has been away for half a second, and so does a text in an app that has come back before in
-the same wait. What nobody has seen yet is watched for as long when a web page fills the window; `timeout_ms: 0` and `exists()` look
+the same wait; each look that finds it, or that cannot read all of the screen, starts that anew. What nobody has seen yet is watched for as long when a web page fills the window; `timeout_ms: 0` and `exists()` look
 once. When the time is up before that, the answer is `matched: false` with a `hint`, and `waitGone()` throws `wait_timeout` with it.
 With the screen off, what a search or `phone_wait` does not find is neither missing nor gone: they answer `screen_off` at once,
 in scripts too (`find()`, `exists()`, `readField()`, `wait()`, `waitGone()`). What can still be read there counts, such as
@@ -890,7 +890,7 @@ can look like that:
   `truncated` and the `hint`. So do a wait for a text and `find()` with `count: 0`; `exists()` and `waitGone()` throw `partly_read`.
 - In a browser, a page that takes up most of its window and is all there is in the tree, without any part: the same, if the page scrolls or has a
   title. A wait with `gone` or `text_gone` ends with `matched: true` all the same when it has seen the text in the browser's own bars, or on a page with
-  another title, and when the app in front is another one. So does one for a `res_id` with the name of an app in it. For a page that is
+  another title, and when the app in front is another one. So does one for a `res_id` with the name of an app in it. What another page in the same window tells, such as an advertisement, changes nothing in any of this. For a page that is
   really empty and has a title, such a wait lasts for all of its `timeout_ms`.
 - An empty tab, a page like that which is loading or belongs to an app that is no browser: the answer is the one without it, with the `hint`.
 - Any other large empty part: a list without results, a canvas, a map or a game without a text for old browsers, a picture that is marked as

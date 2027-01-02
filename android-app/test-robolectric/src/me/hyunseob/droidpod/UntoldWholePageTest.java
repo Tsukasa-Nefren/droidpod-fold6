@@ -97,6 +97,10 @@ public class UntoldWholePageTest {
         all.put("with a view around it that is a WebView as well, as in other browsers", browser(view("android.webkit.WebView", 40, 470).add(page("120 lines", 470))));
         Node ad = in("rootWebArea", "android.webkit.WebView", 40, 60).text("Buy"), other = in("rootWebArea", "android.webkit.WebView", 450, 470).text("Buy");
         all.put("with advertisements above and below", browser(ad, page("120 lines", 470), other));
+        Node says = in("rootWebArea", "android.webkit.WebView", 440, 470).text("Offers").add(in("link", "TextView", 440, 470).text("Buy now").click());
+        all.put("with an advertisement over it that says something", browser(page("120 lines", 470), says));
+        Node first = in("rootWebArea", "android.webkit.WebView", 40, 70).text("Offers").add(in("link", "TextView", 40, 70).text("Buy now").click());
+        all.put("with one that comes first and says something", browser(first, page("120 lines", 470)));
         all.put("with empty parts below the screen", browser(page("120 lines", 470, in("genericContainer", "android.view.View", 470, 470).invisible())));
         return all;
     }
@@ -218,6 +222,16 @@ public class UntoldWholePageTest {
         AccessibilityWindowInfo w = a.app(WEB, root);
         shadowOf(w).setId(id);
         root.into(w);
+    }
+
+    /** What was in an advertisement beside the page is gone with that, whatever the browser tells of the page. */
+    @Test public void whatWasOnAnotherPageBesideItGoes() throws Exception {
+        for (String condition : GONE) {
+            Node offer = in("link", "TextView", 440, 455).text("Line 7 is on sale"), other = in("link", "TextView", 455, 470).text("Buy now");
+            show(browser(page("120 lines", 470), in("rootWebArea", "android.webkit.WebView", 440, 470).text("Offers").add(offer, other)));
+            WaitsAtOnce.after(300, () -> offer.text(""));
+            ends(condition, waitFor(condition, 5000), 300);
+        }
     }
 
     /** With the keyboard open, a page that takes up what is left is no small one. */

@@ -6261,8 +6261,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean row;
         /** It came by a web page, and by a large part of one with nothing in it: see {@link #untold}. */
         boolean page, hollow;
-        /** The largest web page it came by that has Chromium's mark, and whether it came by anything else that has one. */
+        /** The largest web page it came by that has Chromium's mark, how many of them there are, and whether it came by anything else that has one. */
         AccessibilityNodeInfo doc;
+        int docs;
         boolean tells;
         private long docArea;
         private Rect window;
@@ -6288,6 +6289,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 boolean view = isBrowserView(n);
                 page |= view;
                 if (view && WebScroll.isPage(n)) {
+                    docs++;
                     n.getBoundsInScreen(b);
                     long area = (long) b.width() * b.height();
                     if (doc == null || area > docArea) {
@@ -6304,6 +6306,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
             cut |= end == Walked.LATE;
             many |= end == Walked.MANY;
             gone |= end == Walked.GONE;
+        }
+
+        /** Whether the browser tells of anything in {@link #doc}. What it tells can be in another page beside it, as an advertisement. */
+        boolean tellsOfPage() {
+            if (!tells || docs < 2) return tells;
+            boolean[] in = {false};
+            PhoneAccessibilityService.walk(doc, n -> !(in[0] = TouchPoint.ofChrome(n) && !(isBrowserView(n) && WebScroll.isPage(n))));
+            return in[0];
         }
 
         /** {@link ScreenTree#foldedRows} */
@@ -7527,7 +7537,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      */
     private int untold(Look look, AccessibilityNodeInfo root, Going going) {
         if (look == null || root == null) return ScreenTree.TOLD;
-        if (look.doc != null && !look.tells) return untoldPage(look.doc, root, going);
+        if (look.doc != null && !look.tellsOfPage()) return untoldPage(look.doc, root, going);
         return !look.hollow ? ScreenTree.TOLD
                 : ScreenTree.untold(root, now() + CAPTURE_BUDGET_MS, pkg -> OwnPages.isBrowser(getPackageManager(), pkg));
     }
@@ -15707,15 +15717,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
          */
         void saw(AccessibilityNodeInfo there, boolean clean, boolean looked, Look look) {
             if (there != null) {
-                page = look == null || look.doc == null ? null : str(look.doc.getText());
+                if (look == null || look.doc == null) page = null;
+                else if (look.docs < 2) page = str(look.doc.getText());
+                else if (!there.equals(last)) page = titleOfPage(there);
                 seen = true;
                 cameBack |= since != 0;
                 if (!there.equals(last)) inPage = isInPage(there);
                 last = there;
                 window = there.getWindowId();
             }
-            if (there != null || !looked) since = 0;
-            else if (since == 0 && clean) since = now();
+            // A look that did not get to see all of the screen may have missed it: it can have been back.
+            if (there != null || !looked || !clean) since = 0;
+            else if (since == 0) since = now();
         }
 
         /** Whether the page with this title in root's window is the one it was on, as far as anybody can tell. */
@@ -15727,6 +15740,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean mayComeBack(AccessibilityNodeInfo root) {
             return seen ? (inPage || cameBack) && window == root.getWindowId() : isMostlyPage(root);
         }
+    }
+
+    /** The title of the whole page that n is in, not of a frame in that, or null. */
+    private static String titleOfPage(AccessibilityNodeInfo n) {
+        String title = null;
+        for (AccessibilityNodeInfo p = n; p != null; p = Ask.parent(p)) if (isBrowserView(p) && WebScroll.isPage(p)) title = str(p.getText());
+        return title;
     }
 
     private static boolean isInPage(AccessibilityNodeInfo n) {
