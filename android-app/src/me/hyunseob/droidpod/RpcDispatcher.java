@@ -920,7 +920,8 @@ final class RpcDispatcher {
             BridgeState st = BridgeState.get();
             JSONObject out = new JSONObject();
             out.put("standalone_on_phone", true);
-            out.put("funnel_ready", st.funnelReady);
+            // funnelReady stands for the listener of either mode.
+            out.put("funnel_ready", st.childFunnel && st.funnelReady);
             out.put("tailscale_online", st.tsOnline);
             out.put("tailscale_key_expired", st.tsKeyExpired);
             if (st.tsKeyExpiryAt > 0L) out.put("tailscale_key_expiry_at", st.tsKeyExpiryAt);
