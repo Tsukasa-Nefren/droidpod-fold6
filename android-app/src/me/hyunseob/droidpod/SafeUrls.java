@@ -2,6 +2,7 @@ package me.hyunseob.droidpod;
 
 import java.net.URI;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Checks on the links the app opens in a browser on the user's behalf. They
@@ -10,6 +11,17 @@ import java.util.Locale;
  */
 final class SafeUrls {
     private SafeUrls() {
+    }
+
+    /** What these two events carry is a link to sign in with, whatever it looks like. */
+    private static final Pattern SIGN_IN = Pattern.compile("^(TS_LOGIN_URL|TS_NEEDS_LOGIN)=.+");
+    /** Links to Tailscale's sign-in server act for an account or name a node. Its help pages are on another host. */
+    private static final Pattern TAILSCALE_LINK = Pattern.compile("(?i)(https?://(?:login|controlplane)\\.tailscale\\.com)[/?#]\\S*");
+
+    /** A line of tsfunnel's output or one of its events, as it may stand in the system log: a bug report holds that. */
+    static String forLog(String line) {
+        if (line.startsWith("TS_")) line = SIGN_IN.matcher(line).replaceFirst("$1=[hidden]");
+        return line.contains("://") ? TAILSCALE_LINK.matcher(line).replaceAll("$1/[hidden]") : line;
     }
 
     /** An https link on tailscale.com or one of its subdomains, with no user info or port. */

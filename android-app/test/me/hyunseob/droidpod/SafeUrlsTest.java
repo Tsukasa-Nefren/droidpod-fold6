@@ -30,6 +30,19 @@ final class SafeUrlsTest {
         for (String u : bad) Check.that(!SafeUrls.isTailscale(u), "must be refused: " + u);
         Check.eq("", SafeUrls.tailscaleOrEmpty("https://evil.example/"), "tailscaleOrEmpty drops other links");
 
+        String[][] logged = {
+            {"TS_LOGIN_URL=https://login.tailscale.com/a/1a2B3c4D5e", "TS_LOGIN_URL=[hidden]"},
+            {"TS_NEEDS_LOGIN=https://control.example/a/1a2B", "TS_NEEDS_LOGIN=[hidden]"},
+            {"FUNNEL_HELP_URL=https://login.tailscale.com/f/funnel?node=nAbC", "FUNNEL_HELP_URL=https://login.tailscale.com/[hidden]"},
+            {"[tsnet] or go to: HTTPS://Login.tailscale.com/a/1a2B, or https://login.tailscale.com/a/3c4D now",
+                "[tsnet] or go to: HTTPS://Login.tailscale.com/[hidden] or https://login.tailscale.com/[hidden] now"},
+        };
+        for (String[] l : logged) Check.eq(l[1], SafeUrls.forLog(l[0]), "a sign-in link stays out of the log");
+        for (String l : new String[] {"", "TS_ONLINE", "TS_OFFLINE=needs_login", "MCP_URL=https://droidpod.tail1234.ts.net/mcp",
+                "see https://tailscale.com/s/dns-fight", "dial https://controlplane.tailscale.com: timeout", "[MCP] tools/list"}) {
+            Check.eq(l, SafeUrls.forLog(l), "the rest of the log stays as it is");
+        }
+
         String own = "https://droidpod.tail1234.ts.net/mcp";
         String[] ownPages = {
             "https://droidpod.tail1234.ts.net/manage",
