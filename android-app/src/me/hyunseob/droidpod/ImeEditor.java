@@ -76,8 +76,10 @@ final class ImeEditor {
     private final Check input;
     /** What the editor gave right before {@link #addAtEnd}, {@link #replacePart}, {@link #typeAtCursor} or {@link #insert} typed. */
     private String was = "";
-    /** What came after the new text then. */
-    private String behind = "";
+    /** What came after the new text then, and what before it. */
+    private String behind = "", ahead = "";
+    /** The new text itself. */
+    private String typed = "";
     /** What {@link #insert} or {@link #addAtEnd} typed last, and what was around it; null after anything else. */
     private String inserted;
     private Spot place;
@@ -710,9 +712,8 @@ final class ImeEditor {
         else if (!same && words) putWords(rest, check);
         else if (!same) put(rest);
         if (to < place.end) moveBehind(true, all.substring(0, place.start), text, after);
-        behind = after;
         was = s.before + s.selected + s.after;
-        return EditorText.around(all.substring(0, place.start), text, after);
+        return typed(all.substring(0, place.start), text, after);
     }
 
     /**
@@ -873,9 +874,15 @@ final class ImeEditor {
     }
 
     private String typed(Spot s, String text, String after) {
-        behind = after;
         was = s.before + s.selected + s.after;
-        return EditorText.around(s.before, text, after);
+        return typed(s.before, text, after);
+    }
+
+    private String typed(String before, String text, String after) {
+        ahead = before;
+        typed = text;
+        behind = after;
+        return EditorText.around(before, text, after);
     }
 
     String was() {
@@ -884,6 +891,23 @@ final class ImeEditor {
 
     String behind() {
         return behind;
+    }
+
+    String ahead() {
+        return ahead;
+    }
+
+    /** What the editor of a web page has put in of its own with the new text, as far as it tells the keyboard. */
+    EditorText.Own own() {
+        if (proven) return EditorText.Own.NONE;
+        if (!web || !multiline || unsure || behind.length() >= LOOK_LIMIT) return EditorText.Own.UNSEEN;
+        try {
+            Spot s = look(LOOK_LIMIT);
+            if (!s.selected.isEmpty() || s.after.length() >= LOOK_LIMIT) return EditorText.Own.UNSEEN;
+            return EditorText.own(ahead, typed, behind, s.before, s.after);
+        } catch (BridgeException e) {
+            return EditorText.Own.UNSEEN;
+        }
     }
 
     /** Whether the text at the cursor has around in it, the answer of one of the four above; for was see {@link EditorText#shows}. */

@@ -1,0 +1,198 @@
+package me.hyunseob.droidpod;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.os.SystemClock;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.SurroundingText;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
+
+/** phone_type into an editor of a web page that puts in something of its own with the text, such as a closing bracket. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = {33, 35}, shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
+public class EditorAddsTest {
+    private static final String APP = "com.example.browser";
+    private static final String CODE = "let total = 0;\nfor (const order of orders) {\n  total += order.price;\n}\nif (total) {";
+    private A11y a;
+    private RpcDispatcher rpc;
+    private Editor editor;
+    private Node field;
+
+    /** The editor behind the keyboard's connection. It changes what it is given, and the tree shows what it holds and a little more. */
+    private final class Editor implements ImeEditor.Connection {
+        /** What it makes of a text, or null to take it as it is; what it puts behind the cursor then; and what shows below it all the time. */
+        String instead, adds = "", below = "";
+        String text;
+        int start, end;
+        boolean deafLater, deaf;
+        final List<String> typed = new ArrayList<>();
+
+        public SurroundingText read(int limit) {
+            return deaf ? null : new SurroundingText(text, start, end, 0);
+        }
+        public void selectAll() { }
+        public void select(int s, int e) {
+            start = s;
+            end = e;
+        }
+        public void commit(String s) {
+            typed.add(s);
+            String in = instead == null ? s : instead;
+            text = text.substring(0, start) + in + adds + text.substring(end);
+            start = end = start + in.length();
+            show();
+            deaf = deafLater;
+        }
+        public void submit(int action) { }
+        public void sendKey(KeyEvent e) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getKeyCode() == KeyEvent.KEYCODE_MOVE_END) start = end = text.length();
+        }
+        void show() {
+            field.text(text + below);
+        }
+    }
+
+    @Before public void setup() throws Exception {
+        TestApp.reset();
+        A11y.reset();
+        a = new A11y(KeyboardInsertTest.Service.class);
+        PhoneAccessibilityService.instance = a.service;
+        rpc = new RpcDispatcher(a.service);
+    }
+
+    @After public void tearDown() {
+        KeyboardInsertTest.Service.focused = null;
+    }
+
+    /** @param parts the tree shows what the editor is made of, as of every one but a textarea */
+    private Editor editor(boolean parts, String text, int cursor) {
+        field = Node.of(APP, "android.widget.EditText", 0, 0, 320, 400).edit().focus();
+        field.info.setMultiLine(true);
+        field.info.getExtras().putCharSequence("AccessibilityNodeInfo.chromeRole", "textField");
+        if (parts) field.add(Node.of(APP, "android.widget.TextView", 0, 0, 320, 60).text("let"));
+        shadowOf(field.info).setOnPerformActionListener((action, args) -> true);
+        editor = new Editor();
+        editor.text = text;
+        editor.start = editor.end = cursor;
+        editor.show();
+        a.clear().app("Code", field);
+        KeyboardInsertTest.Service.focused = field.info;
+        EditorInfo info = new EditorInfo();
+        info.packageName = APP;
+        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+        ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, () -> InputPauseGuard.beforeInput(a.service), editor));
+        return editor;
+    }
+
+    private JSONObject type(JSONObject p) throws Exception {
+        JSONObject r = rpc.dispatch("type", p.put("return_tree", false).put("submit", true), SystemClock.uptimeMillis() + 20_000, "test", 0);
+        assertEquals(p + " " + r, "sent", r.getString("outcome"));
+        assertEquals(p + " " + r, "ime_insert", r.getString("method"));
+        assertEquals("the text went out once", 1, editor.typed.size());
+        return r;
+    }
+
+    private static JSONObject text(String text, String how) throws Exception {
+        return new JSONObject().put("text", text).put(how, how.equals("replace") ? "END" : Boolean.TRUE);
+    }
+
+    /** The text is in, and more than that: no match, and nobody may type it again for that. */
+    private void added(JSONObject p, String all) throws Exception {
+        JSONObject r = type(p);
+        String told = p + " " + r;
+        assertEquals(told, all, editor.text);
+        assertEquals(told, false, r.opt("value_matches"));
+        assertEquals(told, all + editor.below, r.getString("value"));
+        assertTrue(told, r.getString("hint").contains("Do not type it again"));
+        assertEquals(told, "value_mismatch", r.getString("submit_reason"));
+    }
+
+    /** Monaco closes what is open at the end of any text: " foo(" becomes " foo()". CodeMirror does it with a bracket that comes alone. */
+    @Test public void aBracketThatTheEditorClosesIsNoMatch() throws Exception {
+        for (boolean parts : new boolean[] {false, true}) {
+            for (String how : new String[] {"append", "at_cursor", "replace"}) {
+                for (String[] c : new String[][] {{" foo(", ")"}, {"(", ")"}, {" x = \"hi", "\""}, {" {", "}"}, {" [[", "]]"}, {" <div>", "</div>"}, {"\nfoo(", ")"}}) {
+                    String doc = how.equals("replace") ? CODE + "END" : CODE;
+                    editor(parts, doc, doc.length()).adds = c[1];
+                    added(text(c[0], how), CODE + c[0] + c[1]);
+                }
+            }
+        }
+    }
+
+    @Test public void anIndentOfTheEditorIsNoMatch() throws Exception {
+        for (String how : new String[] {"append", "at_cursor"}) {
+            for (String[] c : new String[][] {{"\nfoo();", "\n    foo();"}, {"\nfoo();", "\n\tfoo();"}, {"\nif (a) {\n  b();", "\n  if (a) {\n    b();"}}) {
+                editor(false, CODE, CODE.length()).instead = c[1];
+                added(text(c[0], how), CODE + c[1]);
+            }
+        }
+    }
+
+    @Test public void aBracketInsideALineIsNoMatch() throws Exception {
+        editor(true, CODE, CODE.indexOf(" of orders")).adds = ")";
+        added(text("(", "at_cursor"), CODE.replace(" of orders", "() of orders"));
+        // The keyboard gets "))" behind the cursor then, which can also be a bracket that was there and the rest of an older text.
+        for (String doc : new String[] {"foo(bar)", CODE + "\nfoo(bar)"}) {
+            editor(true, doc, doc.length() - 1).adds = ")";
+            added(text("(", "at_cursor"), doc.substring(0, doc.length() - 1) + "())");
+        }
+    }
+
+    /** The keyboard is gone right after the text, so that only the tree can tell. */
+    @Test public void theTreeAloneShowsTheBracketToo() throws Exception {
+        for (String below : new String[] {"", "\n2 problems"}) {
+            Editor e = editor(true, CODE, CODE.length());
+            e.adds = ")";
+            e.below = below;
+            e.deafLater = true;
+            e.show();
+            added(text(" foo(", "append"), CODE + " foo()");
+        }
+    }
+
+    /** Words behind the cursor can be a suggestion, which is in no text yet. The tree and the keyboard get both alike. */
+    @Test public void wordsBehindTheCursorAreNeitherRightNorWrong() throws Exception {
+        for (boolean parts : new boolean[] {false, true}) {
+            for (int at : new int[] {CODE.length(), CODE.indexOf("\n}"), CODE.length() - 1}) {
+                editor(parts, CODE, at).adds = " your help";
+                JSONObject r = type(text(" thank you for", "at_cursor"));
+                assertTrue(at + " " + r, r.has("value_matches") && r.isNull("value_matches"));
+                assertTrue(at + " " + r, r.getString("hint").contains("Do not type the text again"));
+                assertEquals(at + " " + r, "value_unverified", r.getString("submit_reason"));
+            }
+        }
+    }
+
+    /** What only looks different, or was there before, is no change of the editor. */
+    @Test public void aTextThatIsInAsGivenIsRight() throws Exception {
+        for (boolean parts : new boolean[] {false, true}) {
+            for (String how : new String[] {"append", "at_cursor"}) {
+                // What is typed, what the keyboard and the tree get for it or null, and what the tree shows below it all the time.
+                for (String[] c : new String[][] {{"\n  foo();\n}", null, ""}, {" b() + \"c\"", null, ""}, {")", null, ""}, {" foo(", null, ""}, {"plain", null, ""},
+                        {" foo(", "\u00a0foo(", ""}, {"\n  foo(", "\n\u00a0 foo(", ""}, {"\n\nfoo(", "\nfoo(", ""}, {"\nfoo(", "\n\u200bfoo(", ""},
+                        {"\nfoo(\n", "\nfoo(\n\u00a0", ""}, {" foo(", null, "\n2 problems"}, {" foo(", null, ")"}}) {
+                    Editor e = editor(parts, CODE, CODE.length());
+                    e.instead = c[1];
+                    e.below = c[2];
+                    e.show();
+                    JSONObject r = type(text(c[0], how));
+                    assertEquals(how + String.join("|", c[0], "" + c[1], c[2]) + r, true, r.opt("value_matches"));
+                }
+            }
+        }
+    }
+}

@@ -10244,7 +10244,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * @param holder what has the focus in place of target, see {@link #noteBody}; or null
      * @param words target is such a note, or {@link #isOnlyTyped}
      * @return the new text and what is around it, and what the editor gave before, for {@link ImeEditor#shows}; and
-     *     what comes after the new text, for {@link EditorText#place}
+     *     what comes after the new text, for {@link EditorText#place}, and what before it, for {@link EditorText#added}
      */
     private String[] typeByKeyboard(AccessibilityNodeInfo target, AccessibilityNodeInfo holder, boolean words, ImeEditor previous,
             String text, boolean append, boolean atCursor, String replace, String shown, long deadline, long[] sentAt)
@@ -10260,7 +10260,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             String text, boolean append, boolean atCursor, String replace, String shown, long deadline, long[] sentAt, boolean webOnly, List<String> over)
             throws BridgeException {
         AccessibilityNodeInfo owner = holder != null ? holder : target;
-        String[] around = {null, null, null};
+        String[] around = {null, null, null, null};
         BridgeException why = BridgeException.notSent("ime_changed", "The keyboard is not in this field.");
         if (Build.VERSION.SDK_INT >= 33) {
             boolean turn = takeTurn();
@@ -10284,6 +10284,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             : e.replacePart(replace, text, shown, !words && target.getChildCount() == 0, words, check);
                     around[1] = e.was();
                     around[2] = e.behind();
+                    around[3] = e.ahead();
                 });
             } catch (BridgeException ex) {
                 // Whatever stops it now, such as a pause: the old text is gone.
@@ -10298,6 +10299,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         if (around[0] != null) return around;
         if (over != null && !over.isEmpty()) throw onlyDeleted(why);
         throw keyboardOnly(target, append, atCursor, replace, why);
+    }
+
+    /** What the page has put in of its own with the text that {@link #typeByKeyboard} has typed: the keyboard knows it first, and to the letter. */
+    private static EditorText.Own ownIn(ImeEditor e, String[] around, String text, String value, String valueBefore) {
+        EditorText.Own given = e == null ? EditorText.Own.UNSEEN : e.own();
+        if (given == EditorText.Own.NONE || given == EditorText.Own.MARKS || LongText.mayBeCut(value)) return given;
+        EditorText.Own shown = EditorText.added(around[3], text, around[2], value, valueBefore);
+        return given == EditorText.Own.UNSEEN || shown == EditorText.Own.NONE ? shown : given;
     }
 
     private static BridgeException onlyDeleted(BridgeException why) {
@@ -10989,6 +10998,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // All that Android shows of a long text is right, but it does not show the end.
             boolean endUnseen = false, arrived = false, inTree = true, keys = false, tooLittle = false;
             int fields = 0, missed = 0;
+            // What the page has put in of its own: the new text is in there all the same.
+            EditorText.Own own = EditorText.Own.UNSEEN;
             // Whether the keyboard's new text makes a difference that can be seen. Spaces do not count in that.
             boolean seen = replace != null ? !EditorText.same(replace, text) : !EditorText.blank(text);
             long end = now() + (around != null ? 1000 : 500);
@@ -11027,7 +11038,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         if (keys || over) arrived = false;
                         arrived = arrived || inTree || active != null && (text.isEmpty() || !active.unsure()) && (over ? active.holds(text, valueBefore) : active.shows(around[0], seen ? around[1] : null));
                         boolean told = seen || (replace == null && text.isEmpty());
-                        matches = arrived && told;
+                        boolean is = arrived || now() >= end && !EditorText.same(value, valueBefore);
+                        own = is && inWeb && !over ? ownIn(active, around, text, value, valueBefore) : EditorText.Own.UNSEEN;
+                        matches = arrived && told && own != EditorText.Own.MARKS && own != EditorText.Own.WORDS;
                         endUnseen = arrived && !told;
                         // The tree follows the editor a moment later, word by word in a note.
                         if (arrived && !inTree && (!still || value.equals(valueBefore)) && !LongText.mayBeCut(value) && now() < end) {
@@ -11040,7 +11053,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (now() >= end) {
                     // The textarea of an editor for code shows as little in the tree as the keyboard gets. Empty before and after, it may
                     // have taken nothing. An editor with its parts in the tree shows all there is, and can have lost a line.
-                    if (around != null && !over && !password && target.getChildCount() == 0
+                    if (own == EditorText.Own.WORDS) endUnseen = true;
+                    else if (around != null && !over && !password && own == EditorText.Own.UNSEEN && target.getChildCount() == 0
                             && !(EditorText.blank(value) && EditorText.blank(valueBefore))) {
                         ImeEditor open = editorFor(target, previous, 0);
                         tooLittle = endUnseen = open != null && open.arrived(around[0], around[1]) == null;
@@ -11077,6 +11091,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             refreshCache();
             // The page has taken the keys out of it. A text that was only set there may be all that the page makes of it.
             if ((catcher || drawn && text.isEmpty()) && !gone && (around != null ? !matches && EditorText.blank(value) : hasNoPlace(target))) endUnseen = true;
+            boolean added = own == EditorText.Own.MARKS || own == EditorText.Own.WORDS;
             if (gone) {
                 matches = false;
                 out.put("value_matches", JSONObject.NULL);
@@ -11087,7 +11102,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (fields > 0) out.put("value_in_fields", fields);
                     putText(out, "value", fields > 0 ? expected : value, LongText.mayBeCut(value), 500, null);
                     out.put("value_matches", endUnseen ? JSONObject.NULL : matches || fields > 0);
-                    int changed = !matches ? -1 : around != null ? EditorText.place(value, around[0], text, around[2])
+                    int changed = !matches && !added ? -1 : around != null ? EditorText.place(value, around[0], text, around[2])
                             : append ? valueBefore.length() : place != null ? place.start : -1;
                     if (changed >= 0) out.put("value", LongText.around(value, changed, 500));
                     if (matches && !inTree && !LongText.mayBeCut(value) && !text.isEmpty()) {
@@ -11095,6 +11110,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
                                 + " Do not type it again. A phone_screenshot shows the rest.");
                     }
                 }
+            }
+            if (added && !gone && !password && !out.has("hint")) {
+                out.put("hint", own == EditorText.Own.MARKS
+                        ? "The text went in, and the editor added something of its own, such as a closing bracket or an indent. Do not type it again:"
+                                + " look at value, and take out only what is too much."
+                        : "The text went in, but behind it stands something that was not there before: the page has added it, or only suggests it."
+                                + " Do not type the text again. A phone_screenshot shows what it is.");
             }
             boolean wrong = !gone && !password && !matches && !endUnseen && fields == 0 && seen && !out.has("hint");
             int takes = wrong && inWeb ? target.getInputType() & InputType.TYPE_MASK_CLASS : 0;
@@ -15490,11 +15512,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
             "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within"};
 
     /**
-     * An event brings the next look of a wait forward, to this long after the last one at the soonest. So many looks in a
-     * row may come early; each time without an event between two looks gives one back. A video, which reports changes all
-     * the time, uses them up and is then looked at as often as an app that reports nothing.
+     * An event gives a wait one look more, this long after the last one at the soonest. The regular looks come when they would without
+     * it: what shows for a moment and is not reported is seen by no other. So many looks may come early, and for every few times
+     * that nothing was reported from one regular look to the next there is one more. A video, which reports changes all the time,
+     * uses them up and is then looked at as often as an app that reports nothing.
      */
-    private static final int EARLY_GAP_MS = 32, EARLY_LOOKS = 8;
+    private static final int EARLY_GAP_MS = 32, EARLY_LOOKS = 8, RESTS_FOR_ONE = 2;
     /** How long what an early look may have got from the middle of a change has to stay. */
     private static final int DOUBT_MS = 80;
 
@@ -15581,7 +15604,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // Whether this look was due, and not brought forward by an event. Only such a one ends a wait in vain.
         boolean isDue = true;
         long due = start;
-        int earlyLeft = EARLY_LOOKS;
+        int earlyLeft = EARLY_LOOKS, rests = 0;
+        // No event since the last look that was due.
+        boolean rested = true;
         // Since when early looks have said yes to what may only be the middle of a change, and whether it has stayed.
         long doubtSince = 0;
         boolean stayed = false;
@@ -15703,16 +15728,22 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 break;
             }
             long looked = now();
-            if (!doubt) {
-                doubtSince = 0;
+            if (!doubt) doubtSince = 0;
+            else if (doubtSince == 0) doubtSince = looked;
+            if (isDue) {
                 due = Math.min(end, looked + (looked - start < 800 ? 80 : 150));
-            } else if (doubtSince == 0) doubtSince = looked;
+                rested = true;
+            }
             long until = doubt ? Math.min(due, doubtSince + DOUBT_MS) : due;
             boolean early = awaitLook(events, earlyLeft > 0 ? looked + EARLY_GAP_MS : until, until);
             isDue = !early && until == due;
             stayed = !early && until != due;
-            if (uiEvents == events) earlyLeft = Math.min(EARLY_LOOKS, earlyLeft + 1);
-            else if (earlyLeft > 0) earlyLeft--;
+            if (early) earlyLeft--;
+            rested &= uiEvents == events;
+            if (isDue && rested && ++rests == RESTS_FOR_ONE) {
+                rests = 0;
+                earlyLeft = Math.min(EARLY_LOOKS, earlyLeft + 1);
+            }
         }
 
         JSONObject out = new JSONObject();

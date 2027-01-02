@@ -18,6 +18,18 @@ final class EditorText {
     private EditorText() {
     }
 
+    /** What an editor has put in of its own together with a new text, see {@link #added}. */
+    enum Own {
+        /** Nothing: the text is there as it was given. */
+        NONE,
+        /** What closes a bracket, a quote or a tag of the text, or an indent. */
+        MARKS,
+        /** Words, which can also be a suggestion that the page only shows behind the cursor. */
+        WORDS,
+        /** What is given does not have the text, so there is nothing to tell. */
+        UNSEEN
+    }
+
     /** Whether c shows as something. A line break an editor needs at the end, or one that a picture stands for, is no text. */
     private static boolean counts(char c) {
         return !Character.isWhitespace(c) && !Character.isSpaceChar(c) && !noWidth(c) && c != '\ufffc';
@@ -187,9 +199,10 @@ final class EditorText {
      */
     static Boolean inserted(String before, String text, String after, String seen, String behind, String around, CharSequence was) {
         String whole = before + text, last = text.substring(text.lastIndexOf('\n') + 1);
-        boolean copy = !behind.equals(after) && isCopy(behind, text, after), rest = copy || behind.equals(after);
+        boolean copy = !behind.equals(after) && before.indexOf('\n') < 0 && isCopy(behind, text, after), rest = copy || behind.equals(after);
+        Own own = own(before, text, after, seen, behind);
         // What else comes behind the cursor is from the editor, such as a closing bracket.
-        if (seen.equals(whole)) return rest || head(bare(behind)).equals(head(bare(after)));
+        if (seen.equals(whole)) return rest || head(bare(behind)).equals(head(bare(after))) ? Boolean.TRUE : own == Own.WORDS ? null : Boolean.FALSE;
         boolean word = behind.equals(after) && isWord(before + after) && isWord(seen) && endsWithWord(whole, seen);
         boolean begins = bare(whole).startsWith(bare(seen)), line = false;
         if (text.indexOf('\n') >= 0 && seen.indexOf('\n') < 0) {
@@ -199,8 +212,93 @@ final class EditorText {
         }
         // What is in the copy only says nothing of the document.
         boolean other = copy ? line || !begins : line && !same(seen + behind, whole + after);
-        if (!other && shows(seen + behind, around, was)) return true;
+        if (!other && shows(seen + behind, around, was)) return own == Own.WORDS ? null : Boolean.valueOf(own != Own.MARKS);
         return word ? null : false;
+    }
+
+    /**
+     * What the editor has put in of its own, by what it gives the keyboard. Unlike {@link #added} this also sees an indent: the keyboard
+     * gets the spaces as they are.
+     *
+     * @param seen see {@link #inserted}, as are the others
+     */
+    static Own own(String before, String text, String after, String seen, String behind) {
+        // What is in the copy is in no document. In "foo(bar|)" a ( looks the same with a copy behind it and with a bracket more.
+        boolean copy = before.indexOf('\n') < 0 && !behind.equals(after) && isCopy(behind, text, after);
+        String shown = copy ? seen + after : seen + behind;
+        Own own = added(before, text, after, shown, null, bare(seen).length());
+        if (own == Own.NONE && isIndented(before, text, after, shown)) return Own.MARKS;
+        return copy && own == Own.NONE ? Own.UNSEEN : own;
+    }
+
+    /**
+     * What stands behind a new text and did not stand behind the cursor before: an editor for code closes a bracket by itself, and the
+     * text is in there all the same. Spaces do not count.
+     *
+     * @param before what was before the cursor, and after all that was behind it
+     * @param shown what shows now
+     * @param was what showed in the same place before, or null: what it had behind after is not new
+     */
+    static Own added(String before, String text, String after, CharSequence shown, CharSequence was) {
+        return added(before, text, after, shown, was, Integer.MAX_VALUE);
+    }
+
+    /** @param most how much of shown stands before the cursor: a text that begins behind it is a copy */
+    private static Own added(String before, String text, String after, CharSequence shown, CharSequence was, int most) {
+        String a = bare(after), all = bare(shown), ahead = bare(tail(before)), typed = ahead + bare(text);
+        List<String> rests = new ArrayList<>(List.of(a));
+        // The tree can show more behind the text than the keyboard gets.
+        String old = was == null ? "" : bare(was);
+        for (int i = old.indexOf(ahead + a); i >= 0 && i < old.length(); i = old.indexOf(ahead + a, i + 1)) rests.add(old.substring(i + ahead.length()));
+        String end = typed.substring(Math.max(0, typed.length() - 3 * PROOF));
+        Own own = Own.UNSEEN;
+        for (int i = all.indexOf(end); i >= 0 && i < all.length() && i <= most; i = all.indexOf(end, i + 1)) {
+            String rest = all.substring(i + end.length()), added = null;
+            if (a.length() >= PROOF && rest.startsWith(head(a))) return Own.NONE;
+            for (String r : rests) {
+                if (rest.equals(r)) return Own.NONE;
+                // Where a long text goes on, what comes at its end is not about this place.
+                String is = r.length() >= PROOF && rest.contains(head(r)) ? rest.substring(0, rest.indexOf(head(r)))
+                        : rest.endsWith(r) ? rest.substring(0, rest.length() - r.length()) : rest.startsWith(r) ? rest.substring(r.length()) : null;
+                if (is != null && (added == null || is.length() < added.length())) added = is;
+            }
+            if (added != null) own = isClosing(added, bare(text), a) ? Own.MARKS : Own.WORDS;
+        }
+        return own;
+    }
+
+    /** Whether added closes something, such as ") or &lt;/div>, and is no word. Behind it can be the copy that {@link #inserted} tells of. */
+    private static boolean isClosing(String added, String text, String after) {
+        int i = 0;
+        while (i < added.length() && !Character.isLetterOrDigit(added.charAt(i))) i++;
+        String copy = added.substring(i);
+        return copy.isEmpty() || i > 0 && (text.endsWith(copy) || (text + after).endsWith(copy)) || added.matches("</[^<>]*>");
+    }
+
+    /** Whether a line of text that begins in text has more space in front of it in shown, which ends like all of the three. */
+    private static boolean isIndented(String before, String text, String after, String shown) {
+        String all = before + text + after;
+        int from = before.length(), to = from + text.length();
+        for (int i = shown.length(), j = all.length(); ; i--, j--) {
+            int space = 0, given = 0;
+            boolean line = false, typed = false;
+            for (; i > 0 && !counts(shown.charAt(i - 1)); i--) {
+                line |= shown.charAt(i - 1) == '\n';
+                // Pages also fill an empty line with a space of another kind.
+                if (!line && (shown.charAt(i - 1) == ' ' || shown.charAt(i - 1) == '\t')) space++;
+            }
+            line |= i == 0; // an editor for code gives one line alone
+            boolean ended = false;
+            for (; j > 0 && !counts(all.charAt(j - 1)); j--) {
+                if (all.charAt(j - 1) == '\n') {
+                    typed |= !ended && j > from && j <= to;
+                    ended = true;
+                }
+                if (!ended && !noWidth(all.charAt(j - 1))) given++;
+            }
+            if (line && typed && space > given) return true;
+            if (i == 0 || j <= from || shown.charAt(i - 1) != all.charAt(j - 1)) return false;
+        }
     }
 
     /** Whether behind is what follows the cursor in its line, and then the end of what stood there before the editor made one line of it. */
