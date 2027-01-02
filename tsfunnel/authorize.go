@@ -664,12 +664,20 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 
 // redirectToClient sends the browser back to where the client waits, with what became of its request.
 func redirectToClient(w http.ResponseWriter, r *http.Request, u *url.URL, state, key, value string) {
-	q := u.Query()
-	q.Set(key, value)
+	q := url.Values{key: {value}}
 	if state != "" {
 		q.Set("state", state)
 	}
-	u.RawQuery = q.Encode()
+	// The query of its own stays as the client wrote it (RFC 6749 §3.1.2): read and written anew it would lose
+	// "a=1;b=2" and change the order.
+	var own []string
+	for _, pair := range strings.Split(u.RawQuery, "&") {
+		name, _, _ := strings.Cut(pair, "=")
+		if name, err := url.QueryUnescape(name); pair != "" && (err != nil || !q.Has(name)) {
+			own = append(own, pair)
+		}
+	}
+	u.RawQuery = strings.Join(append(own, q.Encode()), "&")
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 

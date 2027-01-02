@@ -450,3 +450,28 @@ func TestConsentDownscopingAuthCode(t *testing.T) {
 		t.Fatalf("refreshed downscoped token allowed control: %v", payload)
 	}
 }
+
+// The client gets the query of its own address back as it registered it, with the answer behind it.
+func TestRedirectKeepsTheQueryOfTheClient(t *testing.T) {
+	_, _, srv := newTestApp(t)
+	for target, want := range map[string]string{
+		testRedirect + "?b=2&a=1;c=3&d&e=%2F/": "b=2&a=1;c=3&d&e=%2F/",
+		"myapp://callback?from=droid+pod":      "from=droid+pod",
+		testRedirect + "?error=x&state=y&a=1":  "a=1",
+		testRedirect + "?":                     "",
+		testRedirect:                           "",
+	} {
+		clientID := registerClient(t, srv, target)
+		form := authorizeForm(clientID, "")
+		form.Set("redirect_uri", target)
+		form.Set("deny", "1")
+		resp, _ := postAuthorize(t, srv, form)
+		base, _, _ := strings.Cut(target, "?")
+		if want != "" {
+			want += "&"
+		}
+		if got := resp.Header.Get("Location"); got != base+"?"+want+"error=access_denied&state=state-xyz" {
+			t.Errorf("%s: sent to %q", target, got)
+		}
+	}
+}
