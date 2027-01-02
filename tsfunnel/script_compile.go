@@ -63,9 +63,10 @@ type fold struct {
 	// What is known of a constant's value.
 	truth   known
 	nullish known
-	big     bool    // it may be a BigInt
-	words   float64 // how long a BigInt or a string is at most, in 64 bits
-	most    float64 // how far a BigInt is from 0 at most
+	big     bool     // it may be a BigInt
+	words   float64  // how long a BigInt or a string is at most, in 64 bits
+	most    float64  // how far a BigInt is from 0 at most
+	value   *big.Int // the BigInt itself, unless it ends in an error. nil where it is not known or longer than foldExact
 }
 
 type known uint8
@@ -85,6 +86,21 @@ func knownAs(b bool) known {
 
 // foldStart is what it takes to work out a constant besides its parts, and foldThrow what an error takes besides that.
 const foldStart, foldThrow = 8, 64
+
+// foldExact is how many bits of a BigInt the estimate works with. It has to know small ones, and their sign: 1n ** x is no
+// work, and x >> -y is a shift to the left.
+const foldExact = 1024
+
+// exactly is f with the value v, if that is known and short enough to keep.
+func (f fold) exactly(v *big.Int) fold {
+	f.value = nil
+	if v != nil && v.BitLen() <= foldExact {
+		f.value = v
+		f.words = float64(v.BitLen()/64 + 1)
+		f.most, _ = new(big.Float).SetInt(new(big.Int).Abs(v)).Float64()
+	}
+	return f
+}
 
 // valued is the steps to work out a constant.
 func (f fold) valued() float64 {
@@ -112,6 +128,7 @@ func foldOf(n ast.Node) fold {
 			f.words = float64(v.BitLen()/64 + 1)
 			f.most, _ = new(big.Float).SetInt(v).Float64()
 			f.truth = knownAs(v.Sign() != 0)
+			f = f.exactly(v)
 		case int64:
 			f.truth = knownAs(v != 0)
 		}
@@ -199,6 +216,14 @@ func foldUnary(op token.Token, x fold) fold {
 		}
 	}
 	f.big, f.words, f.most = x.big, x.words+1, x.most+1
+	if x.value != nil {
+		switch op {
+		case token.MINUS:
+			return f.exactly(new(big.Int).Neg(x.value))
+		case token.BITWISE_NOT:
+			return f.exactly(new(big.Int).Not(x.value))
+		}
+	}
 	return f
 }
 
@@ -233,9 +258,9 @@ func foldLogical(op token.Token, left, right fold) fold {
 	}
 	switch ends {
 	case yes:
-		f.truth, f.nullish, f.big, f.words, f.most = left.truth, left.nullish, left.big, left.words, left.most
+		f.truth, f.nullish, f.big, f.words, f.most, f.value = left.truth, left.nullish, left.big, left.words, left.most, left.value
 	case no:
-		f.truth, f.nullish, f.big, f.words, f.most = right.truth, right.nullish, right.big, right.words, right.most
+		f.truth, f.nullish, f.big, f.words, f.most, f.value = right.truth, right.nullish, right.big, right.words, right.most, right.value
 	default:
 		f.big, f.words, f.most = left.big || right.big, max(left.words, right.words), max(left.most, right.most)
 	}
@@ -268,16 +293,23 @@ func foldBinary(op token.Token, left, right fold) fold {
 			f.most = left.most * right.most
 		}
 	case token.EXPONENT:
-		if f.big && left.most < 2 {
-			f.most = 1 // 0, 1 and -1 stay as short as they are
+		if right.value != nil && right.value.Sign() < 0 {
+			// An error, whatever the size.
+		} else if f.big && (left.most < 2 || right.most == 0) {
+			f.most = 1 // 0, 1 and -1 stay as short as they are, and x ** 0n is 1
 		} else if f.big {
 			bits := min(64*left.words, math.Log2(left.most)+1)
 			f.words, f.most = bits*right.most/64+1, math.Pow(left.most, right.most)
 		}
 	case token.SHIFT_LEFT, token.SHIFT_RIGHT:
-		// A shift by less than 0 goes the other way.
-		if f.big {
-			f.words, f.most = left.words+right.most/64, left.most*math.Exp2(right.most)
+		if f.big && left.most == 0 {
+			f.most = 0 // 0 stays 0, however far
+		} else if f.big {
+			longer := right.most
+			if n := right.value; n != nil && (op == token.SHIFT_RIGHT) == (n.Sign() > 0) {
+				longer = 0 // to the right. A shift by less than 0 goes the other way
+			}
+			f.words, f.most = left.words+longer/64, left.most*math.Exp2(longer)
 		}
 	case token.SLASH, token.REMAINDER, token.AND, token.OR, token.EXCLUSIVE_OR:
 		if f.big {
@@ -287,6 +319,9 @@ func foldBinary(op token.Token, left, right fold) fold {
 		token.STRICT_EQUAL, token.STRICT_NOT_EQUAL:
 		f.big = false
 	}
+	if left.value != nil && right.value != nil {
+		f = f.exactly(workedOut(op, left.value, right.value))
+	}
 	if left.big || right.big {
 		// Multiplying, dividing and turning into text take about the square of the length.
 		f.code += (words + f.words) * (words + f.words) / 64
@@ -294,4 +329,54 @@ func foldBinary(op token.Token, left, right fold) fold {
 		f.code += words / 8
 	}
 	return f
+}
+
+// workedOut is x op y, or nil where that is no BigInt, an error, or longer than foldExact.
+func workedOut(op token.Token, x, y *big.Int) *big.Int {
+	v := new(big.Int)
+	switch op {
+	case token.PLUS:
+		return v.Add(x, y)
+	case token.MINUS:
+		return v.Sub(x, y)
+	case token.MULTIPLY:
+		return v.Mul(x, y)
+	case token.SLASH, token.REMAINDER:
+		if y.Sign() == 0 {
+			return nil
+		}
+		if op == token.SLASH {
+			return v.Quo(x, y)
+		}
+		return v.Rem(x, y)
+	case token.AND:
+		return v.And(x, y)
+	case token.OR:
+		return v.Or(x, y)
+	case token.EXCLUSIVE_OR:
+		return v.Xor(x, y)
+	case token.EXPONENT:
+		// Works out nothing longer than twice foldExact. 0, 1 and -1 have one bit at most.
+		if y.Sign() < 0 || x.BitLen() > 1 && (!y.IsInt64() || y.Int64() > int64(foldExact/(x.BitLen()-1))) {
+			return nil
+		}
+		return v.Exp(x, y, nil)
+	case token.SHIFT_LEFT, token.SHIFT_RIGHT:
+		n := new(big.Int).Set(y)
+		if op == token.SHIFT_RIGHT {
+			n.Neg(n)
+		}
+		switch {
+		case x.Sign() == 0:
+			return v
+		case n.Sign() > 0 && (!n.IsInt64() || n.Int64() > foldExact):
+			return nil
+		case n.Sign() > 0:
+			return v.Lsh(x, uint(n.Int64()))
+		case n.BitLen() > 31: // more than x is long
+			return v.Rsh(x, math.MaxInt32)
+		}
+		return v.Rsh(x, uint(-n.Int64()))
+	}
+	return nil
 }
