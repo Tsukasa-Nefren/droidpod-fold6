@@ -542,10 +542,16 @@ final class Selector {
         return gaveUp || within != null && within.gaveUp();
     }
 
-    /** From now on it and its within look in all of a long text, for a search that says whether something is there. */
+    /** From now on it and its within look in all of a long text, for a search that says whether something is there. Call it again for the next one. */
     void searchWholeTexts() {
         wholeTexts = true;
+        gaveUp = false;
         if (within != null) within.searchWholeTexts();
+    }
+
+    /** What it asks for besides words, of the node alone. */
+    Selector withoutWords() {
+        return new Selector(null, desc, hint, null, resId, cls, editable, clickable, null, null);
     }
 
     /** Whether text or desc is matched by the selector's text / text_regex keys (no other keys). */

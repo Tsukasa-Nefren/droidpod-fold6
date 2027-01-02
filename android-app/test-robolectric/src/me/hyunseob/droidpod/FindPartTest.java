@@ -43,6 +43,7 @@ public class FindPartTest {
         Holes.NODES.clear();
         Holes.closesWith = null;
         Holes.restsAfter.set(0);
+        Holes.changesAfter.set(0);
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
         // An expression takes as long as it has to look, on a busy computer as well: 40 µs for each time it asks for the
         // time, once in 1,024 characters. a+9 on 1,000 times a takes 39 of its 50 ms.
@@ -63,11 +64,15 @@ public class FindPartTest {
         static volatile AccessibilityNodeInfo closesWith;
         /** After so many questions for what is in such a node the screen has come to rest, and they have answers; 0 for never. */
         static final AtomicInteger restsAfter = new AtomicInteger();
+        /** What happens to the screen after so many questions for what is in a node. */
+        static final AtomicInteger changesAfter = new AtomicInteger();
+        static volatile Runnable change;
         @RealObject private AccessibilityNodeInfo node;
 
         @Implementation
         @Override
         protected AccessibilityNodeInfo getChild(int index) {
+            if (changesAfter.get() > 0 && changesAfter.decrementAndGet() == 0) change.run();
             if (!NODES.contains(node)) return super.getChild(index);
             if (restsAfter.get() > 0 && restsAfter.decrementAndGet() == 0) NODES.clear();
             return null;
@@ -245,6 +250,93 @@ public class FindPartTest {
                 assertFalse(condition + r, r.has("truncated") || r.has("hint"));
                 a.clear();
             }
+        }
+    }
+
+    private void isGone(String condition) throws Exception {
+        JSONObject r = waitFor(condition, 0);
+        assertTrue(condition + r, r.getBoolean("matched") && r.optBoolean("gone", true));
+        assertFalse(condition + r, r.has("truncated") || r.has("hint") || r.has("budget_exhausted"));
+    }
+
+    private void isNotSeenToGo(String condition, String why) throws Exception {
+        for (int timeout : new int[] {0, 300}) {
+            JSONObject r = waitFor(condition, timeout);
+            assertFalse(condition + r, r.getBoolean("matched") || r.optBoolean("gone"));
+            assertEquals(condition + r, why != null, r.optBoolean("truncated"));
+            if (why != null) assertTrue(condition + r, r.optString("hint").contains(why));
+            assertFalse(r.toString(), r.has("app_slow"));
+        }
+    }
+
+    private static final String START = "start of a very long text", SLOW = "too slow";
+
+    /** Android hands over 10,000 characters of a text, and what is to go can stand after them. */
+    @Test
+    public void whatCanBeInTheRestOfALongTextIsNotGone() throws Exception {
+        String words = "word ".repeat(2000);
+        a.app("Editor", screen(view("TextView", 0, 400).text(words).id("page"), view("Button", 400, 440).text("Save").id("save").click()));
+        for (String condition : GONE) isNotSeenToGo(condition, START);
+        isNotSeenToGo("{\"text\":\"Archive\",\"res_id\":\"page\",\"gone\":true}", START);
+        isNotSeenToGo("{\"text\":\"Archive | Restore\",\"gone\":true}", START);
+        // A row that has what is asked for can have the long text as its label.
+        a.clear().app("Editor", screen(view("LinearLayout", 0, 400).id("row").click().add(view("TextView", 0, 400).text(words))));
+        isNotSeenToGo("{\"text\":\"Archive\",\"res_id\":\"row\",\"gone\":true}", START);
+        // It is there, and what was seen needs no reason.
+        a.clear().app("Editor", screen(view("TextView", 0, 300).text(words), view("Button", 300, 400).text("Archive").click()));
+        for (String condition : GONE) isNotSeenToGo(condition, null);
+    }
+
+    /** A wait on a page with a long text ends as before when that text cannot be what it waits for. */
+    @Test
+    public void aLongTextThatCannotBeItKeepsNoWaitOpen() throws Exception {
+        String words = "word ".repeat(2000);
+        a.app("Editor", screen(view("TextView", 0, 400).text("word ".repeat(1999)))); // all of it came
+        for (String condition : GONE) isGone(condition);
+        a.clear().app("Editor", screen(view("TextView", 0, 400).text(words).id("page"), view("Button", 400, 440).text("Save").id("save").click()));
+        isGone("{\"res_id\":\"spinner\",\"gone\":true}");
+        isGone("{\"desc\":\"Loading\",\"gone\":true}");
+        isGone("{\"text\":\"Archive\",\"class\":\"Button\",\"gone\":true}");
+        isGone("{\"text\":\"Archive\",\"res_id\":\"save\",\"gone\":true}");
+        isGone("{\"text\":\"Archive\",\"clickable\":true,\"gone\":true}");
+        isGone("{\"text_gone\":\"Archive\",\"exact\":true}");
+        isGone("{\"text\":\"Archive\",\"exact\":true,\"gone\":true}");
+        isGone("{\"class\":\"ImageView\",\"within\":\"Save\",\"gone\":true}");
+        // What somebody writes does not count, unless the call asks for fields.
+        a.clear().app("Editor", screen(view("EditText", 0, 400).text(words).edit().id("note")));
+        isGone("{\"text_gone\":\"Archive\"}");
+        isGone("{\"text\":\"Archive\",\"gone\":true}");
+        isGone("{\"text_regex\":\"^Arch\",\"gone\":true}");
+        isNotSeenToGo("{\"text\":\"Archive\",\"editable\":true,\"gone\":true}", START);
+        isNotSeenToGo("{\"text\":\"Archive\",\"res_id\":\"note\",\"gone\":true}", START);
+    }
+
+    /** An expression is looked for in all of a long text before the wait says that it is gone. */
+    @Test
+    public void whatAnExpressionDidNotGetToIsNotGone() throws Exception {
+        String words = "word ".repeat(600);
+        a.app("Shop", screen(view("TextView", 0, 400).text(words + "Order 12345 is on its way.")));
+        isNotSeenToGo("{\"text_regex\":\"Order \\\\d+\",\"gone\":true}", null);
+        isNotSeenToGo("{\"class\":\"TextView\",\"text_regex\":\"Order \\\\d+\",\"gone\":true}", null);
+        isGone("{\"text_regex\":\"Order [a-z]+\",\"gone\":true}");
+        a.clear().app("Log", screen(view("TextView", 0, 400).text("a".repeat(90_000) + "9 done")));
+        isNotSeenToGo("{\"text_regex\":\"a+9\",\"gone\":true}", SLOW);
+        isNotSeenToGo("{\"class\":\"Button\",\"within\":{\"text_regex\":\"a+9\"},\"gone\":true}", SLOW);
+        a.clear().app("Log", screen(view("TextView", 0, 400).text("a".repeat(900))));
+        isGone("{\"text_regex\":\"a+9\",\"gone\":true}");
+    }
+
+    /** The long text goes while the wait is on: the next look finds nothing that could be it. */
+    @Test
+    public void aWaitEndsOnceTheLongTextHasGone() throws Exception {
+        for (String condition : new String[] {"{\"text_gone\":\"Archive\"}", "{\"text_regex\":\"a+9\",\"gone\":true}"}) {
+            a.clear().app("Log", screen(view("TextView", 0, 400).text(condition.contains("regex") ? "a".repeat(90_000) : "word ".repeat(2000))));
+            Holes.change = () -> a.clear().app("Log", screen(view("TextView", 0, 400).text("Done")));
+            Holes.changesAfter.set(4);
+            JSONObject r = waitFor(condition, 5000);
+            assertTrue(condition + r, r.getBoolean("matched"));
+            assertFalse(condition + r, r.has("truncated") || r.has("hint"));
+            assertTrue("the first look was enough: " + r, r.getLong("waited_ms") > 0);
         }
     }
 

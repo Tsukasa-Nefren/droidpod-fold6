@@ -6238,6 +6238,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean gone;
         /** A text is so long that Android handed over only its start, and what the selector asks for is not in that. */
         boolean textCut;
+        /** The same for a wait until something is gone, and only when what was cut can be what it waits for: see {@link #canGoOn}. */
+        boolean goesOn;
+        /** What that wait looks for, apart from its within, and whether neither an input field nor a part of a text counts as it. */
+        Selector awaited;
+        boolean noFields, onlyWhole;
         /** There is a row that has what the selector asks for besides words, see {@link #canBeRow}. */
         boolean row;
 
@@ -6458,8 +6463,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         List<AccessibilityNodeInfo> scopes = new ArrayList<>();
         List<Hit> containers = null;
         if (sel.within != null) {
+            boolean goesOn = look.goesOn;
             containers = bestQuality(collectMatches(root, sel.within, look));
             if (containers.isEmpty()) return null;
+            // Words in the middle of a long text are no better match than a container that says just that.
+            if (containers.get(0).quality == Selector.EXACT && sel.within.textRegex == null) look.goesOn = goesOn;
             for (Hit h : containers) scopes.add(h.node);
         } else {
             scopes.add(root);
@@ -6521,6 +6529,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         final long half = sel.clickable != null && !pruned.isEmpty() ? halfArea(pruned.get(0)) : 0L;
         final Map<AccessibilityNodeInfo, Hit> out = new LinkedHashMap<>();
         final boolean pair = sel.namesRowAndLabel();
+        final boolean[] cutLabel = {false};
         try {
             for (final AccessibilityNodeInfo scope : pruned) {
                 if (look.over()) break;
@@ -6528,7 +6537,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (skipScope && n.equals(scope)) return true;
                     int q = rate(n, sel, half);
                     if (q != Selector.NONE && !out.containsKey(n)) out.put(n, new Hit(n, q));
-                    if (q == Selector.NONE && sel.words() && n.getText() != null) look.textCut |= LongText.mayBeCut(n.getText());
+                    if (q == Selector.NONE && sel.words() && n.getText() != null && LongText.mayBeCut(n.getText())) {
+                        look.textCut = true;
+                        if (look.awaited != null) {
+                            look.goesOn |= canGoOn(n, sel, half, look);
+                            cutLabel[0] = true;
+                        }
+                    }
                     if (pair && !look.row) look.row = canBeRow(n, sel);
                     return true;
                 });
@@ -6536,7 +6551,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
         } catch (Selector.RegexTimeout e) {
             throw BridgeException.notSent("invalid_regex", e.getMessage() + "; simplify the pattern.");
         }
+        // It can be a label of such a row, whatever it is itself.
+        look.goesOn |= cutLabel[0] && look.row;
         return new ArrayList<>(out.values());
+    }
+
+    /** Whether n, of whose text Android gave only the start, can be what sel asks for by what comes after that. */
+    private static boolean canGoOn(AccessibilityNodeInfo n, Selector sel, long half, Look look) {
+        if (sel == look.awaited && (look.noFields && n.isEditable() || look.onlyWhole && sel.text != null)) return false;
+        return !shownText(n)[0].isEmpty() && rate(n, sel.withoutWords(), half) != Selector.NONE;
     }
 
     /** How well sel fits what n itself shows. */
@@ -7411,12 +7434,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 : gone ? "A part of the screen did not come, as when it changes while it is read: look again in a moment, or take a phone_screenshot." : null;
     }
 
+    private static String restOfText(boolean cut, boolean slow) {
+        return cut ? "Android hands over only the start of a very long text here, and it is not in that."
+                : slow ? "text_regex was too slow for all of a very long text here, and it is not in the start of that: use a simpler one, or text." : null;
+    }
+
     /** Why what a search did not find may be there all the same; null when it got to see everything. */
     private String unreadPart(Look look, AccessibilityNodeInfo root, Selector sel) {
         String part = unreadPart(look.many, look.gone);
         if (part != null) return part;
-        if (look.textCut) return "Android hands over only the start of a very long text here, and it is not in that.";
-        if (sel.gaveUp()) return "text_regex was too slow for all of a very long text here, and it is not in the start of that: use a simpler one, or text.";
+        part = restOfText(look.textCut, sel.gaveUp());
+        if (part != null) return part;
         try {
             return showsEmptyPage(root) ? STILL_BLANK_HINT : null;
         } catch (Ask.AppSlow e) {
@@ -11624,6 +11652,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean cut;
         /** What of the screen the search did not get to see besides, see {@link #unreadPart(boolean, boolean)}; or null. */
         String part;
+        /** It was not found, and can be in the rest of a text of which Android gave only the start. */
+        boolean goesOn;
     }
 
     private static Scan scan(AccessibilityNodeInfo root, String needle, boolean exact) {
@@ -11667,6 +11697,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             s.fingerprint = h;
             if (q != null && !exactHit[0] && !n.isEditable() && (titleToo || !isPage(n)) && !n.equals(but)) {
                 String[] td = shownText(n);
+                s.goesOn |= !exact && !td[0].isEmpty() && t != null && LongText.mayBeCut(t);
                 int text = Selector.rate(Selector.norm(td[0]), q);
                 int best = Math.max(text, Selector.rate(Selector.norm(td[1]), q));
                 if ((best == Selector.EXACT || best == Selector.PARTIAL && !exact && s.match == null)
@@ -11680,6 +11711,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         });
         s.cut = look.cut;
         s.part = unreadPart(look.many, look.gone);
+        s.goesOn &= s.match == null;
         // No node says it: it can be all labels of a row in one, as a tree shows them.
         if (s.match != null || s.cut || !Selector.joinsLabels(q)) return s;
         look = new Look(now() + CAPTURE_BUDGET_MS);
@@ -11694,6 +11726,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (n.node.equals(but) || !hiddenToo && !Visibility.clip(n.node, r)) continue;
                 s.match = n.node;
                 s.matched = label;
+                s.goesOn = false;
                 if (rated == Selector.EXACT) break;
             }
         }
@@ -15347,6 +15380,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // What it did not see of the screen without finding it there, or null; and whether it was one more for that.
         String part;
         boolean renewed = false;
+        // Why what is to go can be in the rest of a long text, or null. Another look at the same text gets no more of it.
+        String rest;
         AccessibilityNodeInfo seen = null;
         // Whether this look was due, and not brought forward by an event. Only such a one ends a wait in vain.
         boolean isDue = true;
@@ -15359,7 +15394,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // Before the look: what happens during it may need another one.
             long events = uiEvents;
             slow = absent = false;
-            part = null;
+            part = rest = null;
             // The one look more goes on from what the app has answered.
             if (!extra) refreshCache();
             if (InputPauseGuard.blocked(this)) throw BridgeException.guarded("paused", "DroidPod was paused on the phone.");
@@ -15398,6 +15433,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                                 Math.max(now() + 1, gone ? deadline - TREE_RESERVE_MS : end));
                 Look look = new Look(scanLimit);
                 long from = now();
+                if (gone) {
+                    sel.searchWholeTexts();
+                    look.awaited = sel;
+                    look.noFields = !fieldsCount;
+                    look.onlyWhole = exact;
+                }
                 s = selectorScan(root, sel, exact, fieldsCount, look);
                 present = s.match != null;
                 // Near its end a wait looks only as long as it has left, which says nothing about the app.
@@ -15405,13 +15446,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (!present) part = unreadPart(look.many, look.gone);
                 // A scan that ran out of time saw only part of the screen, or a part did not come: that
                 // is no proof the match is gone.
-                if (gone && !present && (look.cut || part != null)) ok = false;
+                if (gone && !present) rest = restOfText(look.goesOn, sel.gaveUp());
+                if (gone && !present && (look.cut || part != null || rest != null)) ok = false;
             } else if (ok && text != null) {
                 s = scan(root, text, exact);
                 present = s.match != null;
                 slow = !present && s.cut;
                 if (!present) part = s.part;
-                if (gone && (slow || part != null)) ok = false;
+                if (gone) rest = restOfText(s.goesOn, false);
+                if (gone && (slow || part != null || rest != null)) ok = false;
             }
             if (gone) {
                 if (present) ok = false;
@@ -15424,7 +15467,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 Scan there = scan(root, textGone, exact);
                 slow = there.match == null && there.cut;
                 if (there.match == null) part = there.part;
-                if (there.match != null || slow || part != null) ok = false;
+                rest = restOfText(there.goesOn, false);
+                if (there.match != null || slow || part != null || rest != null) ok = false;
             }
             // An event makes a look fall into the middle of a change: a list is being filled anew, or the app in front has no
             // content yet and Android names the one beside it. What an early look sees there is there. That something is gone,
@@ -15475,6 +15519,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         JSONObject out = new JSONObject();
         out.put("matched", matched);
         if (!matched) out.put("budget_exhausted", true);
+        if (part == null) part = rest;
         if (!matched && part != null && !slow) out.put("truncated", true);
         if (slow) out.put("app_slow", true);
         else if (absent) {
