@@ -56,6 +56,7 @@ final class FakeTsfunnel implements AutoCloseable {
                     one.start();
                 } catch (IOException e) {
                     // Closed, or one bad connection; the loop ends on close.
+                    if (server.isClosed()) return;
                 }
             }
         }, "fake-tsfunnel");
@@ -152,6 +153,11 @@ final class FakeTsfunnel implements AutoCloseable {
             requests.clear();
         }
         return out.toString();
+    }
+
+    /** From now on nobody listens on the port, as while tsfunnel starts again. It stays this test's until close(). */
+    void stopListening() throws IOException {
+        server.close();
     }
 
     @Override

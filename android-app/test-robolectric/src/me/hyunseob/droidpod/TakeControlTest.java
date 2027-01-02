@@ -290,6 +290,33 @@ public class TakeControlTest {
         assertFalse(TakeControl.blocked(service));
     }
 
+    /**
+     * Revoke gets no answer: nobody listens, or the answer does not come in time. The viewer goes through the server alone,
+     * which has dropped it already if it did revoke the client, so the phone has nothing to stop and the return by itself works.
+     */
+    @Test public void revokeWithoutAnAnswerLeavesTheOwnerThePhone() throws Exception {
+        installHome();
+        service.afterAction = () -> show("test.home");
+        for (boolean listens : new boolean[] {false, true}) {
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1)); // since the last picture
+            begin();
+            FakeTsfunnel ts = new FakeTsfunnel().hold("/control/revoke");
+            try {
+                if (!listens) ts.stopListening();
+                assertThrows(java.io.IOException.class, () -> ControlClient.revokeClient(service, "client"));
+                assertEquals(listens, ts.takeRequests().contains("/control/revoke"));
+            } finally {
+                ts.close();
+            }
+            JSONObject frame = call("take_frame", viewer());
+            assertTrue("the picture stopped: " + frame, frame.has("base64"));
+            assertFalse("agents stay out", TakeControl.enterAgent(service));
+            JSONObject back = call("take_idle_end", idleViewer());
+            assertTrue("the phone did not go back: " + back, back.optBoolean("ok"));
+            assertFalse(TakeControl.blocked(service));
+        }
+    }
+
     /** The list in the app can still show a client that the server has forgotten. Revoke then changes nothing. */
     @Test public void revokingAClientThatIsGoneLeavesTheOwnerThePhone() throws Exception {
         installHome();
@@ -314,9 +341,6 @@ public class TakeControlTest {
                 assertTrue(call("take_end", new JSONObject()).getBoolean("ok"));
             }
         }
-        begin();
-        assertThrows(Exception.class, () -> ControlClient.revokeClient(service, "known")); // nobody there
-        refusal(call("take_frame", viewer()), "owner_control");
     }
 
     @Test public void idleReturnKeepsPrivateNotificationsUntilCommitted() throws Exception {
