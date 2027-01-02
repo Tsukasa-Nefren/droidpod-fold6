@@ -427,10 +427,7 @@ func renderConsent(w http.ResponseWriter, status int, cat *catalog, d consentDat
 <label style="display:flex;gap:10px;align-items:flex-start;font-weight:400;margin-top:16px"><input type="checkbox" name="remember_owner" value="1" style="margin-top:2px;width:18px;height:18px;flex:none;accent-color:#3fb950"><span>` + esc(cat.T("remember_owner_label")) + `</span></label>
 <p class="hint">` + esc(cat.T("remember_owner_hint")) + `</p>
 <button type="submit">` + esc(cat.T("btn_approve")) + `</button>`)
-		if d.UserCode != "" {
-			b.WriteString(`<button style="background:#353d47" name="deny" value="1" formnovalidate>` + esc(cat.T("btn_decline")) + `</button>`)
-		}
-		b.WriteString("</form>")
+		b.WriteString(`<button style="background:#353d47" name="deny" value="1" formnovalidate>` + esc(cat.T("btn_decline")) + `</button></form>`)
 	}
 	writeConsentPage(w, status, cat, b.String(), d.UserCode != "")
 }
@@ -552,7 +549,7 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 	}
-	if err := r.ParseForm(); err != nil || len(r.Form["scope"]) > 1 || len(r.PostForm["grant_scope"]) > 1 {
+	if err := r.ParseForm(); err != nil || len(r.Form["scope"]) > 1 || len(r.PostForm["grant_scope"]) > 1 || len(r.PostForm["deny"]) > 1 {
 		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_body_unreadable")})
 		return
 	}
@@ -609,6 +606,19 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.PostForm.Get("deny") == "1" {
+		// The client learns of it where it waits for the code (RFC 6749 §4.1.2.1). The rest of the form counts for
+		// nothing: no pairing code is checked, and a ticked box signs nobody in.
+		u, err := url.Parse(d.RedirectURI)
+		if err != nil {
+			renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_redirect_invalid")})
+			return
+		}
+		log.Printf("[OAuth] Declined client=%s", d.ClientID)
+		redirectToClient(w, r, u, d.State, "error", "access_denied")
+		return
+	}
+
 	granted, ok := resolveGrantedScope(d.Scope, r.PostForm.Get("grant_scope"))
 	if !ok {
 		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_body_unreadable")})
@@ -648,13 +658,18 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		renderConsent(w, http.StatusBadRequest, cat, consentData{Fatal: true, Error: cat.T("err_client_unregistered")})
 		return
 	}
+	log.Printf("[OAuth] Approved client=%s", d.ClientID)
+	redirectToClient(w, r, u, d.State, "code", code)
+}
+
+// redirectToClient sends the browser back to where the client waits, with what became of its request.
+func redirectToClient(w http.ResponseWriter, r *http.Request, u *url.URL, state, key, value string) {
 	q := u.Query()
-	q.Set("code", code)
-	if d.State != "" {
-		q.Set("state", d.State)
+	q.Set(key, value)
+	if state != "" {
+		q.Set("state", state)
 	}
 	u.RawQuery = q.Encode()
-	log.Printf("[OAuth] Approved client=%s", d.ClientID)
 	http.Redirect(w, r, u.String(), http.StatusFound)
 }
 

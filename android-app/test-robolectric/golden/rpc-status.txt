@@ -63,7 +63,7 @@
 > status {}
   {
     "standalone_on_phone": true,
-    "funnel_ready": true,
+    "funnel_ready": false,
     "tailscale_online": true,
     "tailscale_key_expired": false,
     "tailscale_key_expiry_at": <tailscale_key_expiry_at>,

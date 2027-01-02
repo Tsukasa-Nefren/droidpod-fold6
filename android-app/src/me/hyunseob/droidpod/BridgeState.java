@@ -110,7 +110,7 @@ final class BridgeState {
     final int clientCount;
     /** Display names of those clients, comma separated. */
     final String clientNames;
-    /** Browsers signed in to the owner pages (script approvals), as last reported by tsfunnel; -1 while it cannot be asked. */
+    /** Browsers signed in to the owner pages (Take Control and script approvals), as last reported by tsfunnel; -1 while it cannot be asked. */
     final int ownerSessionCount;
     final int passkeyCount;
     final boolean takeBlocked;

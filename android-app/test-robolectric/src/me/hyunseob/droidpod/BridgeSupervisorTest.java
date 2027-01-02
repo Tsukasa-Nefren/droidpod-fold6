@@ -28,6 +28,7 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -425,6 +426,88 @@ public class BridgeSupervisorTest {
             phone.capabilities(true);
             phone.tellsOnce("the next callback, though it changes nothing", "rmnet0");
         }
+    }
+
+    /** A bug report holds the system log, and whoever has the link can finish the sign-in. The app goes on using it. */
+    @Test
+    public void theSystemLogDoesNotHoldTheSignInLink() throws Exception {
+        String tag = "@" + LocalLink.eventTag(TestApp.linkSecret()) + " ";
+        File bin = new File(LIB, "libtsfunnel.so");
+        Files.write(bin.toPath(), ("#!/bin/sh\n"
+                + "echo '2026/07/01 [tsnet] To start this tsnet server, go to: https://login.tailscale.com/a/1a2b3c4d5e'\n"
+                + "echo '" + tag + "TS_LOGIN_URL=https://login.tailscale.com/a/1a2b3c4d5e'\n"
+                + "echo '" + tag + "FUNNEL_HELP_URL=https://login.tailscale.com/f/funnel?node=n1a2b3c4d5e'\n"
+                + "echo '" + tag + "TS_NEEDS_LOGIN=https://login.tailscale.com/a/9z1a2b3c4d5e'\n"
+                + "echo '[MCP] last line'\n"
+                + "while [ ! -f " + RUN + "/exit ]; do sleep 0.05; done\n").getBytes(StandardCharsets.UTF_8));
+        if (!bin.setExecutable(true)) throw new AssertionError("cannot make the fake tsfunnel executable");
+        for (File old : RUN.listFiles()) old.delete();
+        Bridge b = new Bridge(new Transcript());
+        b.service.getApplicationInfo().nativeLibraryDir = LIB.getPath();
+        Set<Thread> before = Thread.getAllStackTraces().keySet();
+        try {
+            b.running(true).startSupervisor();
+            await("the last line to be read", () -> logged().contains("[MCP] last line"));
+            String log = logged();
+            assertFalse(log, log.contains("1a2b3c4d5e"));
+            for (String event : new String[] {"[tsnet] To start", "TS_LOGIN_URL=", "FUNNEL_HELP_URL=", "TS_NEEDS_LOGIN="}) {
+                assertTrue("the line itself stays: " + event, log.contains(event));
+            }
+            assertEquals("https://login.tailscale.com/a/9z1a2b3c4d5e", BridgeState.get().authUrl);
+            assertEquals("https://login.tailscale.com/f/funnel?node=n1a2b3c4d5e", BridgeState.get().funnelHelpUrl);
+        } finally {
+            b.running(false);
+            new File(RUN, "exit").createNewFile();
+            for (Thread t : Thread.getAllStackTraces().keySet()) {
+                if (before.contains(t) || t.getName().startsWith("droidpod-") || !t.getName().startsWith("Thread-")) continue;
+                t.join(20_000);
+                if (t.isAlive()) throw new AssertionError("the loop did not end");
+            }
+        }
+    }
+
+    /** In Tailnet Only mode nothing is public, however well it runs. */
+    @Test
+    public void statusCallsTheFunnelReadyOnlyWhenThereIsOne() throws Exception {
+        String tag = "@" + LocalLink.eventTag(TestApp.linkSecret()) + " ";
+        for (String mode : new String[] {Prefs.MODE_TAILNET, Prefs.MODE_FUNNEL}) {
+            TestApp.reset();
+            TestApp.prefs().edit().putString(Prefs.KEY_NETWORK_MODE, mode).commit();
+            File bin = new File(LIB, "libtsfunnel.so");
+            Files.write(bin.toPath(), ("#!/bin/sh\n"
+                    + "echo '" + tag + "MCP_URL=https://pixel.tail1234.ts.net/mcp'\n"
+                    + "if [ $TS_MODE = tailnet ]; then w=Tailnet-only; else w=Funnel; fi\n"
+                    + "echo \"" + tag + "READY $w listening on https://pixel.tail1234.ts.net/mcp\"\n"
+                    + "while [ ! -f " + RUN + "/exit ]; do sleep 0.05; done\n").getBytes(StandardCharsets.UTF_8));
+            if (!bin.setExecutable(true)) throw new AssertionError("cannot make the fake tsfunnel executable");
+            for (File old : RUN.listFiles()) old.delete();
+            Bridge b = new Bridge(new Transcript());
+            b.service.getApplicationInfo().nativeLibraryDir = LIB.getPath();
+            assertFalse("before the start", b.dispatch("status", "{}").getBoolean("funnel_ready"));
+            Set<Thread> before = Thread.getAllStackTraces().keySet();
+            try {
+                b.running(true).startSupervisor();
+                await(mode + " to serve", () -> BridgeState.get().funnelReady);
+                JSONObject status = b.dispatch("status", "{}");
+                assertEquals(mode, status.getString("network_mode"));
+                assertEquals(mode, mode.equals(Prefs.MODE_FUNNEL), status.getBoolean("funnel_ready"));
+                assertEquals("https://pixel.tail1234.ts.net/mcp", status.getString("mcp_url"));
+            } finally {
+                b.running(false);
+                new File(RUN, "exit").createNewFile();
+                for (Thread t : Thread.getAllStackTraces().keySet()) {
+                    if (before.contains(t) || t.getName().startsWith("droidpod-") || !t.getName().startsWith("Thread-")) continue;
+                    t.join(20_000);
+                    if (t.isAlive()) throw new AssertionError("the loop did not end");
+                }
+            }
+        }
+    }
+
+    private static String logged() {
+        StringBuilder all = new StringBuilder();
+        for (ShadowLog.LogItem item : ShadowLog.getLogs()) all.append(item.msg).append('\n');
+        return all.toString();
     }
 
     /** What the environment cannot say to a new process, and nothing that it has said already. */

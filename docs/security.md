@@ -37,8 +37,9 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   notifications; the tools that tap, type, scroll, open apps or links, reply, or act on notifications are left out of its tool list
   and answer `insufficient_scope` without anything being sent to the phone. `phone:control` includes reading.
   With no explicit scope, the authorization-code flow grants both scopes. Device Flow defaults to read-only.
+  A name that DroidPod does not know counts as not being there, in both flows.
   On the consent page, you can narrow a full request to read-only (`phone:read`) before approving; a read-only
-  request cannot be widened through the consent selector. Re-approving a client as read-only does not downgrade
+  request cannot be widened through the consent selector. Declining needs no pairing code and changes nothing. Re-approving a client as read-only does not downgrade
   already-issued full tokens — revoke the client first to lower existing access.
 - **The code never reaches an agent.** It is redacted from every screen tree, DroidPod's own screen cannot be
   screenshotted, tapped or typed into through MCP, and on Android 13+ it is left out of the recents
@@ -107,6 +108,9 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   function's options) is converted within fixed limits (depth 16, 4,096 entries, 64 KiB per string,
   256 KiB in all) without running any script code: getters and proxies are skipped. One regular-expression
   search is cut off after 1 second.
+  The engine works out calculations between constants before a script runs, when no time limit or stop can
+  end it. A script with more of that than takes a moment is refused first, with `script_syntax_error`, and
+  nothing runs. This does not cover code that a script evaluates itself.
 - **Owner approval page.** `/approve/<id>` (one pending script request) is served on the same listener.
   Signing in takes the pairing code, under the same lockout as pairing; a browser that approves a client
   with the code is signed in only if the owner ticks *Remember this browser* (off by default; never tick

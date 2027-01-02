@@ -127,7 +127,7 @@ func TestDeviceLimitsAndDecisions(t *testing.T) {
 	f := url.Values{"client_id": {c.ClientID}}
 	deviceRequest(t, s, f, 401)
 	f.Set("client_secret", c.ClientSecret)
-	f.Set("scope", "unknown")
+	f["scope"] = []string{scopeRead, scopeFull}
 	deviceRequest(t, s, f, 400)
 	f.Set("scope", scopeControl)
 	poll, form := deviceRequest(t, s, f, 200)
@@ -285,4 +285,62 @@ func TestDeviceFlowDownscoping(t *testing.T) {
 	if status != 200 || out["scope"] != scopeRead {
 		t.Fatalf("read-only device request was widened: status=%d out=%v", status, out)
 	}
+}
+
+// Clients built for other servers ask for names DroidPod does not have. Those give nothing, and keep nobody out.
+func TestDeviceIgnoresScopesItDoesNotKnow(t *testing.T) {
+	_, clock, s := newTestApp(t)
+	for _, tc := range []struct{ asked, want string }{
+		{"offline_access", scopeRead},
+		{"openid profile email", scopeRead},
+		{"phone:admin", scopeRead},
+		{"phone:control2 PHONE:CONTROL phone:control,phone:read *", scopeRead},
+		{"phone:read offline_access", scopeRead},
+		{" ", scopeRead},
+		{"offline_access phone:control", scopeFull},
+		{"phone:read phone:control mcp", scopeFull},
+	} {
+		t.Run(tc.asked, func(t *testing.T) {
+			c := deviceClient(t, s, "none")
+			poll, form := deviceRequest(t, s, url.Values{"client_id": {c.ClientID}, "scope": {tc.asked}}, 200)
+			page := verifyDevice(t, s, form, false, 200)
+			if !strings.Contains(page, "<dd>"+tc.want+"</dd>") || strings.Contains(page, `name="grant_scope"`) != (tc.want == scopeFull) {
+				t.Fatalf("the owner is not shown %q:\n%s", tc.want, page)
+			}
+			form.Set("pairing_code", testCode)
+			if tc.want == scopeRead {
+				form.Set("grant_scope", scopeFull)
+				verifyDevice(t, s, form, true, 400)
+				form.Del("grant_scope")
+			}
+			verifyDevice(t, s, form, true, 200)
+			clock.t = clock.t.Add(deviceInterval)
+			status, out := exchange(t, s, poll)
+			if status != 200 || out["scope"] != tc.want {
+				t.Fatalf("token: status=%d out=%v, want %q", status, out, tc.want)
+			}
+			if answer := toolAnswer(t, s, out["access_token"].(string), "phone_global_action", `{"action":"home"}`); strings.Contains(answer, "insufficient_scope") != (tc.want == scopeRead) {
+				t.Fatalf("a token for %q and an input: %s", tc.want, answer)
+			}
+			status, out = exchange(t, s, url.Values{"grant_type": {"refresh_token"}, "client_id": {c.ClientID}, "refresh_token": {out["refresh_token"].(string)}, "scope": {scopeFull}})
+			if status != 200 || out["scope"] != tc.want {
+				t.Fatalf("refresh: status=%d out=%v, want %q", status, out, tc.want)
+			}
+		})
+	}
+}
+
+func toolAnswer(t *testing.T, s *httptest.Server, token, tool, args string) string {
+	t.Helper()
+	req, _ := http.NewRequest("POST", s.URL+"/mcp", strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+args+`}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return string(b)
 }

@@ -307,7 +307,7 @@ final class MainUiTest {
         });
         ui = MainUi.of(in);
         Check.that(ui.canRevoke, "an owner browser alone still offers Revoke All");
-        Check.eq("None paired yet\nBrowsers signed in to script approvals: 1", ui.clientsText,
+        Check.eq("None paired yet\nBrowsers signed in to Take Control and script approvals: 1", ui.clientsText,
                 "and the owner browsers are counted");
         Check.that(ui.st == in.st, "the pass keeps the one state it was computed from");
         in = inputs(bs -> {

@@ -116,6 +116,14 @@ func TestOpenURLToOwnHostIsRefused(t *testing.T) {
 		"//phone.example.ts.net/manage",
 		"https:\\\\phone.example.ts.net\\manage",
 		" https://phone.exa\tmple.ts.net/manage ",
+		"https:phone.example.ts.net/manage",
+		"//phone.example.ts.net/manage?u=https://example.com",
+		"https://phone\u3002example.ts.net/manage",
+		"https://phone%EF%BC%8Eexample.ts.net/manage",
+		"https://ph\u00adone.example.ts.net/manage",
+		"https://x@\uff50h%6Fne\uff61example.ts.net:443/manage",
+		"https://phone.example.t\u017f.net/manage",
+		"https://phone.example.ts.net\u3002/manage",
 	} {
 		if !app.isSelfHostURL(u) {
 			t.Errorf("%q was not recognised as DroidPod's own host", u)
@@ -125,7 +133,13 @@ func TestOpenURLToOwnHostIsRefused(t *testing.T) {
 			t.Errorf("open_url %q = %v", u, out)
 		}
 	}
-	for _, u := range []string{"https://example.com/phone.example.ts.net", "https://phone.example.ts.net.evil.com/", "https://other.ts.net/"} {
+	for _, u := range []string{
+		"https://example.com/phone.example.ts.net", "https://phone.example.ts.net.evil.com/", "https://other.ts.net/",
+		"example.com/?u=https://phone.example.ts.net/manage", "https://ph\u043ene.example.ts.net/", "https://%zz/", "https:///", "https:", "",
+		"mailto:me@phone.example.ts.net", "http://192.168.0.10:8080/a", "http://localhost:3000/", "http://127.0.0.1:8123/", "http://[::1]:3000/",
+		"https://user:pw@example.com:8443/a?b#c", "https://한글.한국/", "https://a_b.example.com/", "tel:01012345678",
+		"geo:37.5665,126.9780?q=cafe", "market://details?id=com.example", "spotify:track:1",
+	} {
 		if app.isSelfHostURL(u) {
 			t.Errorf("%q taken for DroidPod's own host", u)
 		}
@@ -138,9 +152,13 @@ func TestOpenURLToOwnHostIsRefused(t *testing.T) {
 	if out["error_code"] != "protected_ui" || out["ok"] != false || b.count("click") != 0 || b.count("open_url") != 0 {
 		t.Errorf("script openUrl to own host = %v (bridge %v)", out, b.list())
 	}
-	// Other hosts still go through.
-	if out, isError := callScriptTool(t, app, fullCaller, "phone_open_url", map[string]any{"url": "https://example.com/"}); isError {
-		t.Errorf("open_url example.com = %v", out)
+	// Other hosts still go through, and reach the phone as they were written.
+	for i, u := range []string{"https://example.com/", "https://한글.한국/길?q=%20", "http://192.168.0.10:8080/a", "http://localhost:3000/"} {
+		if out, isError := callScriptTool(t, app, fullCaller, "phone_open_url", map[string]any{"url": u}); isError || b.count("open_url") != i+1 {
+			t.Errorf("open_url %s = %v", u, out)
+		} else if got := b.params[len(b.params)-1]["url"]; got != u {
+			t.Errorf("the phone was asked to open %v instead of %s", got, u)
+		}
 	}
 }
 

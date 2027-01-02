@@ -96,7 +96,8 @@ is unavailable, add the **MCP URL** from the app as a remote MCP server (often c
 Menu names move around between app versions; look for "connector" or "remote MCP server".
 
 The client opens DroidPod's consent page in your browser. Type the **6-digit pairing code** shown in the
-app and tap **Approve and connect**. No separate DroidPod account or password is needed.
+app and tap **Approve and connect**. No separate DroidPod account or password is needed. If you did not start
+this, tap **Decline**: the client is told, and nothing is connected.
 
 DroidPod keeps clients out of each other's way, and so it does with agents that share one pairing but have a
 connection each, such as the threads of a desktop app. Agents that share a connection are not kept apart. If your
@@ -121,7 +122,8 @@ Open the verification link on the same HTTPS host as the phone’s MCP URL. Matc
 (e.g. `ABCD-EFGH-JKLM`) against the one your agent shows. Review the permissions and enter the
 **six-digit phone code** only on that page. Decline unexpected requests. Return to the agent after
 approval. It checks for a token every five seconds and has ten minutes to finish. No local callback
-is needed. If a client omits `scope` in Device Flow, the server defaults to read-only (`phone:read`).
+is needed. If a client omits `scope` in Device Flow, the server defaults to read-only (`phone:read`). Names
+in `scope` that DroidPod does not know are ignored, so a request with nothing else is read-only too.
 Clients requesting `phone:read phone:control` let you approve full access or narrow it to read-only
 on the consent page (older releases up to v0.7.1 do not show this selector; request `phone:read`
 directly or update DroidPod if you want read-only access).

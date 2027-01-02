@@ -157,7 +157,7 @@
     <string name="clients_none">None paired yet</string>
     <string name="clients_connected_count">%1$d connected</string>
     <string name="clients_connected_with_names">%1$d connected · %2$s</string>
-    <string name="clients_owner_sessions">Browsers signed in to script approvals: %1$d</string>
+    <string name="clients_owner_sessions">Browsers signed in to Take Control and script approvals: %1$d</string>
     <string name="clients_paired_meta">Paired %1$s · %2$s</string>
     <string name="action_revoke">Revoke</string>
     <string name="action_revoking">Revoking…</string>
@@ -449,6 +449,7 @@
     <string name="activity_tool_open_url">Opened a link</string>
     <string name="activity_tool_share">Shared a file or text with an app</string>
     <string name="activity_tool_release">Finished using the screen</string>
+    <string name="activity_tool_request_control">Asked you to take control</string>
     <string name="activity_tool_reply_notification">Replied to a notification</string>
     <string name="activity_tool_notification_action">Acted on a notification</string>
     <string name="activity_tool_read_list">Read a list</string>
@@ -462,7 +463,7 @@
     <string name="activity_event_pairing_failed">Wrong pairing code entered</string>
     <string name="activity_event_pairing_locked">Pairing locked after wrong codes</string>
     <string name="activity_event_pairing_unlocked">Pairing unlocked</string>
-    <string name="activity_event_owner_signed_in">Browser signed in to approve scripts</string>
+    <string name="activity_event_owner_signed_in">Browser signed in to Take Control and script approvals</string>
     <string name="activity_event_client_revoked">Client access revoked</string>
     <string name="activity_event_all_revoked">All access revoked</string>
     <string name="activity_event_paused">DroidPod paused</string>

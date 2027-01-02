@@ -2,6 +2,7 @@ package me.hyunseob.droidpod;
 
 import java.net.URI;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * Checks on the links the app opens in a browser on the user's behalf. They
@@ -10,6 +11,17 @@ import java.util.Locale;
  */
 final class SafeUrls {
     private SafeUrls() {
+    }
+
+    /** What these two events carry is a link to sign in with, whatever it looks like. */
+    private static final Pattern SIGN_IN = Pattern.compile("^(TS_LOGIN_URL|TS_NEEDS_LOGIN)=.+");
+    /** Links to Tailscale's sign-in server act for an account or name a node. Its help pages are on another host. */
+    private static final Pattern TAILSCALE_LINK = Pattern.compile("(?i)(https?://(?:login|controlplane)\\.tailscale\\.com)[/?#]\\S*");
+
+    /** A line of tsfunnel's output or one of its events, as it may stand in the system log: a bug report holds that. */
+    static String forLog(String line) {
+        if (line.startsWith("TS_")) line = SIGN_IN.matcher(line).replaceFirst("$1=[hidden]");
+        return line.contains("://") ? TAILSCALE_LINK.matcher(line).replaceAll("$1/[hidden]") : line;
     }
 
     /** An https link on tailscale.com or one of its subdomains, with no user info or port. */
@@ -44,8 +56,8 @@ final class SafeUrls {
      * the phone's owner, so an agent may never open them in the phone's own
      * browser, where a remembered owner session could approve its own
      * requests. Read leniently, the way a browser would: tabs and line breaks
-     * dropped, backslashes taken as slashes, user info, port, case, a
-     * trailing dot and %-escapes in the host ignored.
+     * dropped, backslashes taken as slashes, user info and port ignored, and
+     * hosts compared in their plain form ({@link HostNames}).
      */
     static boolean isOwnHost(String url, String ownUrl) {
         String own = hostOf(ownUrl);
@@ -69,7 +81,7 @@ final class SafeUrls {
         String s = sb.toString().trim();
         int scheme = s.indexOf("://");
         String rest;
-        if (scheme >= 0) {
+        if (scheme >= 0 && scheme < firstOf(s, "/?#")) {
             rest = s.substring(scheme + 3);
         } else if (s.startsWith("//")) {
             rest = s.substring(2);
@@ -77,7 +89,9 @@ final class SafeUrls {
             // scheme:opaque (mailto:, a deep link without //): no host part.
             int colon = s.indexOf(':');
             String after = s.substring(colon + 1);
-            if (!after.isEmpty() && Character.isDigit(after.charAt(0))) rest = s; // host:port
+            String name = s.substring(0, colon);
+            if (name.equalsIgnoreCase("http") || name.equalsIgnoreCase("https")) rest = after; // a browser adds the slashes
+            else if (!after.isEmpty() && Character.isDigit(after.charAt(0))) rest = s; // host:port
             else return "";
         } else {
             rest = s;
@@ -86,17 +100,12 @@ final class SafeUrls {
         String authority = rest.substring(0, firstOf(rest, "/?#"));
         int at = authority.lastIndexOf('@');
         if (at >= 0) authority = authority.substring(at + 1);
-        String host;
         if (authority.startsWith("[")) {
             int end = authority.indexOf(']');
-            host = end < 0 ? authority : authority.substring(0, end + 1);
-        } else {
-            int colon = authority.indexOf(':');
-            host = colon < 0 ? authority : authority.substring(0, colon);
+            return (end < 0 ? authority : authority.substring(0, end + 1)).toLowerCase(Locale.ROOT);
         }
-        host = percentDecode(host).toLowerCase(Locale.ROOT);
-        while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
-        return host;
+        int colon = authority.indexOf(':');
+        return HostNames.plain(colon < 0 ? authority : authority.substring(0, colon));
     }
 
     private static int firstOf(String s, String chars) {
@@ -106,24 +115,5 @@ final class SafeUrls {
             if (k >= 0 && k < best) best = k;
         }
         return best;
-    }
-
-    private static String percentDecode(String s) {
-        if (s.indexOf('%') < 0) return s;
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '%' && i + 2 < s.length()) {
-                int hi = Character.digit(s.charAt(i + 1), 16);
-                int lo = Character.digit(s.charAt(i + 2), 16);
-                if (hi >= 0 && lo >= 0) {
-                    sb.append((char) (hi * 16 + lo));
-                    i += 2;
-                    continue;
-                }
-            }
-            sb.append(c);
-        }
-        return sb.toString();
     }
 }

@@ -219,16 +219,13 @@ func (a *App) runScript(parent context.Context, opts scriptOptions) map[string]a
 	}
 	defer s.cancel()
 
-	// Source maps are off for the script and for anything it evaluates:
-	// with them on, a "//# sourceMappingURL=" comment makes the parser read
-	// that path from the phone's storage.
-	ast, err := goja.Parse(scriptSource, scriptOpening+opts.Code+"\n})()", parser.WithDisableSourceMaps)
-	var prog *goja.Program
-	if err == nil {
-		prog, err = goja.CompileAST(ast, false)
-	}
+	prog, err := compileScript(scriptOpening + opts.Code + "\n})()")
 	if err != nil {
-		return s.finish(nil, &scriptAbort{Code: "script_syntax_error", Message: clipRunes(inScript(err.Error()), 1000)})
+		ab := &scriptAbort{Code: "script_syntax_error", Message: clipRunes(inScript(err.Error()), 1000)}
+		if errors.Is(err, errScriptTooComplex) {
+			ab.Hint = "Nothing ran. Write the result itself, or calculate with variables while the script runs."
+		}
+		return s.finish(nil, ab)
 	}
 
 	s.vm = goja.New()
