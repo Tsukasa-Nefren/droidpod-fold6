@@ -41,6 +41,8 @@ final class TakeControl {
     private static String viewer = "";
     private static long generation;
     private static long lastSequence;
+    /** The place of the last change of hands among all that tsfunnel asked for. */
+    private static long lastOrder;
     // A status request started before a handoff cannot close its private interval.
     private static volatile Object handoff = new Object();
     private static final int TAP_FRAME_MS = 1200;
@@ -262,6 +264,14 @@ final class TakeControl {
             long wait = begin || end || idleEnd ? Math.max(0, deadline - SystemClock.uptimeMillis() - 100) : 0;
             if (!gate.writeLock().tryLock(wait, TimeUnit.MILLISECONDS)) throw busy();
             try {
+                // tsfunnel drops a claim that took too long or whose page was closed, and undoes it on another connection.
+                // The thread of the first can come here last: it would keep the agents out, and one that returns the phone
+                // would take it from an owner who has it again.
+                long order = p.optLong("order", 0);
+                if (order > 0) {
+                    if (order <= lastOrder) throw denied();
+                    lastOrder = order;
+                }
                 if (end) {
                     if (!session.isEmpty() && blocked(ctx) && !session.equals(viewer)) throw denied();
                     return transition(ctx, "", start, false);
@@ -520,10 +530,16 @@ final class TakeControl {
         while ((remaining = end - SystemClock.uptimeMillis()) > 0) {
             SystemClock.sleep(Math.min(250, remaining));
             checkIdleViewer(ax, end, validUntil);
-            if (!ax.onlyHomeVisible(home, end)) continue;
-            ax.guardScreen(true);
-            ax.guardPixels();
-            if (!ax.onlyHomeVisible(home, end)) continue;
+            try {
+                if (!ax.onlyHomeVisible(home, end)) continue;
+                ax.guardScreen(true);
+                ax.guardPixels();
+                if (!ax.onlyHomeVisible(home, end)) continue;
+            } catch (Ask.AppSlow e) {
+                // A launcher that hangs for a moment. That look proved nothing, and the next one asks everything again.
+                Ask.goOn();
+                continue;
+            }
             checkIdleViewer(ax, end, validUntil);
             return transition(ax, "", start, true);
         }

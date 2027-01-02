@@ -17,6 +17,13 @@ func suspended() time.Duration {
 
 var bootAheadAtStart = bootAhead()
 
+// sinceBoot is the same for every process of the phone and never goes back.
+func sinceBoot() time.Duration {
+	var boot unix.Timespec
+	_ = unix.ClockGettime(unix.CLOCK_BOOTTIME, &boot)
+	return time.Duration(boot.Nano())
+}
+
 // bootAhead is how far CLOCK_BOOTTIME, which counts sleep, is ahead of CLOCK_MONOTONIC.
 func bootAhead() time.Duration {
 	var boot, mono unix.Timespec
