@@ -76,17 +76,29 @@ func (c *roomConn) works(t *testing.T, who string) {
 	}
 }
 
-func (l *limitedListener) idleConns() int {
+// idleConns counts the connections in l.idle, and the idle ones among them. A
+// client can have its answer before the server calls its connection idle, and
+// how long it has been idle counts from then on.
+func (l *limitedListener) idleConns() (listed, idle int) {
 	l.idleMu.Lock()
 	defer l.idleMu.Unlock()
-	return l.idle.Len()
+	for e := l.idle.Front(); e != nil; e = e.Next() {
+		if !e.Value.(*limitedConn).stuck {
+			idle++
+		}
+	}
+	return l.idle.Len(), idle
 }
 
 func waitIdle(t *testing.T, ln *limitedListener, n int) {
 	t.Helper()
-	for end := time.Now().Add(5 * time.Second); ln.idleConns() != n; time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		_, idle := ln.idleConns()
+		if idle == n {
+			return
+		}
 		if time.Now().After(end) {
-			t.Fatalf("%d idle connections, want %d", ln.idleConns(), n)
+			t.Fatalf("%d idle connections, want %d", idle, n)
 		}
 	}
 }
@@ -283,9 +295,14 @@ func TestEveryEndOfAConnectionFreesItsPlace(t *testing.T) {
 	ln, addr, cfg, release := roomServer(t, places)
 	free := func(what string) {
 		t.Helper()
-		for end := time.Now().Add(5 * time.Second); len(ln.slots) != 0 || ln.idleConns() != 0; time.Sleep(time.Millisecond) {
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			taken := len(ln.slots)
+			listed, _ := ln.idleConns()
+			if taken == 0 && listed == 0 {
+				return
+			}
 			if time.Now().After(end) {
-				t.Fatalf("%s: %d places taken, %d idle", what, len(ln.slots), ln.idleConns())
+				t.Fatalf("%s: %d places taken, %d idle", what, taken, listed)
 			}
 		}
 	}
