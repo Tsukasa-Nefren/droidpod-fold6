@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<title>F6 시험 때</title>
+<style>
+body{margin:0;font:18px/1.5 sans-serif;color:#111;background:#fff}
+#bar{position:fixed;top:0;left:0;right:0;height:48px;display:flex;align-items:center;gap:8px;padding:0 8px;background:#e8eef7;z-index:2}
+button{min-height:40px;padding:4px 12px;font:inherit}
+main{padding:56px 12px 24px}
+#truth{overflow-wrap:anywhere}
+#stage{min-height:120px;border:1px solid #999;padding:8px;margin:12px 0}
+#menu{display:flex;flex-wrap:wrap;gap:8px}
+</style>
+</head>
+<body>
+<main style="padding-top:12px">
+<div id="menu">
+<button data-do="appear">늦게 나타나기</button>
+<button data-do="brief">잠깐 나타나기</button>
+<button data-do="leave">사라지기</button>
+<button data-do="flicker">깜박이다 사라지기</button>
+<button data-do="edge">막판 단추</button>
+</div>
+<div id="stage"></div>
+<p id="truth">TRUTH {"n":0}</p>
+</main>
+<script>
+// 한 번 누를 때마다 stage에서 일이 일어나고, 다 끝난 뒤에야 TRUTH에 그 시각(폰의 시계, 1000분의 1초)이 적힌다.
+const stage = document.getElementById('stage'), truth = document.getElementById('truth');
+const wait = ms => new Promise(done => setTimeout(done, ms));
+let n = 0, busy = false;
+const DELAYS = [2000, 2600, 1700, 3100, 2300], EDGE = [2400, 2500, 2600, 2700, 2800];
+function put(tag, text) {
+  const e = document.createElement(tag);
+  e.textContent = text;
+  stage.replaceChildren(e);
+  return Date.now();
+}
+function clear() { stage.replaceChildren(); return Date.now(); }
+const acts = {
+  async appear(d) { await wait(d); const on = put('p', '나타난 글'); await wait(4000); return {on, off: clear()}; },
+  async brief(d) { await wait(d); const on = put('p', '잠깐 글'); await wait(1500); return {on, off: clear()}; },
+  async leave(d) { const on = put('p', '불러오는 중'); await wait(d); return {on, off: clear()}; },
+  async flicker(d) {
+    const on = put('p', '깜박이는 글');
+    for (let i = 0; i < 5; i++) { await wait(d / 5); clear(); await wait(30); put('p', '깜박이는 글'); }
+    await wait(600);
+    return {on, off: clear()};
+  },
+  async edge(d, i) { await wait(EDGE[i % EDGE.length]); const on = put('button', '막판 단추 나옴'); await wait(2500); return {on, off: clear()}; },
+};
+document.getElementById('menu').onclick = async e => {
+  const name = e.target.dataset.do;
+  if (!name || busy) return;
+  busy = true;
+  const start = Date.now(), i = n, t = await acts[name](DELAYS[i % DELAYS.length], i);
+  await wait(300);
+  n++;
+  truth.textContent = 'TRUTH ' + JSON.stringify({n, act: name, start, ...t});
+  busy = false;
+};
+</script>
+</body>
+</html>

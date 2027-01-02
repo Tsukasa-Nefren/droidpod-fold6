@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<title>F6 시험 키보드</title>
+<style>
+body{margin:0;font:18px/1.5 sans-serif;color:#111;background:#fff}
+#bar{position:fixed;top:0;left:0;right:0;height:48px;display:flex;align-items:center;gap:8px;padding:0 8px;background:#e8eef7;z-index:2}
+button{min-height:40px;padding:4px 12px;font:inherit}
+main{padding:56px 12px 24px}
+#truth{overflow-wrap:anywhere}
+#bar input{flex:1;min-width:0;height:36px;font:inherit}
+li{min-height:44px;border-bottom:1px solid #ccc}
+ol{list-style:none;margin:0;padding:0}
+</style>
+</head>
+<body>
+<div id="bar"><input id="box" aria-label="시험 칸" placeholder="시험 칸"></div>
+<main><ol id="rows"></ol></main>
+<script>
+// 처음 화면의 아래쪽(키보드가 가리는 곳)에 있는 줄 하나가 "가려진 줄"이고, 한참 아래에 "먼 줄"이 있다.
+const rows = document.getElementById('rows');
+for (let i = 1; i <= 120; i++) { const li = document.createElement('li'); li.textContent = '보통 줄 ' + i; rows.append(li); }
+const low = [...rows.children].filter(li => li.getBoundingClientRect().bottom < innerHeight * 0.88).pop();
+low.textContent = '가려진 줄';
+rows.children[99].textContent = '먼 줄';
+</script>
+</body>
+</html>

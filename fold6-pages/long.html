@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<title>F6 시험 긴 글</title>
+<style>
+body{margin:0;font:18px/1.5 sans-serif;color:#111;background:#fff}
+#bar{position:fixed;top:0;left:0;right:0;height:48px;display:flex;align-items:center;gap:8px;padding:0 8px;background:#e8eef7;z-index:2}
+button{min-height:40px;padding:4px 12px;font:inherit}
+main{padding:56px 12px 24px}
+#truth{overflow-wrap:anywhere}
+p{overflow-wrap:anywhere;margin:0 0 14px}
+</style>
+</head>
+<body>
+<main style="padding-top:12px">
+<h1 id="head">긴 글</h1>
+<p id="truth"></p>
+<div id="body"></div>
+</main>
+<script>
+// kind: paras(문단 3000개), short(문단 5개), one(글자가 아주 많은 문단 하나), below(화면 아래에 아주 긴 문단)
+const query = new URLSearchParams(location.search), kind = query.get('kind') || 'paras';
+const body = document.getElementById('body');
+const WORDS = '바람 나무 바다 구름 시계 창문 연필 지도 기차 노래'.split(' ');
+function para(text) { const p = document.createElement('p'); p.textContent = text; body.append(p); return p; }
+function words(size) {
+  let out = '', i = 0;
+  while (out.length < size) out += WORDS[i % 10] + (i++ % 97) + ' ';
+  return out.slice(0, size);
+}
+let whole = '';
+if (kind === 'paras') {
+  for (let i = 1; i <= 3000; i++) para('문단 ' + String(i).padStart(4, '0') + ' ' + WORDS[i % 10] + (i === 1 ? ' F6HEAD' : i === 3000 ? ' F6END' : ''));
+} else if (kind === 'short') {
+  for (let i = 1; i <= 5; i++) para('짧은 문단 ' + i);
+} else if (kind === 'one') {
+  const tail = ' F6TAIL';
+  whole = words((Number(query.get('size')) || 120000) - tail.length) + tail;
+  para(whole).id = 'whole';
+} else if (kind === 'below') {
+  for (let i = 1; i <= 60; i++) para('앞 문단 ' + i);
+  para('x'.repeat(90000));
+  para('뒤 문단');
+}
+let sum = 0;
+for (let i = 0; i < whole.length; i++) sum = (sum * 31 + whole.charCodeAt(i)) % 1000003;
+document.getElementById('truth').textContent = 'TRUTH ' + JSON.stringify({kind, length: whole.length, sum});
+</script>
+</body>
+</html>

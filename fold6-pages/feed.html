@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<title>F6 시험 목록</title>
+<style>
+body{margin:0;font:18px/1.5 sans-serif;color:#111;background:#fff}
+#bar{position:fixed;top:0;left:0;right:0;height:48px;display:flex;align-items:center;gap:8px;padding:0 8px;background:#e8eef7;z-index:2}
+button{min-height:40px;padding:4px 12px;font:inherit}
+main{padding:56px 12px 24px}
+#truth{overflow-wrap:anywhere}
+ol{list-style:none;margin:0;padding:0}
+li{border-bottom:1px solid #bbb;padding:14px 0}
+#banner{height:96px;overflow:hidden;background:#fdf3d0}
+#banner i{display:block;width:40px;height:40px;background:#c60;animation:move 2s linear infinite}
+@keyframes move{to{transform:translateX(280px)}}
+</style>
+</head>
+<body>
+<div id="bar"><button id="again">다시 시작</button></div>
+<main>
+<div id="banner" hidden><i></i><span id="ad">광고 1</span></div>
+<ol id="rows"></ol>
+<p id="tail"></p>
+</main>
+<script>
+// mode: more(끝에 닿으면 더 불러옴), self(더 불러온 뒤 스스로 움직임), up(위에 더 붙음), still(그대로), banner(움직이는 배너)
+const query = new URLSearchParams(location.search), mode = query.get('mode') || 'more';
+const total = Number(query.get('rows')) || 84, BATCH = 12, FIRST = 24;
+const JUMPS = [120, 700, 180, 400, 260];
+const rows = document.getElementById('rows'), tail = document.getElementById('tail');
+const up = mode === 'up';
+let low, high, loading = false, loads = 0;
+history.scrollRestoration = 'manual';
+document.getElementById('again').onclick = () => location.replace(location.href);
+
+function row(n) {
+  const li = document.createElement('li');
+  li.textContent = '줄 ' + String(n).padStart(3, '0') + ' 시험';
+  li.style.minHeight = 30 + (n * 37 % 5) * 12 + 'px';
+  return li;
+}
+function add(from, to, before) {
+  const part = document.createDocumentFragment();
+  for (let n = from; n <= to; n++) part.append(row(n));
+  before ? rows.prepend(part) : rows.append(part);
+}
+function label() {
+  tail.textContent = mode === 'still' || mode === 'banner' || up || high === total ? '목록 끝' : '더 불러오는 중';
+}
+function more() {
+  if (loading || high === total) return;
+  loading = true;
+  setTimeout(() => {
+    const to = Math.min(total, high + BATCH);
+    add(high + 1, to);
+    high = to;
+    label();
+    loads++;
+    if (mode === 'self' && high < total) setTimeout(() => { scrollBy(0, JUMPS[loads % JUMPS.length]); loading = false; near(); }, 150);
+    else { loading = false; near(); }
+  }, 500);
+}
+function older() {
+  if (loading || low === 1) return;
+  loading = true;
+  setTimeout(() => {
+    const from = Math.max(1, low - BATCH), was = document.documentElement.scrollHeight;
+    add(from, low - 1, true);
+    low = from;
+    scrollTo(0, scrollY + document.documentElement.scrollHeight - was);
+    loading = false;
+  }, 500);
+}
+function near() {
+  if (up) { if (scrollY < 200) older(); }
+  else if (innerHeight + scrollY > document.documentElement.scrollHeight - 80) more();
+}
+
+if (up) { low = total - FIRST + 1; high = total; document.documentElement.style.overflowAnchor = 'none'; }
+else { low = 1; high = mode === 'more' || mode === 'self' ? FIRST : total; }
+add(low, high);
+label();
+if (mode === 'banner') {
+  document.getElementById('banner').hidden = false;
+  let n = 1;
+  setInterval(() => { document.getElementById('ad').textContent = '광고 ' + (n = n % 5 + 1); }, 900);
+}
+if (up) scrollTo(0, document.documentElement.scrollHeight);
+if (mode === 'more' || mode === 'self' || up) setTimeout(() => addEventListener('scroll', near, {passive: true}), 300);
+</script>
+</body>
+</html>

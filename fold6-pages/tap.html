@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<title>F6 시험 탭</title>
+<style>
+body{margin:0;font:18px/1.5 sans-serif;color:#111;background:#fff}
+#bar{position:fixed;top:0;left:0;right:0;height:48px;display:flex;align-items:center;gap:8px;padding:0 8px;background:#e8eef7;z-index:2}
+button{min-height:40px;padding:4px 12px;font:inherit}
+main{padding:56px 12px 24px}
+#truth{overflow-wrap:anywhere}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+#pad button{min-height:90px}
+#box{width:100%;box-sizing:border-box;height:40px;font:inherit;margin-top:12px}
+</style>
+</head>
+<body>
+<main style="padding-top:12px">
+<p id="truth">TRUTH {"taps":0}</p>
+<div id="pad"></div>
+<input id="box" aria-label="글자 칸" placeholder="글자 칸">
+</main>
+<script>
+// 페이지가 받은 탭을 센다. button은 마지막에 눌린 단추, x와 y는 마지막 탭의 자리(CSS 픽셀)다.
+const pad = document.getElementById('pad'), box = document.getElementById('box'), truth = document.getElementById('truth');
+let taps = 0, last = {};
+for (let i = 1; i <= 9; i++) { const b = document.createElement('button'); b.textContent = '칸 ' + i; pad.append(b); }
+function show() { truth.textContent = 'TRUTH ' + JSON.stringify({taps, ...last, typed: box.value.length}); }
+addEventListener('click', e => {
+  taps++;
+  last = {button: e.target.closest('#pad button')?.textContent || '', x: Math.round(e.clientX), y: Math.round(e.clientY)};
+  show();
+});
+box.addEventListener('input', show);
+</script>
+</body>
+</html>
