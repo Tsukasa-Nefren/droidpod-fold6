@@ -178,9 +178,9 @@ tries to go Home and restore agent access, even if you close the tab.
   requests events when enabled, ignores other keys and never consumes them. Delivery with the
   screen off is not guaranteed. Test it on your device and keep the on-screen **Pause** as a fallback.
 - **Webhooks are optional.** Enabling one sends notification content to the destination you configure.
-- **Updates come from GitHub Releases.** DroidPod checks for a new version once a day and installs it
-  from the app, or when an agent with control access asks for it. It accepts only a newer DroidPod
-  signed with the same key. Both the check and updates by agents can be switched off in **Settings → Updates**.
+- **Updates come from GitHub Releases.** DroidPod checks for a new version once a day. You install it
+  from the app, or an agent with control access does, which is told to ask you first. DroidPod accepts only a
+  newer DroidPod signed with the same key. Both the check and updates by agents can be switched off in **Settings → Updates**.
 
 ## Documentation
 
