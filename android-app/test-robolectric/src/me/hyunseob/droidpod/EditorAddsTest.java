@@ -46,7 +46,10 @@ public class EditorAddsTest {
         public SurroundingText read(int limit) {
             return deaf ? null : new SurroundingText(text, start, end, 0);
         }
-        public void selectAll() { }
+        public void selectAll() {
+            start = 0;
+            end = text.length();
+        }
         public void select(int s, int e) {
             start = s;
             end = e;
@@ -62,7 +65,12 @@ public class EditorAddsTest {
         }
         public void submit(int action) { }
         public void sendKey(KeyEvent e) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getKeyCode() == KeyEvent.KEYCODE_MOVE_END) start = end = text.length();
+            if (e.getAction() != KeyEvent.ACTION_DOWN) return;
+            if (e.getKeyCode() == KeyEvent.KEYCODE_MOVE_END) start = end = text.length();
+            if (e.getKeyCode() != KeyEvent.KEYCODE_DEL) return;
+            text = text.substring(0, start) + text.substring(end);
+            end = start;
+            show();
         }
         void show() {
             field.text(text + below);
@@ -222,6 +230,24 @@ public class EditorAddsTest {
                         assertEquals(how + r, true, r.opt("value_matches"));
                         assertFalse(how + r, r.optString("hint").contains("added"));
                     }
+                }
+            }
+        }
+    }
+
+    /** All of the text is written anew, and the editor puts an indent in. */
+    @Test public void anIndentInATextThatReplacesAllIsNoMatch() throws Exception {
+        for (boolean parts : new boolean[] {false, true}) {
+            for (String[] c : new String[][] {{"if (a) {\nfoo();\n}", "if (a) {\n  foo();\n}"}, {"a {\nb: c\n}", "a {\n\tb: c\n}"}, {"foo(", "foo()"}}) {
+                Editor e = editor(parts, CODE, CODE.length());
+                e.instead = c[1];
+                added(new JSONObject().put("text", c[0]), c[1]);
+                // As it was given, with spaces of another kind, and without a blank line.
+                for (String is : new String[] {c[0], c[0].replace(' ', '\u00a0'), c[0].replace("{\n", "{\n\n")}) {
+                    e = editor(parts, CODE, CODE.length());
+                    e.instead = is;
+                    JSONObject r = type(new JSONObject().put("text", c[0]));
+                    assertEquals(is + r, true, r.opt("value_matches"));
                 }
             }
         }

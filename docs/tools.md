@@ -1237,8 +1237,8 @@ the answer of a `phone_update` whose access ended while it asked GitHub.
   only what differs is selected: the lines, links and formatting that `text` keeps stay as they are. The
   10,000 characters are no limit then. `value_matches` compares the end of the new text and what is around it,
   without counting spaces (`null` when only blank text was typed), and there is no `value_before`. It is `false` when the
-  page has put in something of its own with the text, such as a closing bracket, quote or tag, or an indent: the text is in
-  there all the same, so do not type it again. It is `null` when words stand behind the text that were not there before,
+  page has put in something of its own with the text, such as a closing bracket, quote or tag, or an indent (also when `text` took the place of all that
+  was in the field): the text is in there all the same, so do not type it again. It is `null` when words stand behind the text that were not there before,
   since a page can also only suggest them. If that does
   not work, nothing is typed (`append_unsupported`, `replace_unsupported`, with a `hint`); the same goes for a
   line break alone, which would press Enter. `replace` searches the lines the page has loaded; where blank lines

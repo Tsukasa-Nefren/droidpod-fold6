@@ -10323,6 +10323,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return given == EditorText.Own.UNSEEN || shown == EditorText.Own.NONE ? shown : given;
     }
 
+    /** The same when text was typed over all there was: it is all there has to be then, and only an indent does not show in that. */
+    private static EditorText.Own marksIn(ImeEditor e) {
+        return e != null && e.own() == EditorText.Own.MARKS ? EditorText.Own.MARKS : EditorText.Own.UNSEEN;
+    }
+
     private static BridgeException onlyDeleted(BridgeException why) {
         return BridgeException.unknown(why.code, "The old text is deleted, and the new one did not go in: " + why.getMessage());
     }
@@ -11053,7 +11058,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         arrived = arrived || inTree || active != null && (text.isEmpty() || !active.unsure()) && (over ? active.holds(text, valueBefore) : active.shows(around[0], seen ? around[1] : null));
                         boolean told = seen || (replace == null && text.isEmpty());
                         boolean is = arrived || now() >= end && !EditorText.same(value, valueBefore);
-                        own = is && inWeb && !over ? ownIn(active, around, text, value, valueBefore) : EditorText.Own.UNSEEN;
+                        own = !is || !inWeb ? EditorText.Own.UNSEEN : over ? marksIn(active) : ownIn(active, around, text, value, valueBefore);
                         matches = arrived && told && own != EditorText.Own.MARKS && own != EditorText.Own.WORDS;
                         endUnseen = arrived && !told;
                         // The tree follows the editor a moment later, word by word in a note.

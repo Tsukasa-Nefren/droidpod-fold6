@@ -312,6 +312,7 @@ final class ImeEditor {
      */
     private Spot lookAt(String shown, boolean blankToo, Check check) throws BridgeException {
         proven = false; // that was the last text
+        stale = "";
         inserted = null;
         Spot s = look(check);
         if (shown == null || blankToo && EditorText.blank(s.before + s.selected + s.after)) return s;
@@ -354,7 +355,6 @@ final class ImeEditor {
      */
     String typeOver(String text, String shown, Check check) throws BridgeException {
         deleted.clear();
-        stale = "";
         Spot s = lookBefore(shown, check);
         String held = s.before + s.selected + s.after;
         if (!s.whole) throw BridgeException.notSent("ime_text_incomplete", "This text is too long to select all of it.");
@@ -900,7 +900,8 @@ final class ImeEditor {
     /** What the editor of a web page has put in of its own with the new text, as far as it tells the keyboard. */
     EditorText.Own own() {
         if (proven) return EditorText.Own.NONE;
-        if (!web || !multiline || unsure || behind.length() >= LOOK_LIMIT) return EditorText.Own.UNSEEN;
+        // What an older text has left behind the cursor is in no document, and looks like something new there.
+        if (!web || !multiline || unsure || !stale.isEmpty() || behind.length() >= LOOK_LIMIT) return EditorText.Own.UNSEEN;
         try {
             Spot s = look(LOOK_LIMIT);
             if (!s.selected.isEmpty() || s.after.length() >= LOOK_LIMIT) return EditorText.Own.UNSEEN;
