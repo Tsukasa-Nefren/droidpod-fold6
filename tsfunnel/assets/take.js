@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const labels = JSON.parse(document.body.dataset.labels);
 const setupOnly = location.hash === '#setup';
-const request = setupOnly ? '' : location.hash.slice(1);
+let request = setupOnly ? '' : location.hash.slice(1); // The agent's invitation. It opens the phone once.
 let live = null;
 let visibilityEpoch = 0;
 let canWatch = false; // What the phone said last.
@@ -403,9 +403,12 @@ async function release() {
   else gate('', labels.take_connecting);
   try {
     await post('api/release', {session: v.session});
+    // The phone is back, so the invitation is used up, also for a page that
+    // was hidden meanwhile. Until then it is the way back into this turn.
+    request = '';
+    history.replaceState(null, '', '/take');
     if (live !== v) return;
     stop(v);
-    history.replaceState(null, '', '/take');
     if (watching) return watch();
     gate('direct', labels.take_ended);
   } catch {

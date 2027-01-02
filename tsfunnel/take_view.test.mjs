@@ -964,7 +964,7 @@ test('losing the screen closes the decoder', async () => {
 
 async function watcher(replies = {}) {
   const log = decoder();
-  const v = await viewer('', {binary: true, decoder: log.Decoder, status: {state: 'idle', video: true}, frame: {error: 'screenshot_failed'}, ...replies});
+  const v = await viewer(replies.hash || '', {binary: true, decoder: log.Decoder, status: {state: 'idle', video: true}, frame: {error: 'screenshot_failed'}, ...replies});
   const watch = async () => { v.el.watch.onclick(); await flush(); };
   return {...v, log, watch};
 }
@@ -1039,6 +1039,56 @@ test('returning control goes back to watching on the same page', async () => {
     assert.equal(el.takeOver.disabled, false);
     assert.equal(el.release.disabled, false);
   }
+});
+
+test('the phone can be taken again on the page that returned it', async () => {
+  // The server refuses an invitation that was used: TestTakeInvitationAndControl.
+  const {el, calls, api, watch, claim} = await watcher({claim: {session: 'mine'}, hash: '#invitation'});
+  const requests = op => calls.filter(c => c.op === op).map(c => c.request);
+  await watch();
+  await claim();
+  await el.return.onclick();
+  await flush();
+  assert.equal(calls.at(-1).op, 'watch');
+  await el.takeOver.onclick();
+  await flush();
+  assert.deepEqual(requests('claim'), ['invitation', '']);
+  assert.equal(el.viewer.hidden, false);
+  // Stop watching asks for the state again, which an old invitation would fail too.
+  await el.return.onclick();
+  api.status = {state: 'idle', video: true};
+  await el.release.onclick();
+  await flush();
+  assert.deepEqual(requests('status'), ['invitation', '']);
+  assert.equal(el.ready.hidden, false);
+});
+
+test('a return that failed keeps the invitation, which is the way back into that turn', async () => {
+  const {el, api, calls, claim} = await viewer('#invitation', {release: {error: 'release_failed'}});
+  await claim();
+  await el.return.onclick();
+  await el.retry.onclick();
+  await claim();
+  delete api.release;
+  await el.return.onclick();
+  await claim();
+  assert.deepEqual(calls.filter(c => c.op === 'claim').map(c => c.request), ['invitation', 'invitation', '']);
+});
+
+test('a page that was hidden while the phone was returned does not ask with the old invitation', async () => {
+  const {el, events, document, api, calls, claim} = await viewer();
+  await claim();
+  let complete;
+  api.release = new Promise(r => { complete = r; });
+  const returned = el.return.onclick();
+  document.hidden = true;
+  events.visibilitychange();
+  complete({ok: true});
+  await returned;
+  document.hidden = false;
+  await el.retry.onclick();
+  assert.equal(calls.at(-1).op, 'status');
+  assert.equal(calls.at(-1).request, '');
 });
 
 test('a failed return never claims to be watching', async () => {
