@@ -23,6 +23,12 @@ func TestScriptsWithTooMuchToPrepareAreRefused(t *testing.T) {
 		"an error":   "let a; return " + strings.Repeat("(", 26) + "typeof (1n + 1) && a" + strings.Repeat(") || 0", 26),
 		"no value":   "let a; return " + strings.Repeat("(", 26) + "void (1n + 1) ?? a" + strings.Repeat(") || 0", 26),
 		"never used": "let a; return 1 || a[3n ** 3000000n]",
+		"long power": "return 9n ** 99999999n",
+		"minus two":  "return (-2n) ** 9000000n",
+		"small base": "return (2n ** 60n + 2n - 2n ** 60n) ** 9000000n",
+		"back left":  "return 2n >> -99999999n",
+		"far left":   "return -2n << 9000000n",
+		"twice back": "return 2n << -(-9000000n)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := runTestScript(t, app, fullCaller, "globalAction(\"home\");\n"+code, nil)
@@ -56,6 +62,12 @@ func TestScriptsWithOrdinaryConstantsAreNotRefused(t *testing.T) {
 		"big numbers":       {"return String(((1n << 64n) - 1n) & (2n ** (64n - 1n)))", "9223372036854775808"},
 		"bigger number":     {"return String(2n ** 4096n).length", 1234.0},
 		"small bases":       {"return String(0n ** 2n + 1n ** 9000000n)", "1"},
+		"minus one":         {"return String([(-1n) ** 9000000n, (-1n) ** 9000001n, (3n - 4n) ** 9000001n, (~0n) ** 9000000n])", "1,-1,-1,1"},
+		"zero":              {"return String([0n ** 9000000n, (5n % 5n) ** 9000000n, 0n << 9000000n, (1n >> 9n) << (9000000n / 1n), (1n << 9000n) ** 0n])", "0,0,0,0,1"},
+		"to the right":      {"return String([2n >> 9000000n, -2n >> 9000000n, 1024n >> 9n, -1025n >> 9n])", "0,-1,2,-3"},
+		"less than nothing": {"return String([2n << -9n, -2n << -9000000n, 1024n << -9n, 2n >> -9n])", "0,-1,2,1024"},
+		"long to the right": {"return String([(1n << 100000n) >> 99999n, (1n << 100000n) << -9000000n])", "2,0"},
+		"only an error":     {"try { return 2n ** -9000000n } catch (e) { return e.name }", "RangeError"},
 		"kinds of values":   {"let a; return typeof 1n && typeof 'x' && void 0 || " + strings.Repeat("a || ", 50) + "'x'", "x"},
 		"keys":              {"const a = {b: {c: 7}}; return a['b']['c'] + " + strings.Repeat("a['b']['c'] * ", 300) + "0", 7.0},
 		"count at run time": {"const n = 9000000n; const f = x => x << 9000000n; return String(n)", "9000000"},

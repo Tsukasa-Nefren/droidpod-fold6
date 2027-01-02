@@ -14,9 +14,18 @@ import (
 // postWhileTaken posts body as the paired agent and has the owner take control as soon as the phone is asked for action.
 func postWhileTaken(t *testing.T, action string, body any) (*App, string) {
 	t.Helper()
+	return postWhileTakenOn(t, action, body, nil)
+}
+
+// postWhileTakenOn is for a body that asks for other things before. phone answers those.
+func postWhileTakenOn(t *testing.T, action string, body any, phone func(bridgeRequest) any) (*App, string) {
+	t.Helper()
 	asked := make(chan struct{})
 	a := takeTestApp(t, func(req bridgeRequest) any {
 		if req.Action != action {
+			if phone != nil {
+				return phone(req)
+			}
 			return nil
 		}
 		close(asked)
@@ -40,7 +49,7 @@ func postWhileTaken(t *testing.T, action string, body any) (*App, string) {
 }
 
 // The owner takes control in the middle of a batch. What ran may have done something, what did not run has not, nobody
-// lost access, and a list of tools is still one.
+// lost access, and a list of tools is still one. Reading the apps sends nothing, so nothing of it is unknown.
 func TestABatchThatTheOwnerInterruptsTellsWhatRan(t *testing.T) {
 	call := func(id int, tool string, args map[string]any) map[string]any {
 		return map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}}
@@ -62,18 +71,18 @@ func TestABatchThatTheOwnerInterruptsTellsWhatRan(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &answers); err != nil || len(answers) != 4 {
 		t.Fatalf("%v: %s", err, body)
 	}
-	for i, outcome := range []string{"", outcomeUnknown, outcomeNotSent, ""} {
+	for i, want := range []any{nil, "read", outcomeNotSent, nil} {
 		got := answers[i]
 		if got.ID != i+1 || got.Error != nil {
 			t.Errorf("answer %d: id %d, error %v", i+1, got.ID, got.Error)
-		} else if outcome == "" {
+		} else if want == nil {
 			if len(got.Result.Tools) != len(publishedTools) || got.Result.Content != nil {
 				t.Errorf("answer %d is no list of tools: %v", i+1, got.Result.Content)
 			}
 		} else if len(got.Result.Content) != 1 {
 			t.Errorf("answer %d has no content", i+1)
-		} else if m := decode(t, got.Result.Content[0].Text); m["error_code"] != "owner_control" || m["outcome"] != outcome {
-			t.Errorf("answer %d = %v, want %s", i+1, m, outcome)
+		} else if m := decode(t, got.Result.Content[0].Text); m["error_code"] != "owner_control" || want == "read" && m["outcome"] != nil || want != "read" && m["outcome"] != want {
+			t.Errorf("answer %d = %v, want %s", i+1, m, want)
 		}
 	}
 }
@@ -164,6 +173,110 @@ func TestAnswerAndActivityAgreeOnWhatTheOwnerInterrupted(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// What was over before the owner took control stays what it was, for the agent as for the owner: a tap that was sent was
+// sent, one that was not was not, and only the one under way is unknown. What the calls read does not leave the phone.
+func TestABatchKeepsWhatBecameOfTheCallsBeforeTheOwner(t *testing.T) {
+	call := func(id int, tool string, args map[string]any) map[string]any {
+		return map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}}
+	}
+	phone := func(req bridgeRequest) any {
+		switch req.Action {
+		case "click":
+			switch req.Params["text"] {
+			case "Gone":
+				return map[string]any{"outcome": "not_sent", "error_code": "no_match", "error": "no Secret here"}
+			case "Slow":
+				return map[string]any{"outcome": "unknown", "error_code": "gesture_timeout", "error": "Secret"}
+			case "Half":
+				return map[string]any{"outcome": "sent", "error_code": "screenshot_failed", "error": "Secret"}
+			}
+			return map[string]any{"outcome": "sent", "target": "Secret"}
+		case "get_notifications":
+			return map[string]any{"notifications": []any{map[string]any{"text": "Secret"}}}
+		case "get_tree": // after a click that found nothing
+			return map[string]any{"package": "app", "tree": "Secret"}
+		case "read_list":
+			return map[string]any{"outcome": "not_sent", "items": []any{"Secret"}, "reached_end": true}
+		}
+		return nil
+	}
+	a, got := postWhileTakenOn(t, "scroll", []any{
+		call(1, "phone_click", map[string]any{"text": "Pay"}),
+		call(2, "phone_click", map[string]any{"text": "Gone"}),
+		call(3, "phone_click", map[string]any{"text": "Slow"}),
+		call(4, "phone_click", map[string]any{"text": "Half"}),
+		call(5, "phone_notifications", map[string]any{}),
+		call(6, "phone_read_list", map[string]any{}),
+		scriptCall(7, `click("Pay"); return "Secret"`),
+		scriptCall(8, `notifications(); return "Secret"`),
+		scriptCall(9, `click("Pay"); click("Gone")`),
+		scriptCall(10, `click("Pay"); scroll()`),
+		call(11, "phone_click", map[string]any{"text": "Pay"}),
+	}, phone)
+	var answers []struct {
+		Result struct {
+			IsError bool
+			Content []struct{ Text string }
+		}
+	}
+	want := []struct {
+		outcome any // as the agent hears it
+		result  string
+		says    string
+		ok      any
+	}{
+		{outcomeSent, outcomeSent, "This call was done", nil},
+		{outcomeNotSent, outcomeNotSent, "The owner has control", nil},
+		{outcomeUnknown, outcomeUnknown, "inspect the phone", nil},
+		{outcomeSent, activitySentFailed, "Not all of it was done", nil},
+		{nil, activityOK, "This call was done", nil},
+		{outcomeNotSent, activityOK, "This call was done", nil},
+		{outcomeSent, outcomeSent, "This call was done", true},
+		{outcomeNotSent, activityOK, "This call was done", true},
+		{outcomeSent, activitySentFailed, "Not all of it was done", false},
+		{outcomeUnknown, outcomeUnknown, "inspect the phone", false},
+		{outcomeNotSent, outcomeNotSent, "The owner has control", nil},
+	}
+	if err := json.Unmarshal([]byte(got), &answers); err != nil || len(answers) != len(want) {
+		t.Fatalf("%v: %s", err, got)
+	}
+	if strings.Contains(got, "Secret") {
+		t.Errorf("what was read went out: %s", got)
+	}
+	entries := a.activity.list() // the latest first
+	if len(entries) != len(want) {
+		t.Fatalf("the activity log says %+v", entries)
+	}
+	for i, want := range want {
+		m, e := decode(t, answers[i].Result.Content[0].Text), entries[len(entries)-1-i]
+		if m["outcome"] != want.outcome || m["error_code"] != "owner_control" || !answers[i].Result.IsError || m["ok"] != want.ok ||
+			!strings.Contains(m["error"].(string), want.says) {
+			t.Errorf("answer %d = %v, want %+v", i+1, m, want)
+		}
+		if e.Result != want.result {
+			t.Errorf("the activity log says %s, %s of call %d, want %s", e.Result, e.ErrorCode, i+1, want.result)
+		}
+	}
+}
+
+// The same for a call that is no batch: its entry in the log is made, and then the owner takes control, before its answer goes out.
+func TestAnAnswerThatTheOwnerOvertakesKeepsItsOutcome(t *testing.T) {
+	a := takeTestApp(t, func(req bridgeRequest) any {
+		if req.Action == "click" {
+			return map[string]any{"outcome": "sent", "target": "Secret"}
+		}
+		return nil
+	})
+	answer := a.handleRPC(asAgent("agent"), map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "phone_click", "arguments": map[string]any{"text": "Pay"}}})
+	takeClaim(t, a, "")
+	got := map[string]any{}
+	answerFields(a.unlessTaken(answer), &got)
+	if e := a.activity.list(); len(e) != 1 || e[0].Result != outcomeSent || got["outcome"] != outcomeSent || got["error_code"] != "owner_control" || got["target"] != nil {
+		t.Fatalf("the agent hears %v, the activity log says %+v", got, e)
 	}
 }
 

@@ -172,9 +172,10 @@ func (a *App) controlStatus() controlStatus {
 // off; err is set when the empty state could not be written to disk (the
 // in-memory state is cleared either way). Every in-flight MCP request and
 // script is cancelled, and an owner-page change still on its way is refused
-// (ownerGate).
+// (ownerGate). When it returns, no picture is on its way to a browser any more.
 func (a *App) revokeAll() (clients, tokens int, err error) {
 	a.ownerGate.Lock()
+	defer a.take.sendsTo("").finish(nil) // after the unlock: what a viewer still does may need the gate
 	a.take.interrupt()
 	defer a.ownerGate.Unlock()
 	a.mu.Lock()

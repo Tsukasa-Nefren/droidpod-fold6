@@ -484,13 +484,18 @@ func (a *App) unlessPaused(name string, answer map[string]any) map[string]any {
 	if was["ok"] != nil {
 		m["ok"], m["outputs"], m["logs"] = false, map[string]any{}, []string{}
 	}
+	keepCounts(m, was)
+	addHint(m, "paused")
+	return textResult(answer["id"], marshalResult(m), true)
+}
+
+// keepCounts copies to m what an answer that is held back says of its inputs.
+func keepCounts(m, was map[string]any) {
 	for _, k := range []string{"calls", "mutating_calls", "scrolls", "sent_count", "submit_sent"} {
 		if v, has := was[k]; has {
 			m[k] = v
 		}
 	}
-	addHint(m, "paused")
-	return textResult(answer["id"], marshalResult(m), true)
 }
 
 func imageResult(id any, image map[string]any, text string) map[string]any {
