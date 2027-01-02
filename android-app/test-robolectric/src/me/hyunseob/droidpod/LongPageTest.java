@@ -42,19 +42,23 @@ import org.robolectric.util.ReflectionHelpers;
  * jump. No row may be passed without a word.
  */
 @RunWith(RobolectricTestRunner.class)
-@Config(qualifiers = "xxhdpi", shadows = LongPageTest.Live.class)
+@Config(qualifiers = "xxhdpi", shadows = {LongPageTest.Live.class, WaitsAtOnce.class}, instrumentedPackages = WaitsAtOnce.SERVICE)
 public class LongPageTest {
     private static final String APP = "com.example.planner", ID = "test.id";
     private static final int VIEW = 1200, BAR = 150, ROW = 130;
-    private Thread ticker;
-    private volatile boolean ticking;
 
     /** What happens later, and when. */
     private static final PriorityQueue<Object[]> later = new PriorityQueue<>((a, b) -> Long.compare((Long) a[0], (Long) b[0]));
 
+    /** What happens once the service has asked so many more questions, and how many it has asked. */
+    private static final PriorityQueue<Object[]> whenAsked = new PriorityQueue<>((a, b) -> Long.compare((Long) a[0], (Long) b[0]));
+    private static long questions;
+
     /** A sleep moves the clock at once, so whoever looks at a node hears first what is due. */
     private static void hear() {
         synchronized (later) {
+            questions++;
+            while (!whenAsked.isEmpty() && (Long) whenAsked.peek()[0] <= questions) ((Runnable) whenAsked.poll()[1]).run();
             while (!later.isEmpty() && (Long) later.peek()[0] <= SystemClock.uptimeMillis()) ((Runnable) later.poll()[1]).run();
         }
     }
@@ -62,6 +66,13 @@ public class LongPageTest {
     private static void in(int ms, Runnable what) {
         synchronized (later) {
             later.add(new Object[] {SystemClock.uptimeMillis() + ms, what});
+        }
+    }
+
+    /** At any question: the clock stands still while the service works, so this is how something happens between two of them. */
+    private static void after(int asked, Runnable what) {
+        synchronized (later) {
+            whenAsked.add(new Object[] {questions + asked, what});
         }
     }
 
@@ -75,29 +86,15 @@ public class LongPageTest {
         Live.slow = 0;
         synchronized (later) {
             later.clear();
+            whenAsked.clear();
         }
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
-        ticking = true;
-        Thread app = Thread.currentThread();
-        ticker = new Thread(() -> {
-            while (ticking) {
-                ShadowSystemClock.advanceBy(TestClock.step(app, 4, 1));
-                hear();
-                try {
-                    Thread.sleep(1);
-                } catch (InterruptedException e) {
-                    return;
-                }
-            }
-        });
-        ticker.setDaemon(true);
-        ticker.start();
+        WaitsAtOnce.onTick = LongPageTest::hear;
     }
 
     @After
-    public void stopTicker() throws Exception {
-        ticking = false;
-        ticker.join(1000);
+    public void stopClock() {
+        WaitsAtOnce.onTick = null;
     }
 
     /** Robolectric hands out copies of nodes; here a copy is the same node, and is read anew. */
@@ -120,6 +117,7 @@ public class LongPageTest {
                 ShadowSystemClock.advanceBy(Duration.ofMillis(slow));
                 hear();
             }
+            hear();
             return super.getChild(index);
         }
 
@@ -224,16 +222,33 @@ public class LongPageTest {
         int floatsAt, floatsTo = 300;
         /** Rows come so long after the end came near, and the page then goes on by so much without being asked. */
         int loadsIn = 300, goesOn;
+        /** The next ones come after so many questions instead, or at the latest after this time, and no others meanwhile; -1 for not. */
+        int comesAfter = -1, comesBy = 1300;
+        /** Says for each time anew when they come, how far the page goes on, and whether it does so at once. */
+        java.util.Random whims;
+        private boolean coming;
+        /** More rows come in above the first one, the last of all are there at first, and what is in view stays there. */
+        final boolean above;
 
         Page(int all, int batch, int height, java.util.function.BiConsumer<Node, Integer> filler) {
+            this(all, batch, height, false, filler);
+        }
+
+        Page(int all, int batch, int height, boolean above, java.util.function.BiConsumer<Node, Integer> filler) {
             this.all = all;
             this.batch = batch;
             this.height = height;
+            this.above = above;
             fill = i -> {
                 Node row = node("android.view.View", "listItem");
-                filler.accept(row, i);
-                rows.add(row);
-                list.add(row);
+                filler.accept(row, above ? all - 1 - i : i);
+                if (above) {
+                    rows.add(0, row);
+                    list.addFirst(row);
+                } else {
+                    rows.add(row);
+                    list.add(row);
+                }
             };
             for (int i = 0; i < (batch == 0 ? all : batch); i++) fill.accept(i);
             page.info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
@@ -299,7 +314,14 @@ public class LongPageTest {
             offset = y;
             int top = BAR - y, end = top + rows.size() * height;
             put(list, top, setHeight ? top + VIEW : end, 0, 1000);
-            put(more, end, end + ROW, 0, 1000);
+            if (above) {
+                put(more, top, top + ROW, 0, 1000);
+                top += ROW;
+                end += ROW;
+                put(list, top, end, 0, 1000);
+            } else {
+                put(more, end, end + ROW, 0, 1000);
+            }
             put(layer, end + ROW + BAR, end + ROW + BAR, 0, 1000);
             if (head != null) put(head, Math.max(headStays, headAt - y), Math.max(headStays, headAt - y) + 100, 0, 1000);
             for (int i = 0; i < rows.size(); i++, top += height) {
@@ -331,15 +353,44 @@ public class LongPageTest {
                 for (Node n : page.kids()) if (n != list && n != more && n != layer && n != head) slip(n, by);
             });
             in(150, this::tell);
-            if (rows.size() < all && to + VIEW + ROW > length()) {
+            if (rows.size() < all && (above ? to < ROW : to + VIEW + ROW > length())) load();
+        }
+
+        private void load() {
+            if (comesAfter < 0 && whims == null) {
                 in(loadsIn, () -> {
-                    for (int i = 0; i < batch && rows.size() < all; i++) fill.accept(rows.size());
-                    for (Node n : Live.all.values()) shown(n);
-                    list.into(page.info.getWindow());
-                    stand(offset);
-                    if (goesOn > 0) move(Math.min(length() - VIEW, offset + goesOn));
+                    come();
+                    goOn();
                 });
+                return;
             }
+            if (coming) return;
+            coming = true;
+            boolean apart = whims != null && whims.nextBoolean();
+            Runnable comes = () -> {
+                if (!coming) return;
+                coming = false;
+                if (whims != null) goesOn = whims.nextInt(2000);
+                come();
+                if (apart) after(whims.nextInt(150), this::goOn);
+                else goOn();
+                if (whims == null) comesAfter = -1;
+                if (whims == null) goesOn = 0;
+            };
+            after(whims == null ? comesAfter : whims.nextInt(whims.nextInt(3) == 0 ? 60 : 6000), comes);
+            in(comesBy, comes);
+        }
+
+        private void come() {
+            int had = rows.size();
+            for (int i = 0; i < batch && rows.size() < all; i++) fill.accept(rows.size());
+            for (Node n : Live.all.values()) shown(n);
+            list.into(page.info.getWindow());
+            stand(above ? offset + (rows.size() - had) * height : offset);
+        }
+
+        private void goOn() {
+            if (goesOn > 0) move(above ? Math.max(0, offset - goesOn) : Math.min(length() - VIEW, offset + goesOn));
         }
 
         private void slip(Node n, int by) {
@@ -428,7 +479,11 @@ public class LongPageTest {
     }
 
     private static Page planner(int all) {
-        return new Page(all, 14, ROW, (row, i) -> row.add(node("TextView", "staticText").text("Course " + i),
+        return planner(all, false);
+    }
+
+    private static Page planner(int all, boolean above) {
+        return new Page(all, 14, ROW, above, (row, i) -> row.add(node("TextView", "staticText").text("Course " + i),
                 node("TextView", "staticText").text(i * 3 + " euros")));
     }
 
@@ -849,14 +904,68 @@ public class LongPageTest {
                 Page p = planner();
                 p.loadsIn = loadsIn;
                 p.goesOn = goesOn;
-                JSONObject r = p.read("{\"max_scrolls\":30,\"max_items\":200}");
-                List<String> read = texts(r);
-                read.removeIf(t -> !t.startsWith("Course"));
-                boolean said = r.getBoolean("truncated") || !r.getBoolean("reached_end");
-                List<String> missing = courses();
-                missing.removeAll(read);
-                if (!said && !read.equals(courses())) bad.add("\n" + goesOn + " after " + loadsIn + " ms: missing " + missing + " of " + read.size() + " " + p.did);
+                unsaid(p, goesOn + " after " + loadsIn + " ms", bad);
             }
+        }
+        assertTrue(bad.toString(), bad.isEmpty());
+    }
+
+    /** Reads all of p, and adds to bad what the answer lacks without a word. */
+    private static JSONObject unsaid(Page p, String when, List<String> bad) throws Exception {
+        JSONObject r = p.read("{\"max_scrolls\":30,\"max_items\":200" + (p.above ? ",\"direction\":\"up\"" : "") + "}");
+        List<String> read = texts(r);
+        read.removeIf(t -> !t.startsWith("Course"));
+        boolean said = r.getBoolean("truncated") || !r.getBoolean("reached_end");
+        List<String> missing = courses();
+        missing.removeAll(read);
+        if (!said && !read.equals(courses())) bad.add("\n" + when + ": missing " + missing + " of " + read.size() + " " + p.did);
+        return r;
+    }
+
+    /**
+     * It goes on by less than it shows while the service is between any two questions, and more rows came in where "Loading
+     * more" stood: the first of them was passed, and nothing that was on screen before had gone further than the page shows.
+     */
+    @Test
+    public void rowsThatComeInWhereThePageEndedAreNotPassed() throws Exception {
+        List<String> bad = new ArrayList<>();
+        for (int after = 0; after < 1400; after += 35) {
+            freshInstall();
+            Page p = planner();
+            p.comesAfter = after;
+            p.comesBy = 1900;
+            p.goesOn = 460;
+            JSONObject r = unsaid(p, "after " + after, bad);
+            assertFalse(after + " " + r, r.has("rows_skipped"));
+            assertTrue(after + " so many scrolls: " + r.getInt("scrolls"), r.getInt("scrolls") <= 24);
+        }
+        assertTrue(bad.toString(), bad.isEmpty());
+    }
+
+    /**
+     * More rows come, and the page goes on, between any two questions of the service and by any distance: also while the
+     * rows of one screen are read, and before "Loading more" is on screen again further on.
+     */
+    @Test
+    public void aPageThatGoesOnAtAnyTimeLosesNoRowUnsaid() throws Exception {
+        goesOnAtAnyTime(false);
+    }
+
+    /** The same where older rows come in above, as in a chat. */
+    @Test
+    public void aPageThatGoesBackAtAnyTimeLosesNoRowUnsaid() throws Exception {
+        goesOnAtAnyTime(true);
+    }
+
+    private void goesOnAtAnyTime(boolean above) throws Exception {
+        List<String> bad = new ArrayList<>();
+        for (int seed = 0; seed < 100; seed++) {
+            freshInstall();
+            Page p = planner(84, above);
+            if (above) p.stand(p.length() - VIEW);
+            if (above) p.tell();
+            p.whims = new java.util.Random(seed);
+            unsaid(p, "seed " + seed, bad);
         }
         assertTrue(bad.toString(), bad.isEmpty());
     }

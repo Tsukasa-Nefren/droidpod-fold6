@@ -12616,6 +12616,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final long READ_LIST_RECHECK_MS = 600;
     /** So often it waits for more rows at an end that shows something new but does not scroll on. */
     private static final int READ_LIST_MAX_WAITS = 3;
+    /** So often it reads a screen of a web page again that moved meanwhile. One that never stands still is read as it goes. */
+    private static final int READ_LIST_MAX_REREADS = 6;
 
     /** within / group_selector given as a string ("#id" or a text) or an object. */
     private static Selector selectorValue(Object v, String key) throws Exception {
@@ -13666,6 +13668,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean wentBack = false, tried = false;
         int backs = 3;
         Step last = null;
+        // What was on the screen whose rows were added last; and how often a screen may still be read again.
+        LastSeen told = null;
+        int rereads = READ_LIST_MAX_REREADS;
         // It goes by exactly what it shows: going back brought the last screen again.
         boolean even = false;
         // The list offers to scroll and does not: what holds it does, see holderOfCutList.
@@ -13785,7 +13790,28 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 // Not of a slow app: the rows come first there, and the scroll asks for itself.
                 LastSeen ahead = goes == null || scrolls >= maxScrolls || Ask.isSlow() ? null : LastSeen.of(goes, dir);
                 List<ListRow> rows = readRows(readScope, readBody, item, group, up, sections, loopEnd, partly);
-                if (last != null && last.from < 1 && last.seen != null && joint != ListMerge.PASSED) joint = Math.max(joint, last.seen.look());
+                // By where things are on a web page, and from the screen that was added last, also after a way back. What the
+                // rows say tells less: a line such as "Loading more" comes again behind rows that were passed.
+                LastSeen by = told != null ? told : ahead;
+                boolean sure = false;
+                if (by != null && by.byPlace()) {
+                    by.await();
+                    if (!by.stands()) {
+                        // Some of these rows are of one screen, and some of another.
+                        if (rereads > 0 && now() + READ_LIST_ROUND_MS < loopEnd) {
+                            rereads--;
+                            settleScrollStep(readBody.getWindowId(), now(), settleMode, true, before.watch);
+                            continue;
+                        }
+                        joint = ListMerge.PASSED;
+                        sure = true;
+                    } else if (told != null) {
+                        sure = told.joint() != ListMerge.UNKNOWN;
+                        joint = sure ? told.joint() : Math.max(joint, ListMerge.UNKNOWN);
+                    }
+                } else if (last != null && last.from < 1 && last.seen != null && joint != ListMerge.PASSED) {
+                    joint = Math.max(joint, last.seen.look());
+                }
                 if (scrolls == 0 && scroller != null) {
                     String back = up ? "down" : "up";
                     // A web page offers every direction, always. Other lists may offer to go back from their first row, too.
@@ -13795,16 +13821,25 @@ public class PhoneAccessibilityService extends AccessibilityService {
                                     && (rows.isEmpty() || !isOutermost(rows.get(0), readBody, up)));
                 }
                 boolean recycles = readBody.getCollectionInfo() != null, turn = false;
-                if (joint == ListMerge.PASSED && answer.surelyMeets(rows, recycles) || even && joint == ListMerge.UNKNOWN) joint = ListMerge.JOINED;
+                if (!sure && joint == ListMerge.PASSED && answer.surelyMeets(rows, recycles) || even && joint == ListMerge.UNKNOWN) joint = ListMerge.JOINED;
                 boolean mayTurn = backs > 0 && scrolls + 1 < maxScrolls && now() + 2 * READ_LIST_ROUND_MS < loopEnd;
+                if (sure && joint == ListMerge.PASSED && told != null && mayTurn && listStop(startPkg, windowId) == null) {
+                    // A page goes back to what was read last in one step, wherever that is by now.
+                    backs--;
+                    Step back = new Step();
+                    back.window = readBody.getWindowId();
+                    back.seen = told;
+                    if (joinStep(back, settleMode, true, loopEnd, before.watch)) continue;
+                }
+                int how = sure && joint == ListMerge.PASSED ? ListMerge.SKIPPED : joint;
                 if (wentBack) {
                     // Between the two screens, or the one before again. Either way it goes on from here.
-                    boolean meets = answer.meets(rows, recycles);
+                    boolean meets = sure ? joint == ListMerge.JOINED : answer.meets(rows, recycles);
                     if (!meets && joint == ListMerge.PASSED && mayTurn) {
                         turn = true;
                         backs--;
                     } else {
-                        answer.add(rows, recycles, sections::opens, meets ? ListMerge.UNKNOWN : joint);
+                        answer.add(rows, recycles, sections::opens, meets && !sure ? ListMerge.UNKNOWN : how);
                         even = meets && !answer.progress;
                         joint = ListMerge.JOINED;
                     }
@@ -13812,10 +13847,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     turn = tried = true;
                     backs--;
                 } else {
-                    answer.add(rows, recycles, sections::opens, joint);
+                    answer.add(rows, recycles, sections::opens, how);
                     if (answer.progress) joint = ListMerge.JOINED;
                     tried = false;
                 }
+                // Where the page went back the rows were read before, and the last screen is still the furthest one.
+                if (!turn && (told == null || told.moved() >= 0)) told = ahead;
                 if (answer.full) {
                     truncated = true;
                     stoppedBy = "max_items";
@@ -13973,6 +14010,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 waits = 0;
                 last = step;
                 joint = Math.max(joint, step.joint);
+                if (told != null && told != step.seen) told.look();
                 tried |= step.from > 0 && step.joint == ListMerge.PASSED; // by backToRow
                 wentOn = step.seen != null && step.seen.moved() > 0;
             }

@@ -929,10 +929,10 @@ that a dialog holds the page still, or that the keyboard leaves the app no room 
   The text of a row with several cells stands for that row.
 - A browser can show a page before it tells of it: Samsung Internet does so until the page is loaded to its end, up to 20 seconds with many
   ads. When there is nothing else to read, the call waits up to 15 seconds for that. After that it is `no_list`, and the `hint` says how to go on.
-- When a scroll goes further than the list shows, as on a page that gets more rows at that moment, the list goes back
-  and the rows between are read. This is told by the numbers of the rows or their places on the page, and where neither
-  is known by two screens that share no row. `rows_skipped: true` (with `truncated: true`): it did not go back, so rows
-  may be missing between the two that each pair in `skipped_between` names.
+- When a scroll goes further than the list shows, as on a page that gets more rows at that moment, or a web page goes on
+  by itself, the list goes back and the rows between are read. This is told by the numbers of the rows or their places on
+  the page, and where neither is known by two screens that share no row. `rows_skipped: true` (with `truncated: true`): it
+  did not go back, so rows may be missing between the two that each pair in `skipped_between` names.
 - One `phone_scroll` moves the content by most of what the list shows and leaves a part of it in view, so nothing is passed unread.
   What the fixed bars of a web page cover does not count as shown.
 - Without `node_id`, `phone_scroll` takes the largest list. A text field in a web page counts only from a third of the window on:
