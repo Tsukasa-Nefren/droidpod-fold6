@@ -526,10 +526,11 @@ final class TakeControl {
 
         // Send Home once. Let the previous window or a transient banner disappear.
         long end = Math.min(deadline, SystemClock.uptimeMillis() + 10_000);
+        BridgeException refused = null;
         long remaining;
         while ((remaining = end - SystemClock.uptimeMillis()) > 0) {
             SystemClock.sleep(Math.min(250, remaining));
-            checkIdleViewer(ax, end, validUntil);
+            checkIdleViewer(ax, deadline, validUntil);
             try {
                 if (!ax.onlyHomeVisible(home, end)) continue;
                 ax.guardScreen(true);
@@ -539,11 +540,16 @@ final class TakeControl {
                 // A launcher that hangs for a moment. That look proved nothing, and the next one asks everything again.
                 Ask.goOn();
                 continue;
+            } catch (BridgeException e) {
+                // What is in the way can pass by itself, as a toast of a protected app does. The next look asks everything
+                // again, and what the owner has to do something about is asked for before it (checkIdleViewer).
+                refused = e;
+                continue;
             }
             checkIdleViewer(ax, end, validUntil);
             return transition(ax, "", start, true);
         }
-        throw denied();
+        throw refused != null ? refused : denied();
     }
 
     private static void checkIdleViewer(PhoneAccessibilityService ax, long deadline, long validUntil)

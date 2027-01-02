@@ -232,6 +232,65 @@ public class TakeControlTest {
         }
     }
 
+    private void toastOf(String pkg) {
+        AccessibilityEvent toast = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED);
+        toast.setPackageName(pkg);
+        toast.setClassName("android.widget.Toast");
+        toast.getText().add("Transfer sent");
+        service.onAccessibilityEvent(toast);
+    }
+
+    /** A short message of a protected app keeps the guard from saying yes for some seconds. Then Home is all there is. */
+    @Test public void theReturnByItselfWaitsForAMessageToGo() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        installHome();
+        begin();
+        service.afterAction = () -> {
+            show("test.home");
+            toastOf("test.secret");
+        };
+        long start = SystemClock.uptimeMillis();
+        JSONObject back = rpc.dispatch("take_idle_end", idleViewer(), start + 15500, "", 0);
+        long took = SystemClock.uptimeMillis() - start;
+        assertTrue(back.toString(), back.optBoolean("ok"));
+        assertTrue("the message was still there after " + took + " ms", took >= 4500);
+        assertTrue("took " + took + " ms", took <= 5500);
+        assertEquals(1, service.homePresses);
+        assertFalse(TakeControl.blocked(service));
+    }
+
+    /** One message after the other, or something of a protected app that stays: nobody gets the phone, and the reason is the last one. */
+    @Test public void theReturnByItselfDoesNotGetPastWhatStays() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        installHome();
+        begin();
+        service.afterAction = () -> show("test.home");
+        service.onLook = n -> toastOf("test.secret");
+        long start = SystemClock.uptimeMillis();
+        refusal(rpc.dispatch("take_idle_end", idleViewer(), start + 15500, "", 0), "blocked_notification");
+        assertEquals(10000, SystemClock.uptimeMillis() - start);
+        assertTrue(TakeControl.blocked(service));
+        assertFalse(TakeControl.enterAgent(service));
+    }
+
+    /** What ends the owner's time in control ends the wait for the message as well. */
+    @Test public void aPauseEndsTheWaitForAMessage() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        installHome();
+        begin();
+        service.afterAction = () -> {
+            show("test.home");
+            toastOf("test.secret");
+        };
+        service.onLook = n -> {
+            if (n == 3) TakeControl.freeze();
+        };
+        long start = SystemClock.uptimeMillis();
+        refusal(rpc.dispatch("take_idle_end", idleViewer(), start + 15500, "", 0), "owner_control");
+        assertTrue(SystemClock.uptimeMillis() - start < 2000);
+        assertTrue(TakeControl.blocked(service));
+    }
+
     /** Nobody looks again after a pause or a revocation that came while the launcher was asked. */
     @Test @Config(sdk = 33, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
     public void anInterruptionEndsTheWaitForALauncherThatHangs() throws Exception {
