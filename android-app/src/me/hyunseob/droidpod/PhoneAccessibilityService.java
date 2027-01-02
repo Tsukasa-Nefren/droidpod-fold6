@@ -15500,11 +15500,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
             "desc", "hint", "text_regex", "res_id", "class", "editable", "clickable", "within"};
 
     /**
-     * An event brings the next look of a wait forward, to this long after the last one at the soonest. So many looks in a
-     * row may come early; each time without an event between two looks gives one back. A video, which reports changes all
-     * the time, uses them up and is then looked at as often as an app that reports nothing.
+     * An event gives a wait one look more, this long after the last one at the soonest. The regular looks come when they would without
+     * it: what shows for a moment and is not reported is seen by no other. So many looks may come early, and for every few times
+     * that nothing was reported from one regular look to the next there is one more. A video, which reports changes all the time,
+     * uses them up and is then looked at as often as an app that reports nothing.
      */
-    private static final int EARLY_GAP_MS = 32, EARLY_LOOKS = 8;
+    private static final int EARLY_GAP_MS = 32, EARLY_LOOKS = 8, RESTS_FOR_ONE = 2;
     /** How long what an early look may have got from the middle of a change has to stay. */
     private static final int DOUBT_MS = 80;
 
@@ -15591,7 +15592,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // Whether this look was due, and not brought forward by an event. Only such a one ends a wait in vain.
         boolean isDue = true;
         long due = start;
-        int earlyLeft = EARLY_LOOKS;
+        int earlyLeft = EARLY_LOOKS, rests = 0;
+        // No event since the last look that was due.
+        boolean rested = true;
         // Since when early looks have said yes to what may only be the middle of a change, and whether it has stayed.
         long doubtSince = 0;
         boolean stayed = false;
@@ -15713,16 +15716,22 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 break;
             }
             long looked = now();
-            if (!doubt) {
-                doubtSince = 0;
+            if (!doubt) doubtSince = 0;
+            else if (doubtSince == 0) doubtSince = looked;
+            if (isDue) {
                 due = Math.min(end, looked + (looked - start < 800 ? 80 : 150));
-            } else if (doubtSince == 0) doubtSince = looked;
+                rested = true;
+            }
             long until = doubt ? Math.min(due, doubtSince + DOUBT_MS) : due;
             boolean early = awaitLook(events, earlyLeft > 0 ? looked + EARLY_GAP_MS : until, until);
             isDue = !early && until == due;
             stayed = !early && until != due;
-            if (uiEvents == events) earlyLeft = Math.min(EARLY_LOOKS, earlyLeft + 1);
-            else if (earlyLeft > 0) earlyLeft--;
+            if (early) earlyLeft--;
+            rested &= uiEvents == events;
+            if (isDue && rested && ++rests == RESTS_FOR_ONE) {
+                rests = 0;
+                earlyLeft = Math.min(EARLY_LOOKS, earlyLeft + 1);
+            }
         }
 
         JSONObject out = new JSONObject();
