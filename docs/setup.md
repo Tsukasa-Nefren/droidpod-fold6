@@ -199,6 +199,13 @@ Android allows. For a moving picture, turn on
    is still active, wait 15 seconds. You can also end the session in the
    DroidPod app. **Revoke All** invalidates all owner sessions and removes
    passkey registrations on the phone. Use the pairing code for recovery.
+6. On a computer that is not yours, choose **Sign out of this browser** on
+   `/take` when you are done. Other browsers, passkeys and agents stay as they
+   are. Return control first. Signing out while in control ends it and gives the
+   phone to nobody: agents stay blocked, also after five minutes, until you sign
+   in again and return it or end the session in the DroidPod app. If the page
+   cannot confirm the sign-out, this browser may still be signed in. Try again or
+   use **Revoke All**.
 
 In Public Funnel mode the browser and phone try a direct WebRTC connection
 after the first screen arrives. They use Cloudflare STUN to learn their

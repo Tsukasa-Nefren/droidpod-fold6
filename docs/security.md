@@ -142,7 +142,9 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   screen to return automatically. Going Home leaves recent tasks, widgets
   and notifications intact. Notifications stay private until the server
   confirms the return. An invitation or an MCP token cannot grant
-  viewer access. Revoke All also removes registered passkeys on the phone.
+  viewer access. **Sign out of this browser** on `/take` ends that browser's
+  session, its view and its control, and never returns the phone to agents. It
+  says so only once the phone has stored it. Revoke All also removes registered passkeys on the phone.
 
 **What protects your data on the phone**
 

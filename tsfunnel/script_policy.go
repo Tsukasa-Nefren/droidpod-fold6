@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -573,19 +574,26 @@ func (a *App) clearOwnerCookie(w http.ResponseWriter, r *http.Request) {
 }
 
 // endOwnerSessions signs out one session (key) or, with key "", all of them.
-func (a *App) endOwnerSessions(key string) int {
+// It changes nothing if that cannot be stored: a restart would bring back a
+// session that the owner was told is over.
+func (a *App) endOwnerSessions(key string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	n := 0
-	if key == "" {
-		n = len(a.state.OwnerSessions)
-		a.state.OwnerSessions = make(map[string]OwnerSessionRecord)
-	} else if _, ok := a.state.OwnerSessions[key]; ok {
-		delete(a.state.OwnerSessions, key)
-		n = 1
+	before := a.state.OwnerSessions
+	left := make(map[string]OwnerSessionRecord)
+	if key != "" {
+		if !a.ownerSessionValidLocked(key) {
+			return errOwnerSignedOut
+		}
+		maps.Copy(left, before)
+		delete(left, key)
 	}
-	_ = a.saveStateLocked()
-	return n
+	a.state.OwnerSessions = left
+	if err := a.saveStateLocked(); err != nil {
+		a.state.OwnerSessions = before
+		return err
+	}
+	return nil
 }
 
 // ownerSessionCount counts the sessions still signed in. It changes nothing.

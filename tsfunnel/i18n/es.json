@@ -160,5 +160,9 @@
   "take_watch_black": "La pantalla negra está activada. La imagen volverá cuando se desactive.",
   "take_watch_ended": "Alguien ha tomado el control del teléfono.",
   "take_watch_failed": "Este navegador no puede reproducir el vídeo del teléfono.",
-  "take_ended": "Control devuelto. Puedes cerrar esta página."
+  "take_ended": "Control devuelto. Puedes cerrar esta página.",
+  "take_signout": "Cerrar sesión en este navegador",
+  "take_signed_out": "Sesión cerrada en este navegador.",
+  "take_signed_out_held": "Sesión cerrada en este navegador. Los agentes siguen sin poder usar el teléfono. Para permitírselo, vuelve a iniciar sesión y devuelve el control, o finaliza la sesión privada en DroidPod en el teléfono Android.",
+  "take_signout_failed": "No se pudo confirmar que la sesión se haya cerrado en este navegador. Inténtalo de nuevo o elige Revocar todos en DroidPod en el teléfono Android."
 }

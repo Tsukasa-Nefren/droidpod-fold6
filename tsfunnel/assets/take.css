@@ -57,6 +57,7 @@ button:enabled:active { filter: brightness(1.23) }
 details { margin-top: 12px }
 summary, a { cursor: pointer; padding: 12px 0; color: #6cb6ff; font-size: 14px }
 a { display: block }
+#signout { margin-top: 24px }
 details p { margin-top: 0 }
 #code { text-align: center; font: 600 26px ui-monospace, monospace; letter-spacing: .12em; margin: 12px 0 }
 /* Fit the phone to the space Safari actually leaves us. The editor is the

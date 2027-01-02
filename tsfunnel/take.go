@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type takeControl struct {
 	command    sync.Mutex
 	op         sync.Mutex
 	cancel     context.CancelFunc
+	acting     string // The owner whose request cancel ends.
 	generation uint64
 }
 
@@ -105,6 +107,7 @@ func (t *takeControl) leave() {
 // does not cancel it. A stopped timer may already be waiting on an input.
 type takeIdle struct {
 	timer      *time.Timer
+	owner      string
 	session    string // Android takes the return from this viewer only
 	validUntil int64
 }
@@ -120,7 +123,7 @@ func (a *App) armIdleLocked() {
 	t := &a.take
 	t.cancelIdleLocked()
 	owner := t.owner
-	idle := &takeIdle{session: t.viewer, validUntil: time.Now().Add(takeIdleLimit + 30*time.Second).UnixMilli()}
+	idle := &takeIdle{owner: owner, session: t.viewer, validUntil: time.Now().Add(takeIdleLimit + 30*time.Second).UnixMilli()}
 	msg := takeMessage{Session: idle.session, idle: idle}
 	t.idle = idle
 	idle.timer = time.AfterFunc(takeIdleLimit, func() {
@@ -143,7 +146,7 @@ func (t *takeControl) freezeLocked() {
 	t.generation++
 	if t.cancel != nil {
 		t.cancel()
-		t.cancel = nil
+		t.cancel, t.acting = nil, ""
 	}
 }
 
@@ -434,6 +437,19 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op := r.URL.Path[len("/take/api/"):]
+	if op == "signout" {
+		held, code := a.signOutOwner(owner)
+		switch code {
+		case "":
+			a.clearOwnerCookie(w, r)
+			writeControlJSON(w, 200, map[string]bool{"ok": true, "held": held})
+		case "unauthorized":
+			writeControlJSON(w, 401, map[string]string{"error": code})
+		default:
+			writeControlJSON(w, 500, map[string]string{"error": code})
+		}
+		return
+	}
 	if op == "stream" {
 		a.serveTakeStream(w, r, owner, msg)
 		return
@@ -462,6 +478,35 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeControlJSON(w, 200, data)
+}
+
+// signOutOwner ends one browser's sign-in, and with it all that the browser has
+// of the phone: its control, its watch and the return that its timer would
+// make. Agents get nothing by it. If they were kept out they still are, and
+// held says that nobody but the owner ends that now.
+func (a *App) signOutOwner(owner string) (held bool, code string) {
+	// As with Revoke All, no change that the session asked for comes after this.
+	a.ownerGate.Lock()
+	defer a.ownerGate.Unlock()
+	if err := a.endOwnerSessions(owner); errors.Is(err, errOwnerSignedOut) {
+		return false, "unauthorized"
+	} else if err != nil {
+		return false, "save_failed"
+	}
+	t := &a.take
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.watch != nil && t.watch.owner == owner {
+		t.endWatchLocked("unauthorized")
+	}
+	if t.idle != nil && t.idle.owner == owner {
+		t.cancelIdleLocked()
+	}
+	if t.owner == owner || t.acting == owner {
+		t.freezeLocked()
+	}
+	// A turn that another browser is ending, or a claim that is being undone, opens the phone yet.
+	return t.blocked() && t.idle == nil && !t.orphan && t.cancel == nil, ""
 }
 
 // leaveViewer ends the viewer whose owner gives the phone back, its stream and
@@ -621,7 +666,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			code = "invalid_args"
 			return nil
 		}
-		t.cancel = cancel
+		t.cancel, t.acting = cancel, owner
 		generation = t.generation
 		return nil
 	})
@@ -634,6 +679,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	if code != "" || answer != nil {
 		return answer, code
 	}
+	defer func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.cancel, t.acting = nil, "" // op is held, so they are still this one's
+	}()
 
 	if op == "claim" {
 		a.cancelRuns("")

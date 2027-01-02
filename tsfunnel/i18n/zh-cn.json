@@ -160,5 +160,9 @@
   "take_watch_black": "黑屏模式已开启。关闭后画面会恢复。",
   "take_watch_ended": "有人接管了手机，查看已结束。",
   "take_watch_failed": "此浏览器无法播放手机视频。",
-  "take_ended": "已交还控制权。可以关闭此页面。"
+  "take_ended": "已交还控制权。可以关闭此页面。",
+  "take_signout": "在此浏览器中退出登录",
+  "take_signed_out": "已在此浏览器中退出登录。",
+  "take_signed_out_held": "已在此浏览器中退出登录。代理仍无法使用手机。如需恢复，请重新登录并交还控制权，或在安卓手机的 DroidPod 中结束私密会话。",
+  "take_signout_failed": "无法确认此浏览器是否已退出登录。请重试，或在安卓手机的 DroidPod 中选择全部撤销。"
 }

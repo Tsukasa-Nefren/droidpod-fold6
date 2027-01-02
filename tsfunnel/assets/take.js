@@ -5,6 +5,7 @@ let request = setupOnly ? '' : location.hash.slice(1); // The agent's invitation
 let live = null;
 let visibilityEpoch = 0;
 let canWatch = false; // What the phone said last.
+let signedIn = false;
 
 async function post(path, data, keepalive = false) {
   const controller = new AbortController();
@@ -33,6 +34,8 @@ function gate(panel, message, error = false) {
   $('viewer').hidden = true;
   $('gate').hidden = false;
   for (const id of ['login', 'ready', 'retry', 'direct']) $(id).hidden = id !== panel;
+  if (panel === 'login') signedIn = false;
+  $('signout').hidden = !panel || !signedIn;
   notice(message, error);
 }
 
@@ -51,6 +54,7 @@ async function status(problem = '') {
   gate('', labels.take_connecting);
   try {
     const info = await post('api/status', {request, ...(playsVideo && {video:true})});
+    signedIn = true;
     if (info.paused) throw new Error('server_paused');
     if (info.state === 'active') throw new Error('busy');
     const reconnect = info.state === 'disconnected';
@@ -71,7 +75,20 @@ async function status(problem = '') {
       $('register').classList.add('primary');
     }
   } catch (err) {
+    if (err.message === 'request_expired') signedIn = true; // The server looks at the sign-in first.
     gateError(err);
+  }
+}
+
+// Only what the server confirmed counts. A lost answer may mean either.
+async function signOut() {
+  gate('', labels.take_connecting);
+  try {
+    const {held} = await post('api/signout', {});
+    gate('login', held ? labels.take_signed_out_held : labels.take_signed_out, held);
+  } catch (err) {
+    if (err.message === 'unauthorized') return gateError(err);
+    gate('retry', labels.take_signout_failed, true);
   }
 }
 
@@ -979,6 +996,7 @@ $('signin').onclick = () => authenticate('login');
 $('register').onclick = () => authenticate('register');
 $('pair').onsubmit = e => { e.preventDefault(); authenticate('pair'); };
 $('retry').onclick = () => status();
+$('signout').onclick = signOut;
 $('claim').onclick = $('takeOver').onclick = claim;
 $('watch').onclick = watch;
 $('release').onclick = () => live?.watch ? stopWatching() : $('confirm').showModal();

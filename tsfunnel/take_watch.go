@@ -12,13 +12,14 @@ import (
 // that an input could name. The phone encodes for one viewer at a time, so a
 // new one replaces it.
 type takeWatch struct {
-	done chan struct{}
-	code string // Why it ended. Set once, before done is closed.
+	owner string // the session that watches
+	done  chan struct{}
+	code  string // Why it ended. Set once, before done is closed.
 }
 
 // endWatchLocked ends the running watch for good. The start of a pause or of
-// a private turn calls it, because a watch that waits between two requests to
-// the phone may only look again after the phone was given back.
+// a private turn and a sign-out call it, because a watch that waits between
+// two requests to the phone may only look again after the phone was given back.
 func (t *takeControl) endWatchLocked(code string) {
 	if s := t.watch; s != nil {
 		t.watch, s.code = nil, code
@@ -69,7 +70,7 @@ func (a *App) serveTakeWatch(w http.ResponseWriter, r *http.Request, owner strin
 		writeControlJSON(w, 400, map[string]string{"error": "invalid_args"})
 		return
 	}
-	s := &takeWatch{done: make(chan struct{})}
+	s := &takeWatch{owner: owner, done: make(chan struct{})}
 	if code := a.startWatch(owner, s); code != "" {
 		status := http.StatusConflict
 		if code == "unauthorized" {

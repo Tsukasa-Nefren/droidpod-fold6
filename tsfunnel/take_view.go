@@ -57,6 +57,7 @@ func (a *App) handleTakeView(w http.ResponseWriter, r *http.Request) {
 			"take_unsupported", "take_limit", "take_connecting", "take_live", "take_sending", "take_end",
 			"take_privacy", "take_screen", "take_watching", "take_watch_privacy", "take_watch_stop", "take_watch_off", "take_watch_black", "take_watch_ended", "take_watch_failed",
 			"take_return", "take_check", "take_again", "take_confirm", "take_success", "take_ended",
+			"take_signed_out", "take_signed_out_held", "take_signout_failed",
 			"err_pairing_mismatch", "err_pairing_unavailable", "err_paused",
 		} {
 			labels[k] = cat.T(k)

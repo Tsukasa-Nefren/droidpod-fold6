@@ -1091,6 +1091,43 @@ test('a page that was hidden while the phone was returned does not ask with the 
   assert.equal(calls.at(-1).request, '');
 });
 
+test('signing out is offered to a signed-in browser only', async () => {
+  const offered = async (status, hash) => !(await viewer(hash, {status})).el.signout.hidden;
+  assert.equal(await offered({state: 'idle'}, ''), true);
+  assert.equal(await offered({state: 'idle'}, '#setup'), true);
+  assert.equal(await offered({state: 'active'}, ''), true); // Another window has control.
+  assert.equal(await offered({state: 'idle', paused: true}, ''), true);
+  assert.equal(await offered({error: 'request_expired'}), true);
+  assert.equal(await offered({error: 'unauthorized'}, ''), false);
+  assert.equal(await offered({error: 'forbidden'}, ''), false);
+  let complete;
+  assert.equal(await offered(new Promise(r => { complete = r; }), ''), false);
+  complete({state: 'idle'});
+});
+
+test('signing out says so only when the server confirmed it', async () => {
+  const labels = JSON.parse(strings);
+  for (const [answer, panel, text] of [
+    [{ok: true, held: false}, 'login', labels.take_signed_out],
+    [{ok: true, held: true}, 'login', labels.take_signed_out_held],
+    [{error: 'unauthorized'}, 'login', ''],
+    [{error: 'save_failed'}, 'retry', labels.take_signout_failed],
+    [{then: (_, reject) => reject(new TypeError('offline'))}, 'retry', labels.take_signout_failed],
+  ]) {
+    const {el, calls, api} = await viewer('', {signout: answer});
+    await el.signout.onclick();
+    assert.equal(calls.at(-1).op, 'signout');
+    assert.equal(el[panel].hidden, false);
+    assert.equal(el.notice.textContent, text);
+    assert.equal(el.signout.hidden, panel === 'login');
+    if (panel === 'login') continue;
+    // The server may have done it all the same. Asking again tells.
+    api.status = {error: 'unauthorized'};
+    await el.retry.onclick();
+    assert.equal(el.login.hidden, false);
+  }
+});
+
 test('a failed return never claims to be watching', async () => {
   const {el, calls, watch} = await watcher({claim: {session: 'mine'}, release: {error: 'unknown'}});
   await watch();
