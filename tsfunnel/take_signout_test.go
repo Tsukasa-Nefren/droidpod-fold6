@@ -259,13 +259,20 @@ func TestSignOutWhileTakingUpATurnLeavesItsReturn(t *testing.T) {
 	a := takeTestApp(t, phone.answer)
 	view := takeClaim(t, a, "")
 	takeDo(t, a, "disconnect", view, "")
-	timer, held := a.take.idle, true
+	timer, held := a.take.idle, make(chan bool, 1)
 	phone.after = func(action string) {
 		phone.after = nil
-		held, _ = a.signOutOwner("second")
+		h, _ := a.signOutOwner("second")
+		held <- h
 	}
-	if _, code := a.takeOperation(t.Context(), "claim", "second", takeMessage{}); code != "unauthorized" || held {
-		t.Fatalf("claim %q, held %v", code, held)
+	_, code := a.takeOperation(t.Context(), "claim", "second", takeMessage{})
+	if code != "unauthorized" {
+		t.Fatalf("claim %q", code)
+	}
+	// Signing out ends the claim, which then does not wait for the phone's answer. So signing out can still be under way
+	// in the phone's goroutine here.
+	if <-held {
+		t.Fatal("the page says that agents stay out, though the timer returns the phone")
 	}
 	if a.take.idle != timer || timer.unknown || phone.viewer != view.Session {
 		t.Fatalf("Android has viewer %q, want %q back", phone.viewer, view.Session)
