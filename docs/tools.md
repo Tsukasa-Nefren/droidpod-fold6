@@ -888,6 +888,11 @@ can look like that:
 - In a browser, an empty list half as high again as the window, or a page without a word, in view or not, that has both an empty list and
   another empty part: text was left out. `phone_wait` with `gone` or `text_gone` stays at `matched: false` until the page tells more or the time is up, and adds
   `truncated` and the `hint`. So do a wait for a text and `find()` with `count: 0`; `exists()` and `waitGone()` throw `partly_read`.
+- In a browser, a page that takes up most of its window and is all there is in the tree, without any part: the same, if the page scrolls or has a
+  title. A wait with `gone` or `text_gone` ends with `matched: true` all the same when it has seen the text in the browser's own bars, or on a page with
+  another title, and when the app in front is another one. So does one for a `res_id` with the name of an app in it. For a page that is
+  really empty and has a title, such a wait lasts for all of its `timeout_ms`.
+- An empty tab, a page like that which is loading or belongs to an app that is no browser: the answer is the one without it, with the `hint`.
 - Any other large empty part: a list without results, a canvas, a map or a game without a text for old browsers, a picture that is marked as
   a decoration, a page that is still loading and a page in an app that is no browser have the same one. The answer is the one without it
   (`matched: true`, `count: 0`), with the `hint`.
