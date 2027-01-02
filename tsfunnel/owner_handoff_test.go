@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -72,6 +75,44 @@ func TestABatchThatTheOwnerInterruptsTellsWhatRan(t *testing.T) {
 		} else if m := decode(t, got.Result.Content[0].Text); m["error_code"] != "owner_control" || m["outcome"] != outcome {
 			t.Errorf("answer %d = %v, want %s", i+1, m, outcome)
 		}
+	}
+}
+
+// The owner takes control after the request was let in and before its tool is. Nothing was sent then, and the agent hears so.
+func TestACallThatTheOwnerStopsAtTheDoorWasNotSent(t *testing.T) {
+	click := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "phone_click", "arguments": map[string]any{"text": "Pay"}}}
+	status := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "phone_status", "arguments": map[string]any{}}}
+	for name, body := range map[string]any{"single": click, "batch": []any{click}, "status": status} {
+		t.Run(name, func(t *testing.T) {
+			a := takeTestApp(t, nil) // fails the test if the call gets to the phone
+			now := a.now
+			var armed atomic.Bool
+			claimed := make(chan string, 1)
+			a.now = func() time.Time {
+				// The activity log asks for the time right before the tool is let in.
+				if pc, _, _, _ := runtime.Caller(1); strings.HasSuffix(runtime.FuncForPC(pc).Name(), ".startCall") && armed.CompareAndSwap(true, false) {
+					go func() {
+						_, code := a.takeOperation(context.Background(), "claim", "owner", takeMessage{})
+						claimed <- code
+					}()
+					eventually(t, "the owner never took control", a.take.blocked)
+				}
+				return now()
+			}
+			armed.Store(true)
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("POST", a.publicBase+"/mcp", strings.NewReader(string(compactJSON(body))))
+			r.Header.Set("Authorization", "Bearer example")
+			a.ServeHTTP(w, r)
+			if code := <-claimed; code != "" {
+				t.Fatal("the owner could not take control", code)
+			}
+			got := w.Body.String()
+			if strings.Contains(got, "Interrupted by the owner") || !strings.Contains(got, "owner_control") ||
+				name != "status" && !strings.Contains(got, outcomeNotSent) {
+				t.Error(got)
+			}
+		})
 	}
 }
 

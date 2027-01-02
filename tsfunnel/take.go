@@ -104,6 +104,9 @@ type takeIdle struct {
 	timer      *time.Timer
 	session    string // Android takes the return from this viewer only
 	validUntil int64
+	// A failed reconnect can leave Android with another viewer. Until it knows
+	// this one again the return waits, and is due once the time was up.
+	unknown, due bool
 }
 
 func (t *takeControl) cancelIdleLocked() {
@@ -159,6 +162,24 @@ func (t *takeControl) interrupt() {
 
 func ownerBusy(id any, mutating bool) map[string]any {
 	return errorResult(id, mutating, &phoneError{outcomeNotSent, "owner_control", "The owner has control. Wait for explicit return, then observe the phone again."})
+}
+
+// What phone_status says while the owner has control.
+const ownerStatus = `{"owner_control":true,"message":"Wait for the owner to return control, then read the screen again."}`
+
+// stoppedAtTheDoor reports whether answer is that of a call that was refused
+// for the owner before anything of it went to the phone.
+func stoppedAtTheDoor(answer map[string]any) bool {
+	text := func(answer map[string]any) any {
+		res, _ := answer["result"].(map[string]any)
+		content, _ := res["content"].([]map[string]any)
+		if len(content) == 0 {
+			return nil
+		}
+		return content[0]["text"]
+	}
+	got := text(answer)
+	return got == ownerStatus || got == text(ownerBusy(nil, true)) || got == text(ownerBusy(nil, false))
 }
 
 // The previous action might have reached Android. Never suggest resending it.
@@ -314,6 +335,11 @@ func (a *App) undoClaim(ctx context.Context, generation uint64, told string, blo
 	}
 	t.mu.Unlock()
 	if !a.undoneClaim(ctx, told, idle) {
+		if idle != nil {
+			t.mu.Lock()
+			idle.unknown = true
+			t.mu.Unlock()
+		}
 		a.undoClaimLater(idle, takeUndoAgain)
 	}
 }
@@ -351,6 +377,14 @@ func (a *App) undoneClaim(ctx context.Context, told string, idle *takeIdle) bool
 		}
 		if _, failed := a.takeRPC(ctx, op, m); failed != "" {
 			return false
+		}
+		if idle != nil {
+			t.mu.Lock()
+			idle.unknown = false
+			if idle.due && t.idle == idle {
+				idle.timer.Reset(0)
+			}
+			t.mu.Unlock()
 		}
 	}
 	t.mu.Lock()
@@ -555,6 +589,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			if m.idle != nil {
 				if m.idle != t.idle {
 					code = "disconnected"
+					return nil
+				}
+				if m.idle.unknown {
+					m.idle.due = true // undoneClaim starts it again
+					code = "busy"
 					return nil
 				}
 				t.cancelIdleLocked()
