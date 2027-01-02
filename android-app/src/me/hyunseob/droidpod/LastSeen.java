@@ -173,11 +173,19 @@ final class LastSeen {
             AccessibilityNodeInfo.CollectionItemInfo at = k == null ? null : k.getCollectionItemInfo();
             if (at == null || at.getRowIndex() < 0) continue;
             k.getBoundsInScreen(b);
-            // One without a height is no row anybody could have seen last, but it does come between two others.
-            if (b.isEmpty() && highest == forward) continue;
+            // One without a height is no row anybody could have seen last, but it does come between two others. One that is
+            // only out of view, as a list may keep some beyond its edges, was not seen either way.
+            if (b.isEmpty() && (highest == forward || hasHeight(k))) continue;
             found = found < 0 ? at.getRowIndex() : highest ? Math.max(found, at.getRowIndex()) : Math.min(found, at.getRowIndex());
         }
         return found;
+    }
+
+    @SuppressWarnings("deprecation") // the bounds on screen of a row that is out of view are empty, too
+    private static boolean hasHeight(AccessibilityNodeInfo row) {
+        Rect b = new Rect();
+        row.getBoundsInParent(b);
+        return b.height() > 0;
     }
 
     /**

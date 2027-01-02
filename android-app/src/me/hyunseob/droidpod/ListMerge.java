@@ -56,6 +56,10 @@ final class ListMerge {
         boolean grew;
         /** One of the shared rows says what no other row on these screens does. */
         boolean sure;
+        /** One of them says the same in the view it had, in a list that numbers no rows. */
+        boolean kept;
+        /** All of them only hold a part of the other, and have other numbers. */
+        boolean parts;
         /** None of the shared rows looks as it did where it did (lineUp only). */
         boolean moved;
         /** Reported rows behind that run in prev that are among the new rows of next: they float along (lineUp only). */
@@ -138,6 +142,10 @@ final class ListMerge {
         boolean apart = toldApart(prev, next, recycles, told);
         Result r = find(prev, next, recycles, told, apart ? alike : Collections.emptySet());
         if (told && follows(prev, next, r)) return new Result(0, 0, 0);
+        // Of rows that the edges cut off a part alone is no sign against their numbers: "OK" may be the start of many.
+        if (told && r.parts) return new Result(0, 0, 0);
+        // A list that numbers no rows, and a shared run in other views behind rows that are new: texts that come again further on.
+        if (recycles && !r.kept && isBehindOthers(r, next) && !numbered(prev) && !numbered(next)) return new Result(0, 0, 0);
         if (!told || apart) return r;
         // No view came again: the list has others at each look, or the screens share no row. What several say is no sign of
         // the first, and neither is one row alone: a row told twice is better than a row lost.
@@ -201,6 +209,12 @@ final class ListMerge {
             String key = next.get(r.fresh - i).key;
             r.sure = match.of(r.prevEnd - i, r.fresh - i) >= SAME && once(prev, key) && once(next, key);
         }
+        r.parts = r.aligned();
+        for (int i = 1; i <= r.overlap; i++) {
+            ListRow p = prev.get(r.prevEnd - i), n = next.get(r.fresh - i);
+            r.parts &= match.of(r.prevEnd - i, r.fresh - i) < SAME && p.number != null && n.number != null && !p.number.equals(n.number);
+        }
+        for (int i = 1; i <= r.overlap; i++) r.kept |= isSameTwin(prev.get(r.prevEnd - i), next.get(r.fresh - i), recycles) && saysSame(prev.get(r.prevEnd - i), next.get(r.fresh - i));
         return r;
     }
 
@@ -221,6 +235,18 @@ final class ListMerge {
             ListRow was = prev.get(p);
             if (match.of(p, at) != OTHER || was.view != null && was.view.equals(row.view) && stands(was, row)) return true;
         }
+        return false;
+    }
+
+    /** Whether new rows stand before the shared ones, be it that they say what others say. What the edge cuts off may float there. */
+    private static boolean isBehindOthers(Result r, List<ListRow> next) {
+        if (!r.before.isEmpty()) return true;
+        for (int i = r.fresh - r.overlap - 1; i >= 0; i--) if (!next.get(i).atStart && !next.get(i).atEnd) return true;
+        return false;
+    }
+
+    static boolean numbered(List<ListRow> rows) {
+        for (ListRow r : rows) if (r.number != null) return true;
         return false;
     }
 
@@ -271,7 +297,7 @@ final class ListMerge {
         return isSame(p, n, recycles) && saysSame(p, n);
     }
 
-    private static boolean saysSame(ListRow p, ListRow n) {
+    static boolean saysSame(ListRow p, ListRow n) {
         return p.key.equals(n.key) || ListRow.holds(p.whole.labels(), n.labels()) || ListRow.holds(n.labels(), p.whole.labels());
     }
 

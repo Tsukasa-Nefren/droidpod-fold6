@@ -13052,7 +13052,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         } else {
             nodes.addAll(listRows(body, sections, maybe, limit));
         }
-        List<ListRow> rows = rowsOf(nodes, body, group, limit);
+        List<ListRow> rows = rowsOf(nodes, body, up, group, limit);
         if (item == null && now() < limit && TouchPoint.ofChrome(body)) noteUnread(nodes, rows, body, up, sections, limit);
         if (item == null && WebScroll.isPage(body)) noteInner(body, sections, limit);
         order(rows, body, up);
@@ -13375,13 +13375,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
-    private List<ListRow> rowsOf(List<AccessibilityNodeInfo> nodes, AccessibilityNodeInfo list, Selector group, long limit) {
+    private List<ListRow> rowsOf(List<AccessibilityNodeInfo> nodes, AccessibilityNodeInfo list, boolean up, Selector group, long limit) {
         long half = group != null && group.clickable != null && !nodes.isEmpty() ? halfArea(nodes.get(0)) : 0L;
         List<ListRow> rows = new ArrayList<>();
         for (AccessibilityNodeInfo node : nodes) {
             if (now() >= limit) break;
             ListRow r = rowOf(node, group, half, limit);
-            if (r == null) r = coveredRow(node, list, group, limit);
+            if (r == null) r = coveredRow(node, list, up, group, limit);
             if (r != null) rows.add(r);
         }
         return rows;
@@ -13477,12 +13477,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /**
      * A row that says nothing because all that it says lies behind another window, a taskbar; else null. On the next
-     * screen it can be behind the status bar.
+     * screen it can be behind the status bar. Upwards the same of the first row of an app's list with numbers, when no more
+     * of it than an empty strip is in view: {@link ListScroll} ends with the row above it, and a list that got lower does, too.
      */
-    private ListRow coveredRow(AccessibilityNodeInfo node, AccessibilityNodeInfo list, Selector group, long limit) {
+    private ListRow coveredRow(AccessibilityNodeInfo node, AccessibilityNodeInfo list, boolean up, Selector group, long limit) {
         Rect view = new Rect(), b = new Rect();
         list.getBoundsInScreen(view);
-        boolean covered = false;
+        boolean covered = false, strip = up && node.getCollectionItemInfo() != null && !isWebContentNode(list);
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
         stack.push(node);
         for (int visited = 0; !covered && visited < ROW_LABELS && !stack.isEmpty() && now() < limit; visited++) {
@@ -13494,7 +13495,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 String[] td = c.isVisibleToUser() ? null : shownText(c);
                 if (td == null || td[0].isEmpty() && td[1].isEmpty()) continue;
                 c.getBoundsInScreen(b);
-                covered |= !b.isEmpty() && Rect.intersects(b, view) && isCutOff(b, view, node.getWindowId());
+                covered |= strip && b.bottom <= view.top
+                        || !b.isEmpty() && Rect.intersects(b, view) && isCutOff(b, view, node.getWindowId());
             }
         }
         if (!covered) return null;
@@ -13546,7 +13548,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         List<AccessibilityNodeInfo> nodes = new ArrayList<>();
         AccessibilityNodeInfo all = onlyList(node, 1);
         expandRows(all != null ? all : node, view, 1, new ListSections(), new HashMap<>(), nodes, limit);
-        List<ListRow> parts = rowsOf(nodes, list, group, limit);
+        List<ListRow> parts = rowsOf(nodes, list, up, group, limit);
         order(parts, list, up);
         return parts.isEmpty() ? null : parts;
     }
@@ -14036,6 +14038,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         int rereads = READ_LIST_MAX_REREADS;
         // It goes by exactly what it shows: going back brought the last screen again.
         boolean even = false;
+        // It went back once: from then on what the rows say is enough to tell that two screens meet.
+        boolean checked = false;
+        // Where the list was when it was read last.
+        Rect stood = null;
         // The list offers to scroll and does not: what holds it does, see holderOfCutList.
         boolean standsStill = false;
         // The same of what holds a list: that goes on in it, see moverIn.
@@ -14192,7 +14198,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                                     && (rows.isEmpty() || !isOutermost(rows.get(0), readBody, up)));
                 }
                 boolean recycles = readBody.getCollectionInfo() != null, turn = false;
-                if (!sure && joint == ListMerge.PASSED && answer.surelyMeets(rows, recycles) || even && joint == ListMerge.UNKNOWN) joint = ListMerge.JOINED;
+                Rect stands = new Rect();
+                readBody.getBoundsInScreen(stands);
+                if (!sure && joint == ListMerge.PASSED && answer.surelyMeets(rows, recycles) || even && joint == ListMerge.UNKNOWN && stands.equals(stood)) joint = ListMerge.JOINED;
+                stood = stands;
                 boolean mayTurn = backs > 0 && scrolls + 1 < maxScrolls && now() + 2 * READ_LIST_ROUND_MS < loopEnd;
                 if (sure && joint == ListMerge.PASSED && told != null && mayTurn && listStop(startPkg, windowId) == null) {
                     // A page goes back to what was read last in one step, wherever that is by now.
@@ -14203,9 +14212,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (joinStep(back, settleMode, true, loopEnd, before.watch)) continue;
                 }
                 int how = sure && joint == ListMerge.PASSED ? ListMerge.SKIPPED : joint;
+                answer.wentBack = wentBack;
                 if (wentBack) {
                     // Between the two screens, or the one before again. Either way it goes on from here.
                     boolean meets = sure ? joint == ListMerge.JOINED : answer.meets(rows, recycles);
+                    checked = true;
                     if (!meets && joint == ListMerge.PASSED && mayTurn) {
                         turn = true;
                         backs--;
@@ -14214,7 +14225,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         even = meets && !answer.progress;
                         joint = ListMerge.JOINED;
                     }
-                } else if (joint != ListMerge.JOINED && !tried && mayTurn && (joint == ListMerge.PASSED || !answer.meets(rows, recycles))) {
+                } else if (joint != ListMerge.JOINED && !tried && mayTurn && (joint == ListMerge.PASSED
+                        || !(checked ? answer.meets(rows, recycles) : answer.clearlyMeets(rows, recycles)))) {
                     turn = tried = true;
                     backs--;
                 } else {
@@ -14299,6 +14311,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             AccessibilityNodeInfo inner = moverIn(list, dir, still);
                             handedOver = inner != null;
                             if (handedOver) scroller = list = inner;
+                            // The page in it was one row so far, with all that it says. Its own rows are read before it is
+                            // scrolled: those that were in view still are, unless the page went on by itself.
+                            if (handedOver && told != null && told.byPlace() && told.stands() && told.moved() == 0
+                                    && answer.open(r -> inner.equals(r.view) || r.view instanceof AccessibilityNodeInfo
+                                            && isInside(inner, (AccessibilityNodeInfo) r.view))) {
+                                stall = 0;
+                                continue;
+                            }
                         }
                     } else {
                         if (rows.isEmpty() || offersMore(scroller, dir, shown) && !WebScroll.standsAtEnd(scroller, dir, shown)

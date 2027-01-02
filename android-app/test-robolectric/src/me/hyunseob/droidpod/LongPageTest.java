@@ -1047,7 +1047,10 @@ public class LongPageTest {
         assertTrue(bad.toString(), bad.isEmpty());
     }
 
-    /** The page has not been scrolled in vain when it takes over from the header: it goes by whole screens, as without one. */
+    /**
+     * The page has not been scrolled in vain when it takes over from the header: it goes by whole screens, as without one.
+     * What was read of it under the header, all in one, is not told a second time.
+     */
     @Test
     public void aPageUnderAHeaderTakesNoMoreScrolls() throws Exception {
         int alone = planner(84, 0, false).read("{\"max_scrolls\":30,\"max_items\":200}").getInt("scrolls");
@@ -1058,6 +1061,9 @@ public class LongPageTest {
             JSONObject r = p.read("{\"max_scrolls\":30,\"max_items\":200}");
             assertTrue(p.did + " " + r, r.getBoolean("reached_end") && !r.getBoolean("truncated"));
             assertEquals(p.did + " " + r, new ArrayList<>(), missing(r));
+            List<String> read = texts(r);
+            read.removeIf(t -> !t.contains("Course"));
+            assertEquals("each row is one item: " + p.did, courses(), read);
             // Two for the header, one that moves nothing, and one more as the page shows a little less.
             assertTrue(alone + " without a header: " + p.did, r.getInt("scrolls") <= alone + 4);
         }
