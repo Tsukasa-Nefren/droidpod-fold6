@@ -96,7 +96,8 @@ is unavailable, add the **MCP URL** from the app as a remote MCP server (often c
 Menu names move around between app versions; look for "connector" or "remote MCP server".
 
 The client opens DroidPod's consent page in your browser. Type the **6-digit pairing code** shown in the
-app and tap **Approve and connect**. No separate DroidPod account or password is needed.
+app and tap **Approve and connect**. No separate DroidPod account or password is needed. If you did not start
+this, tap **Decline**: the client is told, and nothing is connected.
 
 DroidPod keeps clients out of each other's way, and so it does with agents that share one pairing but have a
 connection each, such as the threads of a desktop app. Agents that share a connection are not kept apart. If your

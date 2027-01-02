@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -270,6 +271,90 @@ func TestResolveGrantedScope(t *testing.T) {
 			t.Errorf("resolveGrantedScope(%q, %q) = (%q, %v), want (%q, %v)", tc.req, tc.chosen, got, ok, tc.want, tc.ok)
 		}
 	}
+}
+
+// Declining tells the client, and is otherwise as if the page had been closed.
+func TestConsentCanBeDeclined(t *testing.T) {
+	app, _, srv := newTestApp(t)
+	clientID := registerClient(t, srv, testRedirect, "myapp://callback?from=droidpod")
+	q := authorizeForm(clientID, "")
+	q.Del("pairing_code")
+	for lang, label := range map[string]string{"en": "Decline", "ko": "거절", "es": "Rechazar", "zh-CN": "拒绝"} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/oauth/authorize?"+q.Encode(), nil)
+		req.Header.Set("Accept-Language", lang)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		page := string(b)
+		// The field for the code is required, and Enter in it must go on meaning Approve.
+		approve, decline := strings.Index(page, `<button type="submit">`), strings.Index(page, `name="deny" value="1" formnovalidate>`+label+`</button>`)
+		if approve < 0 || decline < approve || strings.Count(page, `name="deny"`) != 1 {
+			t.Errorf("%s: no button to decline after the one to approve:\n%s", lang, page)
+		}
+	}
+
+	decline := func(change func(url.Values)) *http.Response {
+		t.Helper()
+		form := authorizeForm(clientID, "")
+		form.Set("deny", "1")
+		if change != nil {
+			change(form)
+		}
+		resp, _ := postAuthorize(t, srv, form)
+		return resp
+	}
+	declined := func(resp *http.Response, target, state string) {
+		t.Helper()
+		loc, err := url.Parse(resp.Header.Get("Location"))
+		if err != nil || resp.StatusCode != http.StatusFound || !strings.HasPrefix(loc.String(), target) {
+			t.Fatalf("declined: status %d, location %q", resp.StatusCode, loc)
+		}
+		if q := loc.Query(); q.Get("error") != "access_denied" || q.Get("state") != state || q.Has("state") != (state != "") || q.Has("code") {
+			t.Fatalf("the client was told %v", q)
+		}
+	}
+	declined(decline(nil), testRedirect, "state-xyz")
+	declined(decline(func(f url.Values) { f.Del("state") }), testRedirect, "")
+	declined(decline(func(f url.Values) { f.Set("redirect_uri", "myapp://callback?from=droidpod") }), "myapp://callback?", "state-xyz")
+	// Whatever else is in the form: a right or a wrong code, a ticked box, a choice of access.
+	resp := decline(func(f url.Values) {
+		f.Set("pairing_code", testCode)
+		f.Set("remember_owner", "1")
+		f.Set("grant_scope", scopeFull)
+	})
+	declined(resp, testRedirect, "state-xyz")
+	if c := ownerCookie(resp); c != nil {
+		t.Errorf("declining signed the browser in: %v", c)
+	}
+	for range pairingFreeAttempts + 1 {
+		declined(decline(func(f url.Values) { f.Set("pairing_code", "111111") }), testRedirect, "state-xyz")
+	}
+	app.mu.Lock()
+	codes, failures := len(app.authCodes), app.pairFailures
+	app.mu.Unlock()
+	if codes != 0 || failures != 0 {
+		t.Errorf("declining left %d codes and %d wrong tries behind", codes, failures)
+	}
+
+	// It sends nobody to an address that is not the client's, and nothing unclear counts as a no.
+	for name, change := range map[string]func(url.Values){
+		"another address": func(f url.Values) { f.Set("redirect_uri", "https://evil.example/callback") },
+		"unknown client":  func(f url.Values) { f.Set("client_id", "client_unknown") },
+		"no PKCE":         func(f url.Values) { f.Del("code_challenge") },
+		"twice":           func(f url.Values) { f["deny"] = []string{"1", "0"} },
+	} {
+		if resp := decline(change); resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Location") != "" {
+			t.Errorf("%s: status %d, location %q", name, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	if resp := decline(func(f url.Values) { f.Set("deny", "0") }); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("deny=0 without a code: status %d, want the page again", resp.StatusCode)
+	}
+	// The same request can still be approved later.
+	approve(t, srv, clientID)
 }
 
 func TestConsentDownscopingAuthCode(t *testing.T) {
