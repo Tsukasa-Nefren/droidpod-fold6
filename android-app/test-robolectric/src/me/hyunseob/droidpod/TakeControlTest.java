@@ -232,6 +232,104 @@ public class TakeControlTest {
         }
     }
 
+    private void homeScreen(int rows) {
+        A11y window = screen();
+        Node page = Node.of("test.home", "android.widget.FrameLayout", 0, 0, 320, 470);
+        for (int r = 0; r < rows; r++) {
+            Node row = Node.of("test.home", "android.view.ViewGroup", 0, 20 * r, 320, 20 * r + 20);
+            for (int c = 0; c < 6; c++) {
+                row.add(Node.of("test.home", "android.widget.TextView", 50 * c, 20 * r, 50 * c + 50, 20 * r + 20).text("App " + r + c).click());
+            }
+            page.add(row);
+        }
+        Node root = Node.of("test.home", "android.widget.FrameLayout", 0, 0, 320, 470).add(page);
+        window.app("Home", root);
+        ReflectionHelpers.callInstanceMethod(root.info, "setSealed", ReflectionHelpers.ClassParameter.from(boolean.class, true));
+        shadowOf(service).setWindows(window.service.getWindows());
+        shadowOf(service).setRootInActiveWindow(window.service.getRootInActiveWindow());
+    }
+
+    /**
+     * The return by itself with a launcher of 74 parts that takes so long for each answer, as tsfunnel asks for it: with
+     * 15.5 seconds.
+     */
+    private JSONObject returnToABusyHome(long ms, java.util.function.IntConsumer look) throws Exception {
+        SlowApps.reset();
+        installHome();
+        begin();
+        service.looks = 0;
+        service.onLook = look;
+        service.afterAction = () -> {
+            homeScreen(10);
+            SlowApps.takes("test.home", ms);
+        };
+        try {
+            return rpc.dispatch("take_idle_end", idleViewer(), SystemClock.uptimeMillis() + 15500, "", 0);
+        } finally {
+            SlowApps.reset();
+        }
+    }
+
+    /** Every answer comes, and all of them together take longer than one look had. The return goes on until it has seen everything. */
+    @Test @Config(sdk = 32, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void theReturnByItselfHasTimeForAHomeScreenThatAnswersSlowly() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        for (long ms : new long[] {100, 140, 180}) {
+            long start = SystemClock.uptimeMillis();
+            JSONObject back = returnToABusyHome(ms, n -> { });
+            long took = SystemClock.uptimeMillis() - start;
+            assertTrue(ms + " ms for each answer: " + back + " after " + took + " ms", back.optBoolean("ok"));
+            assertTrue("not all of it was asked for: " + took, took >= 70 * ms);
+            assertTrue("tsfunnel waits no longer: " + took, took <= 15500);
+            assertFalse(TakeControl.blocked(service));
+        }
+    }
+
+    /** With less time than all answers need nobody has seen all of Home, so the phone stays the owner's. */
+    @Test @Config(sdk = 32, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void aHomeScreenThatWasNotSeenInTimeGivesNobodyThePhone() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        long start = SystemClock.uptimeMillis();
+        refusal(returnToABusyHome(400, n -> { }), "app_slow");
+        long took = SystemClock.uptimeMillis() - start;
+        assertTrue("gave up after " + took + " ms", took >= 15000);
+        assertTrue("went on for " + took + " ms", took <= 18000);
+        assertTrue(TakeControl.blocked(service));
+        assertFalse(TakeControl.enterAgent(service));
+    }
+
+    /** The guard reads all of a slow Home, and then another app is there, or the phone is paused: that look counts for nothing. */
+    @Test @Config(sdk = 32, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void whatComesDuringASlowLookKeepsThePhoneTheOwners() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        refusal(returnToABusyHome(140, n -> {
+            if (n == 1) show("test.form");
+        }), "owner_control");
+        assertTrue(TakeControl.blocked(service));
+        call("take_end", new JSONObject());
+        refusal(returnToABusyHome(140, n -> {
+            if (n == 1) TakeControl.freeze();
+        }), "owner_control");
+        assertTrue(TakeControl.blocked(service));
+    }
+
+    /** Home changes while the guard reads it, as when its window goes over to the recent apps. Only a look at what is there now counts. */
+    @Test @Config(sdk = 32, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void aHomeScreenThatChangesDuringTheLookIsLookedAtAgain() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        java.util.function.IntConsumer changes = n -> {
+            if (n != 1) return;
+            AccessibilityEvent e = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+            e.setPackageName("test.home");
+            e.setClassName("android.widget.FrameLayout");
+            service.onAccessibilityEvent(e);
+        };
+        assertTrue(returnToABusyHome(1, changes).optBoolean("ok"));
+        assertEquals("two looks, each of which asks twice", 4, service.looks);
+        refusal(returnToABusyHome(140, changes), "owner_control"); // no time is left for another one
+        assertTrue(TakeControl.blocked(service));
+    }
+
     private void toastOf(String pkg) {
         AccessibilityEvent toast = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED);
         toast.setPackageName(pkg);

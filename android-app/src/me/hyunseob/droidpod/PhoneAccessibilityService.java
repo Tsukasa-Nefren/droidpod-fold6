@@ -3684,6 +3684,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * comes on, this waits until it is there, and while a protected page closes, until it is gone.
      */
     public void guardPixels() throws BridgeException {
+        guardPixels(0);
+    }
+
+    /** @param until the uptime until which an app that is slow may take to show all it has; 0 for the usual {@link #patience} */
+    void guardPixels(long until) throws BridgeException {
         if (LegacyScreenCapture.consentPending()) {
             throw BridgeException.guarded("protected_ui",
                     "DroidPod is asking for screenshot permission on the phone.");
@@ -3768,7 +3773,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 found[1] = str(n.getPackageName());
                 return false;
             };
-            Walked end = walked(root, shown, now() + patience(), leftOut);
+            Walked end = walked(root, shown, until > 0 ? until : now() + patience(), leftOut);
             if ("unsure".equals(found[0])) throw ShadeRows.unsure();
             if ("blocked_notification".equals(found[0])) {
                 throw BridgeException.guarded("blocked_notification",

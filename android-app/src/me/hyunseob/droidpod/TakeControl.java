@@ -46,6 +46,8 @@ final class TakeControl {
     // A status request started before a handoff cannot close its private interval.
     private static volatile Object handoff = new Object();
     private static final int TAP_FRAME_MS = 1200;
+    /** What is left of a return's time for the change of hands itself. */
+    private static final int TRANSITION_MS = 200;
     // The viewer sends the number of the picture it shows. A new number for each
     // of 30 pictures a second would push the one it still shows out of the list.
     private static final int VIDEO_FRAME_MS = 400;
@@ -526,16 +528,21 @@ final class TakeControl {
 
         // Send Home once. Let the previous window or a transient banner disappear.
         long end = Math.min(deadline, SystemClock.uptimeMillis() + 10_000);
+        // Nobody waits for this return, so a look that began by then has the time tsfunnel gives: a launcher that is slow
+        // with each answer needs that to show all it has, and a look that ends before proves nothing.
+        long limit = deadline - TRANSITION_MS;
         BridgeException refused = null;
         long remaining;
         while ((remaining = end - SystemClock.uptimeMillis()) > 0) {
             SystemClock.sleep(Math.min(250, remaining));
-            checkIdleViewer(ax, deadline, validUntil);
+            checkIdleViewer(ax, limit, validUntil);
+            long layout = ax.ownerLayout();
             try {
-                if (!ax.onlyHomeVisible(home, end)) continue;
+                if (!ax.onlyHomeVisible(home, limit)) continue;
                 ax.guardScreen(true);
-                ax.guardPixels();
-                if (!ax.onlyHomeVisible(home, end)) continue;
+                ax.guardPixels(limit);
+                // What a slow look saw first is seconds old by now: the launcher can show the recent apps in the same window.
+                if (!ax.onlyHomeVisible(home, limit) || layout != ax.ownerLayout()) continue;
             } catch (Ask.AppSlow e) {
                 // A launcher that hangs for a moment. That look proved nothing, and the next one asks everything again.
                 Ask.goOn();
@@ -546,7 +553,7 @@ final class TakeControl {
                 refused = e;
                 continue;
             }
-            checkIdleViewer(ax, end, validUntil);
+            checkIdleViewer(ax, limit, validUntil);
             return transition(ax, "", start, true);
         }
         throw refused != null ? refused : denied();
