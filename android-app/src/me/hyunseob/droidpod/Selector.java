@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -580,7 +581,7 @@ final class Selector {
     static boolean find(Pattern re, String s) {
         if (s.isEmpty()) return re.matcher("").find();
         if (s.length() > MAX_REGEX_INPUT) s = s.substring(0, MAX_REGEX_INPUT);
-        Matcher m = re.matcher(new TimedChars(s, System.nanoTime() + REGEX_BUDGET_MS * 1_000_000L));
+        Matcher m = re.matcher(new TimedChars(s, clock.getAsLong() + REGEX_BUDGET_MS * 1_000_000L));
         return m.find();
     }
 
@@ -591,12 +592,12 @@ final class Selector {
      * @return null when it was not found and the time was up before the last part
      */
     static Boolean findInLong(Pattern re, String s) {
-        long end = System.nanoTime() + REGEX_BUDGET_MS * 1_000_000L;
+        long end = clock.getAsLong() + REGEX_BUDGET_MS * 1_000_000L;
         if (find(re, s)) return true;
         int step = MAX_REGEX_INPUT / 2;
         for (int from = step; from + step < s.length(); from += step) {
-            if (System.nanoTime() >= end) return null;
-            Matcher m = re.matcher(new TimedChars(s, System.nanoTime() + REGEX_BUDGET_MS * 1_000_000L));
+            if (clock.getAsLong() >= end) return null;
+            Matcher m = re.matcher(new TimedChars(s, clock.getAsLong() + REGEX_BUDGET_MS * 1_000_000L));
             m.region(from, Math.min(s.length(), from + MAX_REGEX_INPUT)).useAnchoringBounds(false).useTransparentBounds(true);
             if (m.find()) return true;
         }
@@ -757,6 +758,14 @@ final class Selector {
         return out.toLowerCase(Locale.ROOT).replace('\u2010', '-').replace('\u2011', '-');
     }
 
+    /** What the time of a match is measured with, in ns. */
+    private static volatile LongSupplier clock = System::nanoTime;
+
+    /** A clock of the test's own, or null for the real one. */
+    static void setClockForTest(LongSupplier c) {
+        clock = c == null ? System::nanoTime : c;
+    }
+
     private static String nz(String s) {
         return s == null ? "" : s;
     }
@@ -779,7 +788,7 @@ final class Selector {
 
         @Override
         public char charAt(int i) {
-            if ((++reads & 0x3ff) == 0 && System.nanoTime() > deadlineNanos) throw new RegexTimeout();
+            if ((++reads & 0x3ff) == 0 && clock.getAsLong() > deadlineNanos) throw new RegexTimeout();
             return s.charAt(i);
         }
 

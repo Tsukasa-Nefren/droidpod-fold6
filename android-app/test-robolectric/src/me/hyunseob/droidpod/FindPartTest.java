@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -28,7 +29,7 @@ import org.robolectric.shadows.ShadowSystemClock;
 
 /** find says that something is not there only after it got to see all of the screen; else it says that it did not. */
 @RunWith(RobolectricTestRunner.class)
-@Config(shadows = FindPartTest.Holes.class)
+@Config(shadows = {FindPartTest.Holes.class, WaitsAtOnce.class}, instrumentedPackages = WaitsAtOnce.SERVICE)
 public class FindPartTest {
     private static final String APP = "com.example.app", HOME = "com.sec.android.app.launcher";
     private static final int APPLICATION = AccessibilityWindowInfo.TYPE_APPLICATION;
@@ -43,12 +44,15 @@ public class FindPartTest {
         Holes.closesWith = null;
         Holes.restsAfter.set(0);
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
-        SlowApps.startClock(); // find waits a second for an empty page
+        // An expression takes as long as it has to look, on a busy computer as well: 40 µs for each time it asks for the
+        // time, once in 1,024 characters. a+9 on 1,000 times a takes 39 of its 50 ms.
+        AtomicLong nanos = new AtomicLong();
+        Selector.setClockForTest(() -> nanos.addAndGet(40_000));
     }
 
     @After
-    public void stopClock() {
-        SlowApps.stopClock();
+    public void realClock() {
+        Selector.setClockForTest(null);
     }
 
     /** Nodes whose children the app lists and does not give. */
