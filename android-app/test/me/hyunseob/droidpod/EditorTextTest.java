@@ -143,6 +143,13 @@ final class EditorTextTest {
             {"", "((", "", "((", "", "NONE"},
             {"(", "(", "", "(((", "(", "NONE"}, // one more of the same: there is no telling
             {"", "", "", "", "", "UNSEEN"},
+            // What the field shows further down changes with the text.
+            {"a\nb", " foo(", "", "a\nb foo(" + rest + "6", "a\nb" + rest + "1", "NONE"},
+            {"a\nb", " foo(", "", "a\nb foo()" + rest + "6", "a\nb" + rest + "1", "MARKS"},
+            {"a\nb", " foo(", "", "a\nb foo(\nSaved *", "a\nb\nSaved", "NONE"},
+            {"a\nb", " foo(", "", "a\nb foo(\nLine 10", "a\nb\nLine 1", "NONE"},
+            {"a\nb", " foo(", "", "a\nb foo(\nLine 6", "a\nb\nLine 1", "WORDS"},
+            {"a(", "(", ")", "a(())", "a()", "MARKS"},
         };
         String line = "word ".repeat(40) + "(";
         Check.eq("MARKS", "" + EditorText.own("if (x) {", "\n" + line, "", "  " + line, "\n" + line), "the indent of the only line there is");

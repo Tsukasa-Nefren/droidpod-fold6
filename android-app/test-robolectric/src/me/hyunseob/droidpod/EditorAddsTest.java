@@ -1,6 +1,7 @@
 package me.hyunseob.droidpod;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -38,6 +39,8 @@ public class EditorAddsTest {
         String text;
         int start, end;
         boolean deafLater, deaf;
+        /** What becomes of the lines below once something is typed. */
+        String belowThen;
         final List<String> typed = new ArrayList<>();
 
         public SurroundingText read(int limit) {
@@ -53,6 +56,7 @@ public class EditorAddsTest {
             String in = instead == null ? s : instead;
             text = text.substring(0, start) + in + adds + text.substring(end);
             start = end = start + in.length();
+            if (belowThen != null) below = belowThen;
             show();
             deaf = deafLater;
         }
@@ -191,6 +195,33 @@ public class EditorAddsTest {
                     e.show();
                     JSONObject r = type(text(c[0], how));
                     assertEquals(how + String.join("|", c[0], "" + c[1], c[2]) + r, true, r.opt("value_matches"));
+                }
+            }
+        }
+    }
+
+    /** What a field shows below its text can change with it, such as the place of the cursor: nothing of that stands behind the text. */
+    @Test public void aStatusLineThatGoesOnIsNotFromTheEditor() throws Exception {
+        String status = "\n0 problems | UTF-8 | LF | TypeScript | Spaces: 2 | Ln 5, Col ";
+        for (String how : new String[] {"append", "at_cursor"}) {
+            for (boolean adds : new boolean[] {false, true}) {
+                for (String[] c : new String[][] {{status + 1, status + 6}, {status + 9, status + 10}, {"\nSaved", "\nSaved *"}}) {
+                    Editor e = editor(true, CODE, CODE.length());
+                    e.below = c[0];
+                    e.belowThen = c[1];
+                    e.adds = adds ? ")" : "";
+                    e.deafLater = true;
+                    e.show();
+                    if (adds && c[1].endsWith("*")) {
+                        // Too little stays the same to tell what of it is from where.
+                        assertFalse(Boolean.TRUE.equals(type(text(" foo(", how)).opt("value_matches")));
+                    } else if (adds) {
+                        added(text(" foo(", how), CODE + " foo()");
+                    } else {
+                        JSONObject r = type(text(" foo(", how));
+                        assertEquals(how + r, true, r.opt("value_matches"));
+                        assertFalse(how + r, r.optString("hint").contains("added"));
+                    }
                 }
             }
         }

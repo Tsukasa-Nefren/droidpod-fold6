@@ -257,11 +257,14 @@ final class EditorText {
             if (a.length() >= PROOF && rest.startsWith(head(a))) return Own.NONE;
             for (String r : rests) {
                 if (rest.equals(r)) return Own.NONE;
-                // Where a long text goes on, what comes at its end is not about this place.
+                // Where a long text goes on, what comes at its end is not about this place. Nor is what the field shows further down.
                 String is = r.length() >= PROOF && rest.contains(head(r)) ? rest.substring(0, rest.indexOf(head(r)))
-                        : rest.endsWith(r) ? rest.substring(0, rest.length() - r.length()) : rest.startsWith(r) ? rest.substring(r.length()) : null;
+                        : rest.endsWith(r) ? rest.substring(0, rest.length() - r.length())
+                        : !rest.startsWith(r) ? null : r.equals(a) ? rest.substring(r.length()) : "";
                 if (is != null && (added == null || is.length() < added.length())) added = is;
             }
+            // Right behind the text stands what stood there, whatever has changed after that, such as the number of a line.
+            if ("".equals(added)) return Own.NONE;
             if (added != null) own = isClosing(added, bare(text), a) ? Own.MARKS : Own.WORDS;
         }
         return own;
