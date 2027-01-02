@@ -451,6 +451,64 @@ func TestConsentDownscopingAuthCode(t *testing.T) {
 	}
 }
 
+// Only the consent page declines. What comes from elsewhere gets that page, where the owner can still say either.
+func TestConsentIsDeclinedOnItsPageOnly(t *testing.T) {
+	_, _, srv := newTestApp(t)
+	clientID := registerClient(t, srv, testRedirect)
+	post := func(form url.Values, headers map[string][]string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/oauth/authorize", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for name, values := range headers {
+			req.Header[name] = values
+		}
+		resp, err := noRedirect.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp, string(b)
+	}
+	deny := authorizeForm(clientID, "")
+	deny.Set("deny", "1")
+	for name, headers := range map[string]map[string][]string{
+		"another site":              {"Origin": {"https://elsewhere.example"}, "Sec-Fetch-Site": {"cross-site"}},
+		"without an origin":         {"Origin": {"null"}, "Sec-Fetch-Site": {"cross-site"}},
+		"another host of the site":  {"Origin": {"https://other.example.ts.net"}, "Sec-Fetch-Site": {"same-site"}},
+		"no page at all":            {"Sec-Fetch-Site": {"none"}},
+		"something unknown":         {"Sec-Fetch-Site": {""}},
+		"two that do not go well":   {"Sec-Fetch-Site": {"same-origin", "cross-site"}},
+		"with a right pairing code": {"Sec-Fetch-Site": {"cross-site"}},
+	} {
+		form := deny
+		if strings.Contains(name, "pairing") {
+			form = authorizeForm(clientID, testCode)
+			form.Set("deny", "1")
+		}
+		resp, page := post(form, headers)
+		if resp.StatusCode != http.StatusForbidden || resp.Header.Get("Location") != "" {
+			t.Errorf("%s: status %d, sent to %q", name, resp.StatusCode, resp.Header.Get("Location"))
+		}
+		if !strings.Contains(page, `name="deny" value="1"`) || !strings.Contains(page, `name="pairing_code"`) || strings.Contains(page, testCode) {
+			t.Errorf("%s: not the page with both choices:\n%s", name, page)
+		}
+	}
+	// The page sends no referrer, and so a browser can call its origin "null". Older ones tell nothing else.
+	for name, headers := range map[string]map[string][]string{
+		"the page":                      {"Origin": {"null"}, "Sec-Fetch-Site": {"same-origin"}},
+		"the page, with its origin":     {"Origin": {srv.URL}, "Sec-Fetch-Site": {"same-origin"}},
+		"a browser without the header":  {"Origin": {"null"}},
+		"a browser without any of them": nil,
+	} {
+		resp, _ := post(deny, headers)
+		if got := resp.Header.Get("Location"); resp.StatusCode != http.StatusFound || got != testRedirect+"?error=access_denied&state=state-xyz" {
+			t.Errorf("%s: status %d, sent to %q", name, resp.StatusCode, got)
+		}
+	}
+	approve(t, srv, clientID)
+}
+
 // The client gets the query of its own address back as it registered it, with the answer behind it.
 func TestRedirectKeepsTheQueryOfTheClient(t *testing.T) {
 	_, _, srv := newTestApp(t)

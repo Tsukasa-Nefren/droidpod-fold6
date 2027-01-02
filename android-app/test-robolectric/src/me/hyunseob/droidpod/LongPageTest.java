@@ -84,6 +84,8 @@ public class LongPageTest {
         Live.asked.clear();
         Live.others = false;
         Live.slow = 0;
+        Live.dead.clear();
+        browser = false;
         synchronized (later) {
             later.clear();
             whenAsked.clear();
@@ -101,13 +103,15 @@ public class LongPageTest {
     /** Robolectric hands out copies of nodes; here a copy is the same node, and is read anew. */
     @Implements(AccessibilityNodeInfo.class)
     public static final class Live extends ShadowAccessibilityNodeInfo {
-        static final Map<Integer, Node> all = new HashMap<>();
+        static final Map<Integer, Node> all = new java.util.concurrent.ConcurrentHashMap<>();
         /** The nodes that were asked for what is in them. */
         static final java.util.Set<Integer> asked = java.util.concurrent.ConcurrentHashMap.newKeySet();
         /** The browser tells of another node when it is asked for one again. */
         static volatile boolean others;
         /** So many milliseconds the browser takes to tell of one node. */
         static volatile int slow;
+        /** The nodes that the browser does not know, for now or any more. */
+        static final java.util.Set<Integer> dead = java.util.concurrent.ConcurrentHashMap.newKeySet();
         @RealObject private AccessibilityNodeInfo copy;
 
         @Implementation
@@ -119,12 +123,13 @@ public class LongPageTest {
                 hear();
             }
             hear();
-            return super.getChild(index);
+            return dead.contains(copy.getExtras().getInt(ID)) ? null : super.getChild(index);
         }
 
         @Implementation
         protected boolean refresh() {
             hear();
+            if (dead.contains(copy.getExtras().getInt(ID))) return false;
             Node n = all.get(copy.getExtras().getInt(ID));
             if (others && n != null && n.info != copy) copy.getExtras().putInt(ID, copy.getExtras().getInt(ID) + 5000);
             if (n == null || others) return true;
@@ -144,6 +149,12 @@ public class LongPageTest {
                 for (AccessibilityAction a : n.info.getActionList()) copy.addAction(a);
             }
             return true;
+        }
+
+        @Implementation
+        @Override
+        protected boolean performAction(int action, android.os.Bundle args) {
+            return !dead.contains(copy.getExtras().getInt(ID)) && super.performAction(action, args);
         }
 
         @Implementation
@@ -181,6 +192,19 @@ public class LongPageTest {
 
     /** How high the header over the next page is, and what stays of it; null for none. */
     private static int[] header;
+
+    /** The next page is in a browser, which draws it on a surface and has no other view for it than its own. */
+    private static boolean browser;
+
+    private static void openBrowser() {
+        browser = true;
+        android.content.IntentFilter pages = new android.content.IntentFilter(android.content.Intent.ACTION_MAIN);
+        pages.addCategory(android.content.Intent.CATEGORY_APP_BROWSER);
+        pages.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+        android.content.ComponentName main = new android.content.ComponentName(APP, APP + ".Main");
+        shadowOf(TestApp.app().getPackageManager()).addActivityIfNotPresent(main);
+        shadowOf(TestApp.app().getPackageManager()).addIntentFilterForActivity(main, pages);
+    }
 
     /**
      * A page as Chromium scrolls it. It goes no further than where it ended when the browser last read all of it, which
@@ -236,6 +260,25 @@ public class LongPageTest {
         int folded;
         /** How far down the page is now. */
         private int down;
+        /** What holds the page in a browser. */
+        Node frame;
+        /** The browser tells nothing of the page after the scroll with this number, this long after it and for so long; -1 for not. */
+        int leavesAt = -1, leavesIn = 50, leavesFor = 1500;
+        /** Meanwhile it tells of the page as a whole, but of nothing in it; and afterwards of other nodes for the same page. */
+        boolean bare, anew;
+        /** Meanwhile the page goes on by so much. */
+        int goesMeanwhile;
+        /** What happens right after it began to. */
+        Runnable then;
+        /** When that was. */
+        long leftAt;
+        /** Says for each scroll anew whether the browser does so, when and for how long. */
+        java.util.Random lapses;
+        /** How often it did. */
+        int left;
+        private boolean away, leftBare, leftAnew;
+        private int scrolls;
+        private List<Object> held;
         /** More rows come in above the first one, the last of all are there at first, and what is in view stays there. */
         final boolean above;
 
@@ -272,6 +315,7 @@ public class LongPageTest {
                     boolean up = action == android.R.id.accessibilityActionPageUp || action == android.R.id.accessibilityActionScrollUp;
                     int by = Math.round(VIEW * (whole ? 1 : .8f) / density);
                     did.add((whole ? "page " : "scroll ") + (up ? "up" : "down"));
+                    lapse();
                     if (!up && known >= end || up && staysThere) return false;
                     if (late >= 0) {
                         in(late, () -> move(Math.max(0, Math.min(end, known + (up ? -1 : 1) * Math.round(VIEW * .8f)))));
@@ -289,7 +333,11 @@ public class LongPageTest {
             Node bar = fixed("Planner", 0, BAR, 0, 1000), buy = fixed("Buy", VIEW - BAR, VIEW, 0, 1000),
                     round = fixed("Top", 900, 1000, 840, 980);
             page.add(bar, list, more, buy, round, layer);
-            if (header == null) {
+            if (browser) {
+                page.text("Course planner");
+                frame = node("FrameLayout", null);
+                root.add(node("android.view.SurfaceView", null), frame.add(page));
+            } else if (header == null) {
                 root.add(node("android.webkit.WebView", null).add(page));
             } else {
                 title = node("TextView", null).text("Shop");
@@ -382,6 +430,64 @@ public class LongPageTest {
                 }
             }
             if (floats != null) put(floats, floatsAt - y, floatsAt - y + 100, 0, floatsTo);
+        }
+
+        private void leave() {
+            if (away) return;
+            away = true;
+            left++;
+            leftAt = SystemClock.uptimeMillis();
+            leftBare = bare;
+            leftAnew = anew;
+            Node holder = bare ? page : frame;
+            List<Object> kids = ReflectionHelpers.getField(shadowOf(holder.info), "children");
+            held = new ArrayList<>(kids);
+            kids.clear();
+            for (Map.Entry<Integer, Node> n : Live.all.entrySet()) {
+                if (!root.kids().contains(n.getValue()) && n.getValue() != root && (!bare || n.getValue() != page)) Live.dead.add(n.getKey());
+            }
+        }
+
+        /** The browser tells of the page again. */
+        private void comeBack() {
+            if (!away) return;
+            away = false;
+            List<Object> kids = ReflectionHelpers.getField(shadowOf((leftBare ? page : frame).info), "children");
+            kids.addAll(held);
+            for (Map.Entry<Integer, Node> n : new ArrayList<>(Live.all.entrySet())) {
+                if (root.kids().contains(n.getValue()) || n.getValue() == root) continue;
+                if (!leftAnew) {
+                    Live.dead.remove(n.getKey());
+                    continue;
+                }
+                Live.all.remove(n.getKey());
+                Live.dead.add(n.getKey());
+                n.getValue().info.getExtras().putInt(ID, n.getKey() + 100_000);
+                Live.all.put(n.getKey() + 100_000, n.getValue());
+            }
+        }
+
+        private void lapse() {
+            scrolls++;
+            if (lapses != null) {
+                if (lapses.nextInt(3) > 0) return;
+                leavesIn = lapses.nextInt(700);
+                leavesFor = 100 + lapses.nextInt(3500);
+                bare = lapses.nextInt(4) == 0;
+                anew = lapses.nextBoolean();
+                goesMeanwhile = lapses.nextInt(3) == 0 ? lapses.nextInt(2000) : 0;
+            } else if (scrolls != leavesAt) {
+                return;
+            }
+            Runnable goes = () -> {
+                if (away) return;
+                leave();
+                if (then != null) in(300, then);
+                if (goesMeanwhile > 0) in(leavesFor / 2, () -> move(Math.min(length() - VIEW, offset + goesMeanwhile)));
+                in(leavesFor, this::comeBack);
+            };
+            if (lapses != null && lapses.nextBoolean()) after(lapses.nextInt(3000), goes);
+            else in(leavesIn, goes);
         }
 
         private void move(int to) {
@@ -1080,6 +1186,151 @@ public class LongPageTest {
             unsaid(p, "seed " + seed, bad);
         }
         assertTrue(bad.toString(), bad.isEmpty());
+    }
+
+    /**
+     * After a scroll the browser can tell nothing of the page for a while, as Samsung Internet does with one that loads more rows and
+     * goes on by itself: the tree has the surface that it draws on, or the page as a whole. The same nodes come back, or others.
+     */
+    @Test
+    public void aPageThatTheBrowserDoesNotTellOfForAWhileIsReadOn() throws Exception {
+        List<String> bad = new ArrayList<>();
+        for (int at : new int[] {1, 4}) for (boolean bare : new boolean[] {false, true}) for (boolean anew : new boolean[] {false, true})
+            for (int lasts : new int[] {400, 3000}) for (int goesOn : new int[] {0, 1400}) {
+                freshInstall();
+                openBrowser();
+                Page p = planner();
+                p.leavesAt = at;
+                p.leavesFor = lasts;
+                p.bare = bare;
+                p.anew = anew;
+                p.goesMeanwhile = goesOn;
+                String what = "scroll " + at + (bare ? " bare" : "") + (anew ? " anew" : "") + " for " + lasts + " going " + goesOn;
+                JSONObject r = p.read("{\"max_scrolls\":30,\"max_items\":200}");
+                List<String> read = texts(r);
+                read.removeIf(t -> !t.startsWith("Course"));
+                if (p.left != 1 || !read.equals(courses()) || !r.getBoolean("reached_end") || r.getBoolean("truncated")) {
+                    r.remove("items");
+                    bad.add("\n" + what + ": " + read.size() + " rows, " + p.did + r);
+                }
+            }
+        assertTrue(bad.size() + " " + bad, bad.isEmpty());
+    }
+
+    /** The same for a text that is looked for: the screen that came meanwhile is searched as well. */
+    @Test
+    public void aTextIsFoundOnAPageThatTheBrowserDoesNotTellOfForAWhile() throws Exception {
+        List<String> bad = new ArrayList<>();
+        for (int at : new int[] {1, 2}) for (boolean bare : new boolean[] {false, true}) for (boolean anew : new boolean[] {false, true})
+            for (int in : new int[] {0, 50, 600}) for (int goesOn : new int[] {0, 900}) for (int row : new int[] {12, 24, 99}) {
+                freshInstall();
+                openBrowser();
+                Page p = planner();
+                p.leavesAt = at;
+                p.leavesIn = in;
+                p.leavesFor = 1500;
+                p.bare = bare;
+                p.anew = anew;
+                p.goesMeanwhile = goesOn;
+                JSONObject r = p.scroll("{\"until_text\":\"Course " + row + "\",\"exact\":true,\"max_scrolls\":30}");
+                // All of it takes longer than one call has.
+                if (p.left != 1 || r.has("stopped_by") || (row < 84 ? !r.getBoolean("found") : !r.optBoolean("budget_exhausted") || r.getInt("scrolls") < 5) || r.has("rows_skipped")) {
+                    r.remove("tree");
+                    bad.add("\nscroll " + at + (bare ? " bare" : "") + (anew ? " anew" : "") + " in " + in + " going " + goesOn + " to " + row + ": " + p.did + r);
+                }
+            }
+        assertTrue(bad.size() + " " + bad, bad.isEmpty());
+    }
+
+    /** Only the page that was there is waited for, and no longer than the browser may take. */
+    @Test
+    public void whatIsNoPageAnyMoreIsNotWaitedFor() throws Exception {
+        for (String what : new String[] {"other app", "other page", "same rows on another page", "closed", "no browser", "paused", "never"}) {
+            for (boolean scroll : new boolean[] {false, true}) for (boolean bare : new boolean[] {false, true}) {
+                freshInstall();
+                openBrowser();
+                Page p = planner();
+                p.leavesAt = 2;
+                p.leavesFor = 100_000;
+                p.bare = bare;
+                List<Object> kids = ReflectionHelpers.getField(shadowOf(p.frame.info), "children");
+                p.then = () -> {
+                    if (what.equals("other app")) {
+                        p.a.clear();
+                        p.a.app("Notes", Node.of("com.example.notes", "android.widget.FrameLayout", 0, 0, 1000, 2000).add(
+                                Node.of("com.example.notes", "android.widget.TextView", 0, 0, 1000, 100).text("Course 20")));
+                    } else if (what.equals("paused")) {
+                        InputPauseGuard.setPaused(p.a.service, true);
+                    } else if (what.endsWith("page") || what.equals("closed")) {
+                        boolean same = what.startsWith("same");
+                        Node page = node("android.webkit.WebView", "rootWebArea").scroll().text(same ? "Course planner, copy" : "Weather");
+                        p.put(page, 0, VIEW, 0, 1000);
+                        for (int i = 0; i < 9; i++) {
+                            Node row = node("TextView", "staticText").text(same ? "Course " + (20 + i) : "Day " + i);
+                            p.put(row, i * 130, i * 130 + 130, 0, 1000);
+                            page.add(row);
+                        }
+                        kids.clear();
+                        p.frame.add(what.equals("closed") ? node("TextView", null).text("No open tabs") : page);
+                    } else if (what.equals("no browser")) {
+                        p.root.kids().clear();
+                        ReflectionHelpers.<List<Object>>getField(shadowOf(p.root.info), "children").clear();
+                        p.root.add(node("TextView", null).text("Settings"));
+                    }
+                };
+                JSONObject r = scroll ? p.scroll("{\"until_text\":\"Course 70\",\"exact\":true,\"max_scrolls\":30,\"return_tree\":false}") : p.read("{\"max_scrolls\":30}");
+                long took = SystemClock.uptimeMillis() - p.leftAt;
+                String said = what + (scroll ? " scroll" : "") + (bare ? " bare" : "") + " after " + took + ": " + p.did + r;
+                boolean never = what.equals("never");
+                assertEquals(said, 1, r.getInt("scrolls"));
+                assertEquals(said, never && scroll ? "" : what.equals("other app") && !scroll ? "app_changed" : what.equals("paused") ? "paused" : "list_gone",
+                        r.optString("stopped_by", r.optString("error_code")));
+                assertFalse(said, r.optBoolean("reached_end") || r.optBoolean("found"));
+                assertTrue(said, never ? took < 17_000 && r.getString("hint").startsWith("The browser has not handed over") : took < 1500);
+                if (never && scroll) assertTrue(said, r.getBoolean("budget_exhausted"));
+            }
+        }
+    }
+
+    /** The same at any time, for any time, again and again, and with other rows: nothing is lost or said twice without a word. */
+    @Test
+    public void aPageThatComesAndGoesLosesNoRowUnsaid() throws Exception {
+        int seeds = Integer.getInteger("seeds", 24), from = Integer.getInteger("from", 0);
+        List<String> bad = new ArrayList<>();
+        int whole = 0;
+        for (int seed = from; seed < from + seeds; seed++) {
+            freshInstall();
+            openBrowser();
+            java.util.Random r = new java.util.Random(seed * 31L + 7);
+            boolean above = r.nextInt(4) == 0;
+            int kind = r.nextInt(3), batch = r.nextInt(3) == 0 ? 0 : 14;
+            List<String> want = new ArrayList<>();
+            for (int i = 0; i < 84; i++) want.add(kind == 0 ? "Course " + i + " | " + i * 3 + " euros" : kind == 1 ? "Course " + i / 2 + " | Book" : i % 3 == 0 ? "Course OK" : "Course " + i);
+            Page p = new Page(84, batch, ROW, above, (row, i) -> {
+                for (String t : want.get(i).split(" \\| ")) row.add(node("TextView", "staticText").text(t));
+            });
+            if (above) p.stand(p.length() - VIEW);
+            if (above) p.tell();
+            p.lapses = new java.util.Random(seed);
+            p.goesOn = r.nextInt(3) == 0 ? r.nextInt(1500) : 0;
+            JSONObject a = p.read("{\"max_scrolls\":30,\"max_items\":200" + (above ? ",\"direction\":\"up\"" : "") + "}");
+            List<String> read = texts(a);
+            read.removeIf(t -> !t.startsWith("Course"));
+            boolean said = a.has("rows_skipped"), end = a.getBoolean("reached_end");
+            if (end && read.equals(want)) whole++;
+            // As far as it got: what was read is a part of the rows without a gap in it.
+            int first = above ? Math.max(0, want.size() - read.size()) : 0;
+            List<String> meant = new ArrayList<>(want.subList(first, Math.max(first, Math.min(want.size(), first + read.size()))));
+            // The row at the edge of the screen may be read as far as it shows.
+            int edge = above ? 0 : read.size() - 1;
+            if (!end && edge >= 0 && edge < meant.size() && (" | " + meant.get(edge) + " | ").contains(" | " + read.get(edge) + " | ")) meant.set(edge, read.get(edge));
+            boolean part = meant.equals(read);
+            // The line under the last row is none of them, and neither is what the answer says it may lack.
+            if (!said && !part || end && !said && read.size() < 84) bad.add("\nseed " + seed + " kind " + kind + (above ? " up" : "") + ": " + read.size() + " " + a.opt("stopped_by") + " " + p.left + (p.goesOn > 0 ? " goes " + p.goesOn : "") + " batch " + batch + p.did + read);
+        }
+        assertTrue(bad.size() + " " + bad, bad.isEmpty());
+        // Where each text is there twice nothing tells how far a page went that came back with other nodes.
+        assertTrue(whole + " of " + seeds + " read to the end", whole >= seeds / 2);
     }
 
     /** Rows that all say the same are as many as there are. */

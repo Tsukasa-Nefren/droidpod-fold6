@@ -607,6 +607,12 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.PostForm.Get("deny") == "1" {
+		// Only the page itself declines. Whoever comes from elsewhere gets the page, and can decline on it.
+		if sentFromElsewhere(r) {
+			log.Printf("[OAuth] Not declined from another site (client=%s)", d.ClientID)
+			renderConsent(w, http.StatusForbidden, cat, d)
+			return
+		}
 		// The client learns of it where it waits for the code (RFC 6749 §4.1.2.1). The rest of the form counts for
 		// nothing: no pairing code is checked, and a ticked box signs nobody in.
 		u, err := url.Parse(d.RedirectURI)
@@ -660,6 +666,18 @@ func (a *App) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[OAuth] Approved client=%s", d.ClientID)
 	redirectToClient(w, r, u, d.State, "code", code)
+}
+
+// sentFromElsewhere reports whether the browser says that something else than a page of this server sent the request. The Origin
+// header says nothing here: the page sends no referrer, and then it is "null" from the page, too. A browser that has no
+// Sec-Fetch-Site does not say, and is not refused for that.
+func sentFromElsewhere(r *http.Request) bool {
+	for _, site := range r.Header.Values("Sec-Fetch-Site") {
+		if site != "same-origin" {
+			return true
+		}
+	}
+	return false
 }
 
 // redirectToClient sends the browser back to where the client waits, with what became of its request.

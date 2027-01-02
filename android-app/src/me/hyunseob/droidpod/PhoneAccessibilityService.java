@@ -5827,15 +5827,60 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     private static final long LATE_PAGE_MS = 15_000;
 
-    /** Waits until the browser tells of the page, or something else is there. */
-    private void awaitUntoldPage(int windowId, String app, long maxMs) throws BridgeException {
-        for (long end = now() + maxMs; now() < end; ) {
+    /**
+     * Waits until the browser tells of the page, or something else is there.
+     *
+     * @param untold whether the browser with this root still tells nothing of it
+     * @return false when that is still so, and the call may go on
+     */
+    private boolean awaitUntoldPage(int windowId, String app, long maxMs, Predicate<AccessibilityNodeInfo> untold) throws BridgeException {
+        boolean there = false;
+        for (long end = now() + maxMs; !there && now() < end; ) {
             sleep(200);
             refreshCache();
-            if (listStop(app, windowId) != null || !drawsUntoldPage(windowId < 0 ? getActiveRoot() : rootOf(windowId))) break;
+            there = TakeControl.ownerWaits() || listStop(app, windowId) != null || !untold.test(windowId < 0 ? getActiveRoot() : rootOf(windowId));
         }
         // The first of a page that is there is not all of it.
-        settleForAction(now(), SettleMode.FAST, true, watch(windowId));
+        if (there) settleForAction(now(), SettleMode.FAST, true, watch(windowId));
+        return there;
+    }
+
+    /**
+     * Whether a browser draws a page, and tells nothing of it just now though it may have before: the page is not in the tree, or
+     * only as a whole. Samsung Internet does that for up to seconds when more has come to a page that is scrolled.
+     */
+    private boolean withholdsPage(AccessibilityNodeInfo root) {
+        if (root == null || !OwnPages.isBrowser(getPackageManager(), str(root.getPackageName()))) return false;
+        if (drawsUntoldPage(root)) return true;
+        Look look = new Look(now() + CAPTURE_BUDGET_MS);
+        long half = halfArea(root);
+        // An ordinary page tells of something in it at once.
+        look.walk(root, n -> !look.tells || look.docArea < half);
+        return look.doc != null && !look.cut && !look.tellsOfPage() && untoldPage(look.doc, root, null) == ScreenTree.UNTOLD;
+    }
+
+    /** Whether the browser still tells of what is in this page, or list in one. */
+    private static boolean isTold(AccessibilityNodeInfo page) {
+        int was = page.hashCode();
+        return Ask.refresh(page) && page.hashCode() == was && page.getChildCount() > 0;
+    }
+
+    /**
+     * What was, a page or a list in one, when the browser tells of its page with other nodes: the one thing in root that scrolls, is called
+     * as it was and as wide. Null where that is not clear.
+     */
+    private static AccessibilityNodeInfo sameOnPage(AccessibilityNodeInfo was, AccessibilityNodeInfo root) {
+        Rect old = new Rect(), b = new Rect();
+        was.getBoundsInScreen(old);
+        List<AccessibilityNodeInfo> like = new ArrayList<>();
+        walk(root, n -> {
+            n.getBoundsInScreen(b);
+            if (n.isScrollable() && TouchPoint.ofChrome(n) && b.left == old.left && b.right == old.right && WebScroll.isPage(n) == WebScroll.isPage(was)
+                    && str(n.getClassName()).equals(str(was.getClassName())) && str(n.getText()).equals(str(was.getText()))
+                    && str(n.getViewIdResourceName()).equals(str(was.getViewIdResourceName()))) like.add(n);
+            return like.size() < 2;
+        });
+        return like.size() == 1 ? like.get(0) : null;
     }
 
     /** Whether this window lies over a larger one of the same app, as a dialog does. */
@@ -6261,8 +6306,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean row;
         /** It came by a web page, and by a large part of one with nothing in it: see {@link #untold}. */
         boolean page, hollow;
-        /** The largest web page it came by that has Chromium's mark, and whether it came by anything else that has one. */
+        /** The largest web page it came by that has Chromium's mark, how many of them there are, and whether it came by anything else that has one. */
         AccessibilityNodeInfo doc;
+        int docs;
         boolean tells;
         private long docArea;
         private Rect window;
@@ -6288,6 +6334,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 boolean view = isBrowserView(n);
                 page |= view;
                 if (view && WebScroll.isPage(n)) {
+                    docs++;
                     n.getBoundsInScreen(b);
                     long area = (long) b.width() * b.height();
                     if (doc == null || area > docArea) {
@@ -6304,6 +6351,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
             cut |= end == Walked.LATE;
             many |= end == Walked.MANY;
             gone |= end == Walked.GONE;
+        }
+
+        /** Whether the browser tells of anything in {@link #doc}. What it tells can be in another page beside it, as an advertisement. */
+        boolean tellsOfPage() {
+            if (!tells || docs < 2) return tells;
+            boolean[] in = {false};
+            PhoneAccessibilityService.walk(doc, n -> !(in[0] = TouchPoint.ofChrome(n) && !(isBrowserView(n) && WebScroll.isPage(n))));
+            return in[0];
         }
 
         /** {@link ScreenTree#foldedRows} */
@@ -7527,7 +7582,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
      */
     private int untold(Look look, AccessibilityNodeInfo root, Going going) {
         if (look == null || root == null) return ScreenTree.TOLD;
-        if (look.doc != null && !look.tells) return untoldPage(look.doc, root, going);
+        if (look.doc != null && !look.tellsOfPage()) return untoldPage(look.doc, root, going);
         return !look.hollow ? ScreenTree.TOLD
                 : ScreenTree.untold(root, now() + CAPTURE_BUDGET_MS, pkg -> OwnPages.isBrowser(getPackageManager(), pkg));
     }
@@ -12621,6 +12676,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean looked = false;
         // Who wants no waiting gets none for one scroll either.
         boolean quick = settleMode != SettleMode.NORMAL && untilText == null && maxScrolls == 1;
+        // The browser told nothing of the page after the last scroll, or of other nodes: that screen was not searched.
+        boolean lost = false, withheld = false;
+        Step sent = null;
 
         AccessibilityNodeInfo far = untilText == null || found || partly || maxScrolls == 1 || node == null || !WebScroll.isPage(node)
                 || !dir.equals("down") && !dir.equals("up") ? null : farAhead(node, untilText, exact, dir.equals("down"), loopEnd - AHEAD_MS);
@@ -12651,14 +12709,45 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
 
-        while (stoppedBy == null && (ended || !found && scrolls < rounds)) {
+        while (stoppedBy == null && (ended || lost || !found && scrolls < rounds)) {
+            if (lost) {
+                lost = ended = stuck = false;
+                AccessibilityNodeInfo same = null;
+                try {
+                    same = pageAgain(p, list, loopEnd - 1500);
+                    root = currentRoot(p, true);
+                } catch (BridgeException e) {
+                    stoppedBy = e.code;
+                    break;
+                }
+                if (same == null) {
+                    stoppedBy = stepStop();
+                    withheld = stoppedBy == null && withholdsPage(root);
+                    budgetExhausted = stoppedBy == null && (withheld || now() + 1500 >= loopEnd);
+                    if (stoppedBy == null && !budgetExhausted) stoppedBy = "list_gone";
+                    break;
+                }
+                if (sent != null && !joinsAgain(sent, list, same, settleMode, loopEnd, before.watch)) skipped = true;
+                node = list = same;
+                seen = scan(root, untilText, exact, false, closed);
+                partly |= seen.cut;
+                found = untilText != null && seen.match != null;
+                lost = !found && withholdsPage(root);
+                continue;
+            }
             if (ended) {
                 Boolean more = looked || quick ? Boolean.FALSE : loadsMore(node, dir, shown, loopEnd, before.watch);
                 looked = true;
                 ended = false;
                 if (Boolean.TRUE.equals(more)) continue;
-                if (more == null) budgetExhausted = true;
-                else reachedEnd = true;
+                if (more == null) {
+                    budgetExhausted = true;
+                } else if (isOnPage(list) && withholdsPage(currentRootOrNull(p))) {
+                    lost = true;
+                    continue;
+                } else {
+                    reachedEnd = true;
+                }
                 break;
             }
             // One more round costs a glide, the swipe and the settle after it. So does another look at a list that has grown.
@@ -12676,6 +12765,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (nodeId == null) {
                     node = moverOf(list == null ? pickScrollable(root, dir) : sameList(list, root, dir, true, still), dir);
                     if (node == null && list != null) {
+                        lost = isOnPage(list);
+                        if (lost) continue;
                         stoppedBy = "list_gone";
                         break;
                     }
@@ -12723,6 +12814,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 continue;
             }
             grows = 0;
+            sent = step;
             method = step.method;
             if (!step.delivered) {
                 ended = true;
@@ -12772,8 +12864,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 found = true;
                 break;
             }
+            if (isOnPage(list) && (untilText != null || !last) && withholdsPage(root)) {
+                lost = true;
+                continue;
+            }
             boolean refused = Boolean.FALSE.equals(step.moved);
             if (refused && node != null && !Ask.refresh(node)) {
+                lost = isOnPage(list);
+                if (lost) continue;
                 // The app took the list away: neither its end nor a reason to swipe over what is there now.
                 stoppedBy = "list_gone";
                 break;
@@ -12828,6 +12926,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             seen = after;
             looked = false;
+            lost = isOnPage(list) && (untilText != null || scrolls < rounds) && withholdsPage(root);
         }
         if (stuck && stoppedBy == null && node != null && WebScroll.standsAtEnd(node, dir, shown)) {
             // What seems to be left there is kept off the page. That the time was up before a second try changes nothing in it.
@@ -12942,6 +13041,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         else if (otherWay != null) out.put("hint", otherWay);
         else if (reachedEnd && scrolls == 1 && node == null && untilText == null) out.put("hint", "Nothing here offers to scroll, and the tree is the same after"
                 + " the swipe. A map, a canvas or a game may have moved all the same: phone_screenshot shows it.");
+        else if (withheld) out.put("hint", LATE_PAGE_HINT);
         else if (untilText != null && !found && budgetExhausted) out.put("hint", "The time for one call is up, not the list: the same call goes on from here.");
         if (method != null) out.put("method", method);
         if (scrolls > 0 && passed[0] != null) out.put("scrolled_instead", containerJson(list));
@@ -13038,6 +13138,49 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return under[0] ? null : row;
     }
 
+    /** Whether a list is a web page of Chromium's, or in one. */
+    private static boolean isOnPage(AccessibilityNodeInfo list) {
+        return list != null && TouchPoint.ofChrome(list);
+    }
+
+    private AccessibilityNodeInfo currentRootOrNull(JSONObject p) {
+        try {
+            return currentRoot(p, true);
+        } catch (BridgeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Waits for the page that was is, or is in, while the browser tells nothing of it.
+     *
+     * @return what stands for it by then: was itself, or another node for the same; null when it is gone, or the time is up
+     */
+    private AccessibilityNodeInfo pageAgain(JSONObject p, AccessibilityNodeInfo was, long end) throws BridgeException {
+        int misses = 0;
+        while (now() < end && !TakeControl.ownerWaits() && stepStop() == null) {
+            refreshCache();
+            AccessibilityNodeInfo root = currentRoot(p, true);
+            if (withholdsPage(root)) {
+                if (!awaitUntoldPage(root.getWindowId(), str(root.getPackageName()), Math.min(LATE_PAGE_MS, end - now()), this::withholdsPage)) return null;
+                continue;
+            }
+            if (isTold(was)) return was;
+            AccessibilityNodeInfo same = root == null ? null : sameOnPage(was, root);
+            if (same != null && same.getChildCount() > 0) return same;
+            // It can have come back between the two looks.
+            if (!withholdsPage(currentRoot(p, true)) && misses++ > 0) return null;
+        }
+        return null;
+    }
+
+    /** {@link #joinStep} for a page that was away since the step: now is the node that stands for was by now. */
+    private boolean joinsAgain(Step step, AccessibilityNodeInfo was, AccessibilityNodeInfo now, SettleMode mode, long end, Watch watch) {
+        if (step.seen == null) return false;
+        if (!now.equals(was)) step.seen = step.seen.on(now, Math.min(now() + AHEAD_MS, end));
+        return step.seen != null && joinStep(step, mode, true, end, watch) && step.joint == ListMerge.JOINED && !step.seen.isVague();
+    }
+
     /** Whether what p is about is no longer the window it was at first: another app is in front, or in its place. */
     private boolean isElsewhere(JSONObject p, int window) {
         if (window < 0) return false;
@@ -13106,6 +13249,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final int READ_LIST_MAX_WAITS = 3;
     /** So often it reads a screen of a web page again that moved meanwhile. One that never stands still is read as it goes. */
     private static final int READ_LIST_MAX_REREADS = 6;
+    /** Why not all of the rows were read that a list shows, see {@link #readRows}. */
+    private static final int LATE = 0, MANY = 1;
 
     /** within / group_selector given as a string ("#id" or a text) or an object. */
     private static Selector selectorValue(Object v, String key) throws Exception {
@@ -13142,7 +13287,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * item's own text and is not collected again.
      *
      * @param sections what was opened so far; see {@link #expandRows}
-     * @param partly gets true when the time ran out before all of the list was searched for items
+     * @param partly gets true at {@link #LATE} when the time ran out before all of the list was read, and at {@link #MANY} when it
+     *        shows more rows than one look takes
      */
     private List<ListRow> readRows(AccessibilityNodeInfo scope, AccessibilityNodeInfo body, final Selector item,
             final Selector group, boolean up, ListSections sections, final long limit, boolean[] partly) {
@@ -13160,6 +13306,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
                 n.getBoundsInScreen(b);
                 if (item.resIdMatches(str(n.getViewIdResourceName()))) {
+                    if (partly[MANY] |= nodes.size() >= LIST_MAX_ROWS) return false;
                     nodes.add(n);
                     lastItem.set(b);
                 } else if (group != null && !(lastItem.contains(b) && !lastItem.isEmpty())) {
@@ -13167,15 +13314,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (group.match(td[0], td[1], "", str(n.getViewIdResourceName()), str(n.getClassName()),
                             n.isEditable(), () -> isEffectivelyClickable(n, half))
                             != Selector.NONE) {
+                        if (partly[MANY] |= nodes.size() >= LIST_MAX_ROWS) return false;
                         nodes.add(n);
                     }
                 }
-                return nodes.size() < 300;
+                return true;
             }, Math.min(now() + patience(), limit), null);
-            partly[0] |= end == Walked.LATE;
+            partly[LATE] |= end == Walked.LATE;
             addCovered(body, item, group, half, nodes, limit);
         } else {
-            nodes.addAll(listRows(body, sections, maybe, limit));
+            nodes.addAll(listRows(body, sections, maybe, limit, partly));
         }
         List<ListRow> rows = rowsOf(nodes, body, up, group, limit);
         if (item == null && now() < limit && TouchPoint.ofChrome(body)) noteUnread(nodes, rows, body, up, sections, limit);
@@ -13672,8 +13820,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         list.getBoundsInScreen(view);
         List<AccessibilityNodeInfo> nodes = new ArrayList<>();
         AccessibilityNodeInfo all = onlyList(node, 1);
-        expandRows(all != null ? all : node, view, 1, new ListSections(), new HashMap<>(), nodes, limit);
+        boolean whole = expandRows(all != null ? all : node, view, 1, new ListSections(), new HashMap<>(), nodes, limit);
         List<ListRow> parts = rowsOf(nodes, list, up, group, limit);
+        if (!whole && !parts.isEmpty()) parts.get(parts.size() - 1).cut = true;
         order(parts, list, up);
         return parts.isEmpty() ? null : parts;
     }
@@ -13718,7 +13867,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /** How many wrapper levels read_list opens on its way from the list to its rows. */
     private static final int LIST_WRAPPER_DEPTH = 5;
-    private static final int LIST_MAX_ROWS = 300;
+    /** One more than an answer holds: of a list that shows more, max_items says so. */
+    private static final int LIST_MAX_ROWS = READ_LIST_MAX_ITEMS + 1;
     /** So many nodes of a row that is cut off are looked at for the rest of it. */
     private static final int ROW_LABELS = 40;
     /** So many texts one card of a web page has, such as its author, what they say and when. */
@@ -13739,17 +13889,19 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * child that was opened once is opened each time, see {@link ListSections}.
      *
      * @param maybe gets the rows that may turn out to be sections
+     * @param partly see {@link #readRows}
      */
     private List<AccessibilityNodeInfo> listRows(AccessibilityNodeInfo list, ListSections sections,
-            Map<AccessibilityNodeInfo, ListSections.Child> maybe, long limit) {
+            Map<AccessibilityNodeInfo, ListSections.Child> maybe, long limit, boolean[] partly) {
         Rect view = new Rect();
         list.getBoundsInScreen(view);
         List<AccessibilityNodeInfo> out = new ArrayList<>();
-        expandRows(list, view, 0, sections, maybe, out, limit);
+        if (!expandRows(list, view, 0, sections, maybe, out, limit)) partly[now() >= limit ? LATE : MANY] = true;
         return out;
     }
 
-    private void expandRows(AccessibilityNodeInfo parent, Rect view, int depth, ListSections sections,
+    /** @return false when there were more rows than it takes, or no time for them */
+    private boolean expandRows(AccessibilityNodeInfo parent, Rect view, int depth, ListSections sections,
             Map<AccessibilityNodeInfo, ListSections.Child> maybe, List<AccessibilityNodeInfo> out, long limit) {
         List<AccessibilityNodeInfo> kids = childrenIn(parent, view, sections);
         int viewport = Math.max(1, view.height());
@@ -13767,21 +13919,22 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     || sections.isOpened(kid) && !visibleChildren(kid).isEmpty();
         }
         for (int i = 0; i < opens.length; i++) {
-            if (out.size() >= LIST_MAX_ROWS || now() >= limit) return;
+            if (out.size() >= LIST_MAX_ROWS || now() >= limit) return false;
             AccessibilityNodeInfo kid = kids.get(i);
             ListSections.Child c = held == null ? null : held.get(i);
             AccessibilityNodeInfo all = page ? onlyList(kid, sections.isOpened(kid) ? 1 : 2) : null;
             if (all != null) {
                 sections.open(kid);
-                expandRows(all, view, depth + 1, sections, maybe, out, limit);
+                if (!expandRows(all, view, depth + 1, sections, maybe, out, limit)) return false;
             } else if (opens[i] || c != null && sections.isSister(c)) {
                 sections.open(kid);
-                expandRows(kid, view, depth + 1, sections, maybe, out, limit);
+                if (!expandRows(kid, view, depth + 1, sections, maybe, out, limit)) return false;
             } else {
                 out.add(kid);
                 if (c != null && c.mayBeSection()) maybe.put(kid, c);
             }
         }
+        return true;
     }
 
     /**
@@ -14174,7 +14327,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         Object startsMidway = false;
         // It was waited for a page that was drawn already.
         boolean late = false;
-        boolean[] partly = {false};
+        PageRead page = new PageRead(windowId, startPkg, loopEnd);
+        boolean[] partly = {false, false};
         boolean settledAfterScroll = true;
         String stoppedBy = null;
         String method = null;
@@ -14219,10 +14373,24 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     stoppedBy = "no_active_window";
                     break;
                 }
+                int is = page.find(root, told);
+                if (is == PageRead.GONE) {
+                    stoppedBy = page.stop;
+                    break;
+                }
+                if (is == PageRead.BACK) continue;
+                if (is == PageRead.ANEW) {
+                    told = page.told;
+                    if (list != null) list = page.web;
+                    last = null;
+                    wentBack = wentOn = false;
+                    joint = ListMerge.UNKNOWN;
+                }
                 AccessibilityNodeInfo container;
                 if (list != null) {
                     container = sameList(list, root, dir, false, still);
                     if (container == null) {
+                        if (page.isAway()) continue;
                         stoppedBy = "list_gone";
                         break;
                     }
@@ -14257,7 +14425,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (container == null && look.cut) throw new Ask.AppSlow(windowId);
                     if (container == null && scrolls == 0 && !late && drawsUntoldPage(root)) {
                         late = true;
-                        awaitUntoldPage(windowId, startPkg, Math.min(LATE_PAGE_MS, loopEnd - now() - LATE_PAGE_MS));
+                        awaitUntoldPage(windowId, startPkg, Math.min(LATE_PAGE_MS, loopEnd - now() - LATE_PAGE_MS), this::drawsUntoldPage);
                         continue;
                     }
                     if (container == null) {
@@ -14289,9 +14457,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 // as when more rows have come, and what it passes then is to be noticed like what a scroll passed.
                 AccessibilityNodeInfo goes = scroller != null || windowId < 0 ? scroller : root;
                 // Not of a slow app: the rows come first there, and the scroll asks for itself.
-                AccessibilityNodeInfo page = goes == null || scrolls >= maxScrolls || Ask.isSlow() ? null : pageUnderHeader(goes, dir);
-                LastSeen ahead = goes == null || scrolls >= maxScrolls || Ask.isSlow() ? null : LastSeen.of(page != null ? page : goes, dir);
+                AccessibilityNodeInfo under = goes == null || scrolls >= maxScrolls || Ask.isSlow() ? null : pageUnderHeader(goes, dir);
+                LastSeen ahead = goes == null || scrolls >= maxScrolls || Ask.isSlow() ? null : LastSeen.of(under != null ? under : goes, dir);
                 List<ListRow> rows = readRows(readScope, readBody, item, group, up, sections, loopEnd, partly);
+                if (page.went(readBody)) {
+                    // Nobody knows which of the rows are missing.
+                    if (page.web == null) list = null;
+                    if (now() + READ_LIST_ROUND_MS < loopEnd) continue;
+                    stoppedBy = "budget";
+                    break;
+                }
                 // By where things are on a web page, and from the screen that was added last, also after a way back. What the
                 // rows say tells less: a line such as "Loading more" comes again behind rows that were passed.
                 LastSeen by = told != null ? told : ahead;
@@ -14337,6 +14512,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (joinStep(back, settleMode, true, loopEnd, before.watch)) continue;
                 }
                 int how = sure && joint == ListMerge.PASSED ? ListMerge.SKIPPED : joint;
+                if (!page.follows(answer, rows, how == ListMerge.SKIPPED, told, readBody)) {
+                    stoppedBy = "list_gone";
+                    break;
+                }
                 answer.wentBack = wentBack;
                 if (wentBack) {
                     // Between the two screens, or the one before again. Either way it goes on from here.
@@ -14360,7 +14539,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     tried = false;
                 }
                 // Where the page went back the rows were read before, and the last screen is still the furthest one.
-                if (!turn && (told == null || told.moved() >= 0)) told = ahead;
+                if (!turn && (told == null || told.moved() >= 0)) {
+                    told = ahead;
+                    answer.goesOn();
+                }
                 if (answer.full) {
                     truncated = true;
                     stoppedBy = "max_items";
@@ -14382,8 +14564,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         continue;
                     }
                     if (rows.isEmpty() && within == null) throw noList(root);
-                    reachedEnd = !rows.isEmpty();
-                    stoppedBy = reachedEnd ? "end" : "no_progress";
+                    reachedEnd = !rows.isEmpty() && !partly[LATE] && !partly[MANY];
+                    stoppedBy = reachedEnd ? "end" : partly[MANY] ? "max_items" : partly[LATE] ? "budget" : "no_progress";
                     break;
                 }
                 boolean retryScroll = false, handedOver = false;
@@ -14450,6 +14632,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                                 && !isOutermost(rows.get(rows.size() - 1), readBody, !up)) {
                             // Nothing readable, or a list that says it goes on: no proof that it ended.
                             stoppedBy = "no_progress";
+                        } else if (page.isAway()) {
+                            continue;
                         } else {
                             reachedEnd = true;
                             stoppedBy = "end";
@@ -14463,7 +14647,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (!retryScroll && scrolls >= maxScrolls) {
                     if (scrolls > 0 && !answer.fresh && scroller != null && hasAnyScrollAction(scroller)
                             && !offersMore(scroller, dir, shown)
-                            && (looked || Boolean.FALSE.equals(loadsMore(scroller, dir, shown, loopEnd, before.watch)))) {
+                            && (looked || Boolean.FALSE.equals(loadsMore(scroller, dir, shown, loopEnd, before.watch)))
+                            && !page.isAway()) {
                         reachedEnd = true;
                         stoppedBy = "end";
                         break;
@@ -14494,7 +14679,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     AccessibilityNodeInfo node = scroller != null || windowId < 0 ? scroller : root;
                     step = scrollStep(node, turn ? up ? "down" : "up" : dir,
                             scrolls == 0 && waitCursor(settleMode), retryScroll && !looked && !handedOver, shown, false,
-                            turn || node != goes || page != null ? null : ahead, null);
+                            turn || node != goes || under != null ? null : ahead, null);
                     shown = step.shown;
                 } catch (BridgeException e) {
                     if (failsWholeLoop(scrolls, e)) throw e.put("scrolls", scrolls);
@@ -14522,6 +14707,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         stoppedBy = "budget";
                         break;
                     }
+                    if (page.isAway()) continue;
                     reachedEnd = true;
                     stoppedBy = "end";
                     break;
@@ -14603,13 +14789,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         out.put("reached_end", reachedEnd);
         if (!Boolean.FALSE.equals(startsMidway)) out.put("starts_midway", startsMidway);
         putStop(out, stoppedBy, stoppedMsg);
-        out.put("truncated", truncated || !answer.gaps.isEmpty() || partly[0]);
+        out.put("truncated", truncated || !answer.gaps.isEmpty() || partly[LATE] || partly[MANY]);
         if (!answer.gaps.isEmpty()) out.put("rows_skipped", true).put("skipped_between", gapsJson(answer.gaps, up));
-        if (partly[0]) out.put("app_slow", true);
+        if (partly[LATE]) out.put("app_slow", true);
         if (!GUARD_STOPS.contains(stoppedBy)) {
             putUnread(out, sections.unread);
             putInner(out, sections.inner);
         }
+        if (page.withheld) out.put("hint", LATE_PAGE_HINT);
         out.put("package", startPkg);
         if (p.optBoolean("return_tree", false)) {
             if (endStop != null || "app_changed".equals(stoppedBy) || "window_gone".equals(stoppedBy) || GUARD_STOPS.contains(stoppedBy)) {
@@ -14623,6 +14810,89 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
         return out;
+    }
+
+    /** The page of a browser that read_list reads, or a list in one, which the browser at times tells nothing of for a while. */
+    private final class PageRead {
+        /** What {@link #find} says: nothing has changed, the screen has to be read again, other nodes stand for the same page, or why it is over. */
+        static final int THERE = 0, BACK = 1, ANEW = 2, GONE = 3;
+
+        private final int window;
+        private final String app;
+        private final long end;
+        private final boolean browser;
+        /** What is read; null where that is no browser's, and until a screen of it was read. */
+        AccessibilityNodeInfo web;
+        /** What that showed last, on the nodes that stand for it now; null where nobody knows. */
+        LastSeen told;
+        private int tries = READ_LIST_MAX_REREADS, misses;
+        /** No row of these nodes was added yet. */
+        private boolean anew;
+        /** The browser told of other nodes at least once: nothing ties rows that were read long before to those. */
+        private boolean renewed;
+        /** Why there is no more to read, and whether that is because the browser did not tell of the page again in time. */
+        String stop;
+        boolean withheld;
+
+        PageRead(int window, String app, long end) {
+            this.window = window;
+            this.app = app;
+            this.end = end;
+            browser = OwnPages.isBrowser(getPackageManager(), app);
+        }
+
+        /** @param was what the page showed last, or null */
+        int find(AccessibilityNodeInfo root, LastSeen was) throws BridgeException {
+            if (web == null) return THERE;
+            if (withholdsPage(root)) {
+                long most = Math.min(LATE_PAGE_MS, end - now() - READ_LIST_ROUND_MS);
+                if (awaitUntoldPage(window, app, most, PhoneAccessibilityService.this::withholdsPage)) return BACK;
+                withheld = true;
+                stop = most < LATE_PAGE_MS ? "budget" : "list_gone";
+                return GONE;
+            }
+            if (isTold(web)) return THERE;
+            // What it says has to show that it is the same page, and how far that has gone.
+            AccessibilityNodeInfo same = sameOnPage(web, root);
+            stop = "list_gone";
+            // It can have come back between the two looks.
+            if (same == null || same.getChildCount() == 0) return isAway() || misses++ == 0 ? BACK : GONE;
+            misses = 0;
+            web = same;
+            told = was == null ? null : was.on(web, Math.min(now() + AHEAD_MS, end));
+            anew = renewed = true;
+            return ANEW;
+        }
+
+        /** Whether the page has gone since {@link #find} saw it. */
+        boolean isAway() {
+            if (web == null) return false;
+            refreshCache();
+            return withholdsPage(window < 0 ? getActiveRoot() : rootOf(window));
+        }
+
+        /** Whether the page went while body was read, and is to be looked for again. Where it was never there that is done only so often. */
+        boolean went(AccessibilityNodeInfo body) throws BridgeException {
+            if (!browser || !isWebContentNode(body) || isTold(body) || web == null && tries-- <= 0) return false;
+            sleep(200);
+            return true;
+        }
+
+        /**
+         * These rows are about to be added.
+         *
+         * @param apart they do not follow on those before, and the answer says so
+         * @param was what was read last
+         * @return false when the browser tells of other nodes, and nothing says for certain which of these rows were read before
+         */
+        boolean follows(ListAnswer answer, List<ListRow> rows, boolean apart, LastSeen was, AccessibilityNodeInfo body) {
+            answer.behind = renewed && !apart && was != null && was.isBehind();
+            if (answer.behind) return !anew || !was.isVague() || answer.fits(rows, was.went());
+            if (anew && !answer.renew(rows, was == null ? null : was.went(), was != null && !was.isVague(), apart)) return false;
+            anew = false;
+            web = browser && isWebContentNode(body) ? body : null;
+            return true;
+        }
     }
 
     /**
@@ -15707,15 +15977,18 @@ public class PhoneAccessibilityService extends AccessibilityService {
          */
         void saw(AccessibilityNodeInfo there, boolean clean, boolean looked, Look look) {
             if (there != null) {
-                page = look == null || look.doc == null ? null : str(look.doc.getText());
+                if (look == null || look.doc == null) page = null;
+                else if (look.docs < 2) page = str(look.doc.getText());
+                else if (!there.equals(last)) page = titleOfPage(there);
                 seen = true;
                 cameBack |= since != 0;
                 if (!there.equals(last)) inPage = isInPage(there);
                 last = there;
                 window = there.getWindowId();
             }
-            if (there != null || !looked) since = 0;
-            else if (since == 0 && clean) since = now();
+            // A look that did not get to see all of the screen may have missed it: it can have been back.
+            if (there != null || !looked || !clean) since = 0;
+            else if (since == 0) since = now();
         }
 
         /** Whether the page with this title in root's window is the one it was on, as far as anybody can tell. */
@@ -15727,6 +16000,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean mayComeBack(AccessibilityNodeInfo root) {
             return seen ? (inPage || cameBack) && window == root.getWindowId() : isMostlyPage(root);
         }
+    }
+
+    /** The title of the whole page that n is in, not of a frame in that, or null. */
+    private static String titleOfPage(AccessibilityNodeInfo n) {
+        String title = null;
+        for (AccessibilityNodeInfo p = n; p != null; p = Ask.parent(p)) if (isBrowserView(p) && WebScroll.isPage(p)) title = str(p.getText());
+        return title;
     }
 
     private static boolean isInPage(AccessibilityNodeInfo n) {
