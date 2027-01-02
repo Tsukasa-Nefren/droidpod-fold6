@@ -147,6 +147,14 @@ func TestOpenURLToOwnHostIsRefused(t *testing.T) {
 	if n := b.count("open_url"); n != 0 {
 		t.Fatalf("the phone was asked to open its own pages %d times", n)
 	}
+	// Letters that a browser writes out as ss, some of them only an older one, and joiners that those drop.
+	app.publicBase = "https://cross.example.ts.net"
+	for _, u := range []string{"https://cro\u1e9e.example.ts.net/manage", "https://cro%C3%9F.example.ts.net/", "https://cr\u200doss.exam\u200cple.ts.net/"} {
+		if !app.isSelfHostURL(u) {
+			t.Errorf("%q was not recognised as DroidPod's own host", u)
+		}
+	}
+	app.publicBase = "https://phone.example.ts.net"
 	// A script is stopped the same way, and cannot catch it.
 	out := runTestScript(t, app, fullCaller, `try { openUrl("https://phone.example.ts.net/manage"); } catch (e) {} click("x"); return 1;`, nil)
 	if out["error_code"] != "protected_ui" || out["ok"] != false || b.count("click") != 0 || b.count("open_url") != 0 {

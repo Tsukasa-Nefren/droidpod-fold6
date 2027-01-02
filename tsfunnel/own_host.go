@@ -46,13 +46,17 @@ func addressHost(raw string) string {
 // webHosts maps a name the way browsers do (UTS 46), without the rules that only DNS has.
 var webHosts = idna.New(idna.MapForLookup(), idna.StrictDomainName(false), idna.CheckHyphens(false), idna.BidiRule())
 
+// sameHost undoes what idna keeps and a browser may not: the capital sharp s is ss there, and in older ones the small one
+// too, which also drop the two joiners. HostNames in the app does the same.
+var sameHost = strings.NewReplacer("\u00df", "ss", "\u1e9e", "ss", "\u200c", "", "\u200d", "")
+
 // plainHost is the one form that all ways to write a host have in common, or "" for what is none.
 func plainHost(host string) string {
 	host, err := url.PathUnescape(host)
 	if err != nil {
 		return ""
 	}
-	if host, err = webHosts.ToASCII(host); err != nil {
+	if host, err = webHosts.ToASCII(sameHost.Replace(host)); err != nil {
 		return ""
 	}
 	return strings.TrimRight(strings.ToLower(host), ".")
