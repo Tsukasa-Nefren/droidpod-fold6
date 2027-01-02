@@ -1,12 +1,12 @@
 package me.hyunseob.droidpod;
 
+import static me.hyunseob.droidpod.WaitsAtOnce.onTick;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
 
-import android.accessibilityservice.AccessibilityService;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -44,11 +44,9 @@ import org.robolectric.util.ReflectionHelpers;
  * glide / recheckScreen invariants.
  */
 @RunWith(RobolectricTestRunner.class)
+@Config(shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
 public class SettleLatencyTest {
     private static final String APP = "com.example.live";
-    private Thread ticker;
-    private volatile boolean ticking;
-    private volatile Runnable onTick;
 
     @Before
     public void freshInstall() {
@@ -57,36 +55,11 @@ public class SettleLatencyTest {
         A11y.reset();
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
         onTick = null;
-        // Keep ShadowSystemClock advancing 1:1 with wall time (matching a real
-        // device) so Thread.sleep(ms) and SystemClock.uptimeMillis() agree.
-        ticking = true;
-        ticker = new Thread(() -> {
-            long lastNs = System.nanoTime();
-            while (ticking) {
-                try {
-                    Thread.sleep(10);
-                } catch (InterruptedException e) {
-                    return;
-                }
-                long nowNs = System.nanoTime();
-                long deltaMs = (nowNs - lastNs) / 1_000_000L;
-                if (deltaMs > 0) {
-                    lastNs += deltaMs * 1_000_000L;
-                    ShadowSystemClock.advanceBy(Duration.ofMillis(deltaMs));
-                }
-                Runnable hook = onTick;
-                if (hook != null) hook.run();
-            }
-        });
-        ticker.setDaemon(true);
-        ticker.start();
     }
 
     @After
-    public void stopTicker() throws Exception {
+    public void nothingMeanwhile() {
         onTick = null;
-        ticking = false;
-        ticker.join(1000);
     }
 
     private static Node buttonScreen(String label, int top) {
@@ -1461,27 +1434,17 @@ public class SettleLatencyTest {
             Node btn = Node.of(APP, "android.widget.Button", 20, 100, 200, 160).click().text("Refresh");
             AtomicBoolean updated = new AtomicBoolean(false);
             long[] doneAt = {0};
-            Thread[] earlyText = {null};
+            boolean[] earlyText = {false};
             shadowOf(btn.info).setOnPerformActionListener((action, args) -> {
                 if (action != AccessibilityNodeInfo.ACTION_CLICK) return false;
-                try {
-                    Thread.sleep(750);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
+                WaitsAtOnce.sleep(750);
                 doneAt[0] = SystemClock.uptimeMillis();
-                // A text-only event during the first post-click wait (~30 ms after the click).
-                earlyText[0] = new Thread(() -> {
-                    try {
-                        Thread.sleep(30);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                    a.service.onAccessibilityEvent(contentEvent());
-                });
-                earlyText[0].setDaemon(true);
-                earlyText[0].start();
                 onTick = () -> {
+                    // A text-only event during the first post-click wait (~30 ms after the click).
+                    if (!earlyText[0] && SystemClock.uptimeMillis() - doneAt[0] >= 30) {
+                        earlyText[0] = true;
+                        a.service.onAccessibilityEvent(contentEvent());
+                    }
                     if (!updated.get() && SystemClock.uptimeMillis() - doneAt[0] >= 50) {
                         updated.set(true);
                         // The new pane appears 50 ms after the click completed.
@@ -1497,7 +1460,7 @@ public class SettleLatencyTest {
             JSONObject r = a.service.click(new JSONObject("{\"text\":\"Refresh\"}"));
             long elapsed = SystemClock.uptimeMillis() - doneAt[0];
             String label = "run " + run;
-            earlyText[0].join(1000);
+            assertTrue(label + ": the early event came", earlyText[0]);
             awaitFlag(updated);
             assertEquals(label + ": " + r, BridgeException.SENT, r.optString("outcome"));
             assertTrue(label + ": the pane updated", updated.get());
@@ -1508,9 +1471,9 @@ public class SettleLatencyTest {
         }
     }
 
-    private static void awaitFlag(AtomicBoolean flag) throws InterruptedException {
-        long until = System.currentTimeMillis() + 1500;
-        while (!flag.get() && System.currentTimeMillis() < until) Thread.sleep(10);
+    private static void awaitFlag(AtomicBoolean flag) {
+        long until = SystemClock.uptimeMillis() + 1500;
+        while (!flag.get() && SystemClock.uptimeMillis() < until) WaitsAtOnce.sleep(10);
     }
 
     @Test
@@ -1797,17 +1760,6 @@ public class SettleLatencyTest {
         @Override
         public int hashCode() {
             return copy.getExtras().getInt(ID);
-        }
-    }
-
-    @Implements(AccessibilityService.class)
-    public static final class CachingService extends ShadowAccessibilityService {
-        static Runnable onClear = () -> { };
-
-        @Implementation(minSdk = 33)
-        protected boolean clearCache() {
-            onClear.run();
-            return true;
         }
     }
 
@@ -2225,13 +2177,13 @@ public class SettleLatencyTest {
         // A button reports the tap itself at once, what it does comes later.
         plan(180, true);
         ask("a", "click", AT + BARE);
-        Thread.sleep(40);
+        WaitsAtOnce.sleep(40);
         tree("a button", direct, "1 chosen", true);
 
         // Who took the time already gets the picture or the tree at once.
         plan(300, false);
         ask("a", "click", AT + BARE);
-        Thread.sleep(800);
+        WaitsAtOnce.sleep(800);
         tree("0.8 s later", direct, "1 chosen", false);
         picture("0.8 s later", "a", "", "1 chosen", false);
 

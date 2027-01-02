@@ -16,7 +16,6 @@ import java.util.Arrays;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -36,12 +35,11 @@ import org.robolectric.util.ReflectionHelpers;
  * from one screen to the next.
  */
 @RunWith(RobolectricTestRunner.class)
+@Config(shadows = WaitsAtOnce.class, instrumentedPackages = WaitsAtOnce.SERVICE)
 public class ScrollEndTest {
     private static final String APP = "com.example.people";
     private static final String[] NAMES = {"Anna", "Bjorn", "Cem", "Dia", "Eva", "Finn", "Gül", "Hana"};
     private static final int TO_ROW = android.R.id.accessibilityActionScrollToPosition;
-    private Thread ticker;
-    private volatile boolean ticking;
 
     @Before
     public void freshInstall() {
@@ -49,26 +47,6 @@ public class ScrollEndTest {
         A11y.reset();
         LiveList.meanwhile = null;
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
-        ticking = true;
-        Thread app = Thread.currentThread();
-        ticker = new Thread(() -> {
-            while (ticking) {
-                ShadowSystemClock.advanceBy(TestClock.step(app, 25, 1));
-                try {
-                    Thread.sleep(1);
-                } catch (InterruptedException e) {
-                    return;
-                }
-            }
-        });
-        ticker.setDaemon(true);
-        ticker.start();
-    }
-
-    @After
-    public void stopTicker() throws Exception {
-        ticking = false;
-        ticker.join(1000);
     }
 
     private static Node view(String cls, int l, int t, int r, int b) {
@@ -533,8 +511,6 @@ public class ScrollEndTest {
                     : a.service.scroll(json(args).put("max_scrolls", 20), deadline());
             assertEquals(r.toString(), 1, scrolled[0]);
             assertEquals(r.toString(), 0, side.scrolls);
-            // The clock here runs with the computer: on a busy one the time can be over just before the end.
-            if (r.optBoolean("budget_exhausted")) continue;
             if (args.contains("Mail 8")) {
                 assertTrue(r.toString(), r.getBoolean("found"));
                 continue;
@@ -1379,7 +1355,6 @@ public class ScrollEndTest {
                 assertEquals("reached_end", e.code);
             }
             long took = android.os.SystemClock.uptimeMillis() - before;
-            // The clock here runs about ten times as fast as the computer, so what a busy one takes longer counts tenfold.
             assertTrue("waited " + took, f == all ? took < 1500 : took < 4000);
         }
     }

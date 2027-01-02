@@ -162,8 +162,10 @@ mkdir -p "$RUN"
 echo "      with $TEST_JOBS Java processes; TEST_JOBS sets another number."
 # No test runs long enough to earn back what Java's second compiler costs: with it
 # the tests take nearly twice the processor time.
+# Without it Java also keeps only 48 MB for compiled code, which a process that
+# runs many test classes uses up; then whatever test comes next fails.
 # shellcheck disable=SC2086
-java -Xmx640m -XX:TieredStopAtLevel=1 -Dfile.encoding=UTF-8 \
+java -Xmx640m -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=240m -Dfile.encoding=UTF-8 \
   -Dgolden.dir="$TESTS/golden" -Dgolden.update="$UPDATE" -Dcontract.dir="$DIR/../contract" \
   -Ddroidpod.res.dir="$OUT/not-on-a-phone" \
   -cp "$OUT/config:$TESTS/resources:$OUT/test-classes:$OUT/classes:$OUT/lib/*:$ANDROID_JAR" \
