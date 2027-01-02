@@ -1208,7 +1208,7 @@ func (s *scriptRun) install() error {
 				if res["truncated"] == true {
 					s.throw("waitGone", "partly_read", "", "only part of the screen was read, and it is not in that part", res)
 				}
-				s.throw("waitGone", "wait_timeout", "", "the condition still held within timeout_ms", res)
+				s.throw("waitGone", "wait_timeout", "", "it was still there, or not gone for long enough, at the end of timeout_ms", res)
 				return goja.Undefined()
 			}
 			return vm.ToValue(true)

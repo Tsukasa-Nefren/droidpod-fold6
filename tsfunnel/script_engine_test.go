@@ -308,6 +308,7 @@ func TestWaitGoneTellsWhatWasNotAllReadFromWhatIsStillThere(t *testing.T) {
 		"Gone":  {"matched": true, "gone": true},
 		"There": {"matched": false, "gone": false, "budget_exhausted": true},
 		"Part":  {"matched": false, "gone": false, "budget_exhausted": true, "truncated": true, "hint": "The page holds more."},
+		"Blink": {"matched": false, "gone": false, "budget_exhausted": true, "hint": "Away for a moment."},
 	}
 	app, _ := newScriptApp(t, func(req bridgeRequest) any {
 		if req.Action != "wait" {
@@ -317,11 +318,11 @@ func TestWaitGoneTellsWhatWasNotAllReadFromWhatIsStillThere(t *testing.T) {
 		return answers[text]
 	})
 	out := runTestScript(t, app, fullCaller, `
-		return ["Gone", "There", "Part"].map(function (t) {
-			try { return String(waitGone(t)); } catch (e) { return [e.code, e.call, e.result.matched].join("/") + (e.code === "partly_read" ? "/" + e.hint : ""); }
+		return ["Gone", "There", "Part", "Blink"].map(function (t) {
+			try { return String(waitGone(t)); } catch (e) { return [e.code, e.call, e.result.matched].join("/") + (e.result.hint ? "/" + e.hint : ""); }
 		}).join("; ");
 	`, nil)
-	if want := "true; wait_timeout/waitGone/false; partly_read/waitGone/false/The page holds more."; out["result"] != want {
+	if want := "true; wait_timeout/waitGone/false; partly_read/waitGone/false/The page holds more.; wait_timeout/waitGone/false/Away for a moment."; out["result"] != want {
 		t.Errorf("result = %v (%v)\n     want %s", out["result"], out["error"], want)
 	}
 }
