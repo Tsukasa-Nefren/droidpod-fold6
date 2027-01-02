@@ -542,6 +542,13 @@ final class Selector {
         return gaveUp || within != null && within.gaveUp();
     }
 
+    /** The same, and from now on only for the texts that are still to come. */
+    boolean gaveUpSince() {
+        boolean was = gaveUp();
+        for (Selector s = this; s != null; s = s.within) s.gaveUp = false;
+        return was;
+    }
+
     /** From now on it and its within look in all of a long text, for a search that says whether something is there. Call it again for the next one. */
     void searchWholeTexts() {
         wholeTexts = true;

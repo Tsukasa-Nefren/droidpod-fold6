@@ -210,6 +210,9 @@ public class FindPartTest {
     private static final String[] GONE = {"{\"text\":\"Archive\",\"gone\":true}", "{\"text_gone\":\"Archive\"}",
             "{\"text_regex\":\"^Arch\",\"gone\":true}", "{\"class\":\"Button\",\"within\":\"Archive\",\"gone\":true}"};
 
+    /** The ways to wait until it is there: as a text and as a selector. */
+    private static final String[] COMES = {"{\"text\":\"Archive\"}", "{\"text\":\"Archive\",\"clickable\":true}", "{\"text_regex\":\"^Arch\"}"};
+
     /** What is in a part that did not come, or past the nodes one search looks at, is not gone: nobody has seen it go. */
     @Test
     public void whatWasNotReadIsNotGone() throws Exception {
@@ -230,9 +233,13 @@ public class FindPartTest {
                     assertFalse(r.toString(), r.has("app_slow"));
                 }
             }
-            JSONObject r = waitFor("{\"text\":\"Archive\"}", 0);
-            assertFalse(r.toString(), r.getBoolean("matched"));
-            assertTrue("the same for what should come: " + r, r.optBoolean("truncated") && r.optString("hint").contains(why));
+            for (String condition : COMES) {
+                for (int timeout : new int[] {0, 300}) {
+                    JSONObject r = waitFor(condition, timeout);
+                    assertFalse(r.toString(), r.getBoolean("matched"));
+                    assertTrue("the same for what should come: " + condition + r, r.optBoolean("truncated") && r.optString("hint").contains(why));
+                }
+            }
         }
     }
 
@@ -375,6 +382,23 @@ public class FindPartTest {
         assertEquals(1, find("{\"text_regex\":\"9 done\"}").getInt("count"));
         a.clear().app("Log", screen(view("TextView", 0, 400).text("a".repeat(900))));
         isNotThere("{\"text_regex\":\"a+9\"}");
+    }
+
+    /** Past the edge of the screen as well, but there it only leaves open what lies further down: all of the screen was read. */
+    @Test
+    public void aTextBelowTheScreenThatTakesTooLongIsNoUnreadPartOfTheScreen() throws Exception {
+        Node far = view("TextView", 470, 470).text("a".repeat(90_000) + "9 done").invisible();
+        Node list = view("ScrollView", 40, 470).scroll();
+        a.app("Log", screen(list.add(view("TextView", 40, 80).text("Files"), far)));
+        for (String regex : new String[] {"a+9", "a+8"}) {
+            JSONObject r = find("{\"text_regex\":\"" + regex + "\"}");
+            assertEquals(r.toString(), 0, r.getInt("count"));
+            assertFalse(r.toString(), r.has("truncated"));
+            assertTrue(r.toString(), r.optString("hint").contains("further down was looked through, so it may be there"));
+        }
+        // What is slow on the screen comes first.
+        list.add(view("TextView", 80, 400).text("a".repeat(90_000)));
+        mayBeThere("{\"text_regex\":\"a+9\"}", "too slow");
     }
 
     /** Android hands over 10,000 characters of a field in a web page. What comes after them is not known. */

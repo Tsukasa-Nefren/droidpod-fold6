@@ -384,12 +384,12 @@ func (a *App) execScript(ctx context.Context, id any, name, code string, sargs m
 	if name != "" {
 		tool = "phone_run_script"
 	}
-	var windowUsed, screenUsed, asked bool
+	var screenUsed, asked bool
 	// noScreen says why the script did not get the screen, and refused is
 	// the answer when admit said no.
 	var noScreen, refused map[string]any
 	opts := scriptOptions{
-		Code: code, Args: sargs, Timeout: timeout, Caller: caller, Window: window, Control: control, WindowUsed: &windowUsed, ScreenUsed: &screenUsed,
+		Code: code, Args: sargs, Timeout: timeout, Caller: caller, Window: window, Control: control, ScreenUsed: &screenUsed,
 		Admit: func() bool {
 			if !asked {
 				asked, refused = true, admit()
@@ -400,7 +400,7 @@ func (a *App) execScript(ctx context.Context, id any, name, code string, sargs m
 	if a.lease != nil && hasCaller {
 		defer a.lease.scriptStarted(caller)()
 		release := func(bool) {}
-		defer func() { release(windowUsed || scope == "" && screenUsed) }()
+		defer func() { release(screenUsed) }()
 		opts.TakeScreen = func(ctx context.Context) (int64, map[string]any) {
 			use := screenRead
 			if control {

@@ -85,4 +85,11 @@ func TestActivityNamesTheOwnerNotARevoke(t *testing.T) {
 	if len(entries) != 1 || entries[0].Tool != "phone_script" || entries[0].ErrorCode != "owner_control" {
 		t.Errorf("the activity log says %+v", entries)
 	}
+	// The same for a lock, which first asks the phone whether its window is there.
+	a, body = postWhileTaken(t, "same_window", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "phone_lock", "arguments": map[string]any{"action": "acquire", "window": "left"}}})
+	entries = a.activity.list()
+	if len(entries) != 1 || entries[0].Tool != "phone_lock" || entries[0].ErrorCode != "owner_control" || !strings.Contains(body, "owner_control") {
+		t.Errorf("the activity log says %+v of %s", entries, body)
+	}
 }

@@ -254,6 +254,64 @@ func TestAScriptWhoseNotificationOpensNothingKeepsNobodyOut(t *testing.T) {
 	})
 }
 
+// The same from a script, which keeps the screen for what it did there, not for what it only tried.
+func TestAScriptThatOpenedNothingKeepsNobodyOut(t *testing.T) {
+	const try, open, track = "try { notificationAction({notification_key: 'k~1', ", "action: 'open'}) } catch (e) {} ", "action: 'button', button: 'Track'}) } catch (e) {} "
+	click := map[string]any{"text": "OK", "window": "left"}
+	for name, c := range map[string]struct {
+		code, outcome string
+		holds         bool
+	}{
+		"gone":                         {try + open, outcomeNotSent, false},
+		"a button that is gone":        {try + track, outcomeNotSent, false},
+		"gone, and not caught":         {"notificationAction({notification_key: 'k~1', action: 'open'})", outcomeNotSent, false},
+		"gone, then only background":   {try + open + "notifications()", outcomeNotSent, false},
+		"opened":                       {try + open, outcomeSent, true},
+		"not known":                    {try + open, outcomeUnknown, true},
+		"gone, but it used the screen": {try + open + "find('OK')", outcomeNotSent, true},
+		"one of a window besides":      {try + open + "click({text: 'OK', window: 'right'})", outcomeNotSent, true},
+		"used before it was gone":      {"read(); " + try + open, outcomeNotSent, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, _, clock := newSplitApp(t, func(req bridgeRequest) any {
+				switch {
+				case req.Action == "get_notifications":
+					return map[string]any{"notifications": []any{}}
+				case req.Action != "notification_action":
+					return nil
+				case c.outcome == outcomeSent:
+					return map[string]any{"outcome": outcomeSent}
+				}
+				return map[string]any{"outcome": c.outcome, "error_code": "notification_gone", "error": "refused"}
+			})
+			callTool(t, app, ctxAlpha, "phone_script", script(c.code))
+			if !c.holds {
+				if h := held(app, "client_a"); h != "" {
+					t.Errorf("it holds %q", h)
+				}
+				mustCall(t, app, ctxBeta, "phone_click", click)
+				return
+			}
+			mustBeBusy(t, app, ctxBeta, "phone_click", click)
+			clock.t = clock.t.Add(screenLeaseControlTTL)
+			mustCall(t, app, ctxBeta, "phone_click", click)
+		})
+	}
+	// What its client held before goes on as long as it would have.
+	app, _, clock := newSplitApp(t, func(req bridgeRequest) any {
+		if req.Action == "notification_action" {
+			return map[string]any{"outcome": outcomeNotSent, "error_code": "notification_gone", "error": "gone"}
+		}
+		return nil
+	})
+	mustCall(t, app, ctxAlpha, "phone_click", map[string]any{"text": "OK"})
+	clock.t = clock.t.Add(20 * time.Second)
+	callTool(t, app, ctxAlpha, "phone_script", script(try+open))
+	if h := held(app, "client_a"); !strings.HasSuffix(h, " 10000") {
+		t.Errorf("20 s after its click the client holds %q, want the whole screen for 10 s more", h)
+	}
+}
+
 func TestNotificationActionErrorsHaveHints(t *testing.T) {
 	for _, code := range []string{"needs_screen", "button_not_found", "not_dismissable", "not_openable", "notification_changed", "notification_gone"} {
 		if errorHints[code] == "" || !activityCodes[code] {
