@@ -113,6 +113,7 @@ type takeIdle struct {
 	// A failed reconnect can leave Android with another viewer. Until it knows
 	// this one again the return waits, and is due once the time was up.
 	unknown, due bool
+	undo         *time.Timer // the next try to tell Android, while unknown
 }
 
 func (t *takeControl) cancelIdleLocked() {
@@ -367,23 +368,35 @@ func (a *App) undoClaim(ctx context.Context, generation uint64, told string, blo
 	}
 	t.mu.Unlock()
 	if !a.undoneClaim(ctx, told, idle) {
-		if idle != nil {
-			t.mu.Lock()
-			idle.unknown = true
-			t.mu.Unlock()
-		}
 		a.undoClaimLater(idle, takeUndoAgain)
 	}
 }
 
 func (a *App) undoClaimLater(idle *takeIdle, wait time.Duration) {
-	time.AfterFunc(wait, func() {
+	again := time.AfterFunc(wait, func() {
 		a.take.op.Lock()
 		defer a.take.op.Unlock()
 		if !a.undoneClaim(context.Background(), "", idle) {
-			a.undoClaimLater(idle, min(2*wait, takeUndoAgainMax))
+			wait = min(2*wait, takeUndoAgainMax)
+			if a.take.isDue(idle) {
+				wait = takeUndoAgain
+			}
+			a.undoClaimLater(idle, wait)
 		}
 	})
+	if idle != nil {
+		a.take.mu.Lock()
+		idle.unknown, idle.undo = true, again
+		a.take.mu.Unlock()
+	}
+}
+
+// isDue reports whether the five minutes of idle are over and Android would
+// still take its return: then it has little time left, and is tried often.
+func (t *takeControl) isDue(idle *takeIdle) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return idle != nil && idle.due && time.Now().UnixMilli() < idle.validUntil
 }
 
 // undoneClaim is one try, and reports whether nothing is left to undo. idle is
@@ -667,6 +680,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				}
 				if m.idle.unknown {
 					m.idle.due = true // undoneClaim starts it again
+					if m.idle.undo.Stop() {
+						m.idle.undo.Reset(0) // the next try can be half a minute away
+					}
 					code = "busy"
 					return nil
 				}

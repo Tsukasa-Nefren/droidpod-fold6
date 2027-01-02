@@ -679,6 +679,9 @@ func (a *App) startCall(ctx context.Context, name string, args map[string]any) (
 				e.Result = activityFailed
 			}
 		}
+		if e.ErrorCode == "bridge_interrupted" && takenContext(ctx) {
+			e.ErrorCode = "owner_control" // what the client is told, see unlessTaken
+		}
 		if _, known := toolActions[name]; !known {
 			e.ErrorCode = "unknown_tool"
 		}

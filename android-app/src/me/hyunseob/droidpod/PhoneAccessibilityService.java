@@ -12060,6 +12060,20 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return page != null && WebScroll.beyond(page, dir).holdsMore();
     }
 
+    /**
+     * The web page that has all the room under a header in holder, which collapses that header first and then stands still, see
+     * {@link #moverIn}; or null. Meanwhile the page can go on by itself, and only its own places tell what it passes.
+     */
+    private static AccessibilityNodeInfo pageUnderHeader(AccessibilityNodeInfo holder, String dir) {
+        if (!dir.equals("down") || holder.getCollectionInfo() != null || isWebContentNode(holder)) return null;
+        AccessibilityNodeInfo page = webPage(holder);
+        if (page == null || !page.isScrollable()) return null;
+        Rect b = new Rect(), o = new Rect();
+        page.getBoundsInScreen(b);
+        holder.getBoundsInScreen(o);
+        return b.width() == o.width() && b.bottom >= o.bottom ? page : null;
+    }
+
     private static AccessibilityNodeInfo webPage(AccessibilityNodeInfo root) {
         AccessibilityNodeInfo[] page = new AccessibilityNodeInfo[1];
         walk(root, n -> {
@@ -12522,8 +12536,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 else reachedEnd = true;
                 break;
             }
-            // One more round costs a glide, the swipe and the settle after it.
-            if (scrolls > 0 && now() + 1500 > loopEnd) {
+            // One more round costs a glide, the swipe and the settle after it. So does another look at a list that has grown.
+            if ((scrolls > 0 || grows > 0) && now() + 1500 > loopEnd) {
                 budgetExhausted = true;
                 break;
             }
@@ -14144,7 +14158,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 // as when more rows have come, and what it passes then is to be noticed like what a scroll passed.
                 AccessibilityNodeInfo goes = scroller != null || windowId < 0 ? scroller : root;
                 // Not of a slow app: the rows come first there, and the scroll asks for itself.
-                LastSeen ahead = goes == null || scrolls >= maxScrolls || Ask.isSlow() ? null : LastSeen.of(goes, dir);
+                AccessibilityNodeInfo page = goes == null || scrolls >= maxScrolls || Ask.isSlow() ? null : pageUnderHeader(goes, dir);
+                LastSeen ahead = goes == null || scrolls >= maxScrolls || Ask.isSlow() ? null : LastSeen.of(page != null ? page : goes, dir);
                 List<ListRow> rows = readRows(readScope, readBody, item, group, up, sections, loopEnd, partly);
                 // By where things are on a web page, and from the screen that was added last, also after a way back. What the
                 // rows say tells less: a line such as "Loading more" comes again behind rows that were passed.
@@ -14234,7 +14249,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     stoppedBy = reachedEnd ? "end" : "no_progress";
                     break;
                 }
-                boolean retryScroll = false;
+                boolean retryScroll = false, handedOver = false;
                 if (turn || wentBack || wentOn && !answer.progress) {
                     stall = 0;
                 } else if (!answer.progress) {
@@ -14282,7 +14297,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                             scroller = holder;
                         } else if (scroller != null && scroller.equals(list)) {
                             AccessibilityNodeInfo inner = moverIn(list, dir, still);
-                            if (inner != null) scroller = list = inner;
+                            handedOver = inner != null;
+                            if (handedOver) scroller = list = inner;
                         }
                     } else {
                         if (rows.isEmpty() || offersMore(scroller, dir, shown) && !WebScroll.standsAtEnd(scroller, dir, shown)
@@ -14332,7 +14348,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     // Without a list to swipe on, stay inside the window that was asked for.
                     AccessibilityNodeInfo node = scroller != null || windowId < 0 ? scroller : root;
                     step = scrollStep(node, turn ? up ? "down" : "up" : dir,
-                            scrolls == 0 && waitCursor(settleMode), retryScroll && !looked, shown, false, turn || node != goes ? null : ahead, null);
+                            scrolls == 0 && waitCursor(settleMode), retryScroll && !looked && !handedOver, shown, false,
+                            turn || node != goes || page != null ? null : ahead, null);
                     shown = step.shown;
                 } catch (BridgeException e) {
                     if (failsWholeLoop(scrolls, e)) throw e.put("scrolls", scrolls);
@@ -15599,7 +15616,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         String part = null;
         boolean renewed = false;
         // Why what is to go can be in the rest of a long text, or null. Another look at the same text gets no more of it.
-        String rest;
+        String rest = null;
         AccessibilityNodeInfo seen = null;
         // Whether this look was due, and not brought forward by an event. Only such a one ends a wait in vain.
         boolean isDue = true;
@@ -15614,7 +15631,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // Before the look: what happens during it may need another one.
             long events = uiEvents;
             slow = absent = false;
-            String before = part;
+            String before = part, restBefore = rest;
             part = rest = null;
             // The one look more goes on from what the app has answered.
             if (!extra) refreshCache();
@@ -15666,10 +15683,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 slow = !present && look.cut && now() - from >= STALL_MS;
                 if (!present) part = unreadPart(look.many, look.gone);
                 // One that ended for that has not seen what the look before it did not see either.
-                if (!present && part == null && look.cut && !slow) part = before;
+                boolean early = !present && look.cut && !slow;
+                if (early && part == null) part = before;
                 // A scan that ran out of time saw only part of the screen, or a part did not come: that
                 // is no proof the match is gone.
                 if (gone && !present) rest = restOfText(look.goesOn, sel.gaveUp());
+                if (early && rest == null) rest = restBefore;
                 if (gone && !present && (look.cut || part != null || rest != null)) ok = false;
             } else if (ok && text != null) {
                 s = scan(root, text, exact);

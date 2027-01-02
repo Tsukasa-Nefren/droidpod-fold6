@@ -441,10 +441,15 @@ func (a *App) serveMCPPost(w http.ResponseWriter, r *http.Request, caller rpcCal
 // unlessTaken is what becomes of the answer to a call that ran until the owner
 // took control. Only a tool's answer says anything of the phone: the client
 // could not read one in place of a list of tools. One that was not let in any
-// more says so itself.
+// more says so itself. Of one that is known to have sent nothing, such as a
+// phone_lock or a script that had only read, the client hears that much.
 func (a *App) unlessTaken(answer map[string]any) map[string]any {
 	if res, _ := answer["result"].(map[string]any); !a.take.blocked() || res["content"] == nil || stoppedAtTheDoor(answer) {
 		return answer
+	}
+	was := map[string]any{}
+	if answerFields(answer, &was); was["outcome"] == outcomeNotSent {
+		return ownerBusy(answer["id"], true)
 	}
 	return takeInterrupted(answer["id"])
 }

@@ -639,6 +639,66 @@ func TestTakeIdleReturnComesBeforeTheReconnectIsUndone(t *testing.T) {
 	}
 }
 
+// Tries to undo it come further and further apart, up to half a minute, and for as long Android takes a return that is due.
+// One that is due does not wait for the next of them.
+func TestTakeIdleReturnDoesNotWaitOutItsLimit(t *testing.T) {
+	var mu sync.Mutex
+	var viewer string
+	begins, returns, away := 0, 0, true
+	a := takeTestApp(t, func(req bridgeRequest) any {
+		mu.Lock()
+		defer mu.Unlock()
+		session, _ := req.Params["session"].(string)
+		switch req.Action {
+		case "take_begin":
+			if begins++; begins > 2 && away {
+				return map[string]string{"error_code": "busy"}
+			}
+			viewer = session
+			if begins == 2 {
+				return map[string]any{}
+			}
+		case "take_idle_end":
+			if session != viewer || int64(req.Params["valid_until_ms"].(float64)) <= time.Now().UnixMilli() {
+				return map[string]string{"outcome": "not_sent", "error_code": "owner_control"}
+			}
+			returns++
+			return map[string]bool{"ok": true}
+		}
+		return nil
+	})
+	view := takeClaim(t, a, "")
+	takeDo(t, a, "disconnect", view, "")
+	if _, code := a.takeOperation(t.Context(), "claim", "owner", takeMessage{}); code == "" || !a.take.blocked() {
+		t.Fatal("the reconnect went through, or opened the phone", code)
+	}
+	tries := func(n int) func() bool {
+		return func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return begins == n
+		}
+	}
+	// At once and after 2 seconds; the next one is 4 seconds away.
+	eventually(t, "no second try", tries(4))
+	mu.Lock()
+	away = false
+	mu.Unlock()
+	a.take.op.Lock()
+	a.take.mu.Lock()
+	a.take.idle.validUntil = time.Now().Add(2 * time.Second).UnixMilli()
+	a.take.idle.timer.Reset(0)
+	a.take.mu.Unlock()
+	a.take.op.Unlock()
+	eventually(t, "the agents stay out after the five minutes", func() bool { return !a.take.blocked() })
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if begins != 5 || returns != 1 {
+		t.Errorf("%d claims and %d returns, want 5 and one", begins, returns)
+	}
+}
+
 func TestTakeFailedClaimLeavesOthersAsTheyWere(t *testing.T) {
 	for _, name := range []string{"agent_never_drains", "busy", "storage_error"} {
 		t.Run(name, func(t *testing.T) {

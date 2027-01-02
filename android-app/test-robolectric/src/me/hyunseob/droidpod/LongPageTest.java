@@ -90,6 +90,7 @@ public class LongPageTest {
         }
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
         WaitsAtOnce.onTick = LongPageTest::hear;
+        header = null;
     }
 
     @After
@@ -178,6 +179,9 @@ public class LongPageTest {
         return out;
     }
 
+    /** How high the header over the next page is, and what stays of it; null for none. */
+    private static int[] header;
+
     /**
      * A page as Chromium scrolls it. It goes no further than where it ended when the browser last read all of it, which
      * it does after a scroll, not when rows come in; standing there it does not offer to go down. Asked to show what is
@@ -227,6 +231,11 @@ public class LongPageTest {
         /** Says for each time anew when they come, how far the page goes on, and whether it does so at once. */
         java.util.Random whims;
         private boolean coming;
+        /** An app holds the page under a header that collapses in two scrolls; what holds both then goes on offering to scroll. */
+        Node outer, title;
+        int folded;
+        /** How far down the page is now. */
+        private int down;
         /** More rows come in above the first one, the last of all are there at first, and what is in view stays there. */
         final boolean above;
 
@@ -279,14 +288,43 @@ public class LongPageTest {
             });
             Node bar = fixed("Planner", 0, BAR, 0, 1000), buy = fixed("Buy", VIEW - BAR, VIEW, 0, 1000),
                     round = fixed("Top", 900, 1000, 840, 980);
-            root.add(node("android.webkit.WebView", null).add(page.add(bar, list, more, buy, round, layer)));
+            page.add(bar, list, more, buy, round, layer);
+            if (header == null) {
+                root.add(node("android.webkit.WebView", null).add(page));
+            } else {
+                title = node("TextView", null).text("Shop");
+                outer = node("ScrollView", null).scroll();
+                outer.info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
+                root.add(outer.add(title, node("android.webkit.WebView", null).add(page)));
+            }
             for (Node n : Live.all.values()) shown(n);
+            if (outer != null) shadowOf(outer.info).setOnPerformActionListener((action, args) -> {
+                synchronized (later) {
+                    did.add("header " + (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? "down" : "up"));
+                    if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) fold(Math.min(2, folded + 1));
+                    else if (folded == 0 || offset > 0) return false;
+                    else fold(folded - 1);
+                    return true;
+                }
+            });
             AccessibilityWindowInfo w = a.window(AccessibilityWindowInfo.TYPE_APPLICATION, "Planner", new Rect(0, 0, 1000, VIEW), root);
             shadowOf(w).setActive(true);
             shadowOf(w).setFocused(true);
             shadowOf(a.service).setRootInActiveWindow(root.info);
-            stand(0);
+            if (outer == null) stand(0);
+            else fold(0);
             tell();
+        }
+
+        void fold(int steps) {
+            folded = steps;
+            down = new int[] {header[0], header[0] / 2, header[1]}[steps];
+            title.info.setBoundsInScreen(new Rect(0, 0, 1000, down));
+            title.info.setVisibleToUser(steps < 2);
+            page.info.setBoundsInScreen(new Rect(0, down, 1000, VIEW));
+            outer.info.removeAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
+            if (steps > 0) outer.info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
+            stand(offset);
         }
 
         private Node fixed(String text, int top, int bottom, int left, int right) {
@@ -300,7 +338,9 @@ public class LongPageTest {
         }
 
         private void put(Node n, int top, int bottom, int left, int right) {
-            Rect b = new Rect(left, Math.max(0, Math.min(VIEW, top)), right, Math.max(0, Math.min(VIEW, bottom)));
+            top += down;
+            bottom += down;
+            Rect b = new Rect(left, Math.max(down, Math.min(VIEW, top)), right, Math.max(down, Math.min(VIEW, bottom)));
             n.info.setBoundsInScreen(b);
             n.info.setVisibleToUser(b.height() > 0);
             n.info.getExtras().putInt(WebScroll.TOP, top);
@@ -396,7 +436,7 @@ public class LongPageTest {
         private void slip(Node n, int by) {
             Rect b = new Rect();
             n.info.getBoundsInScreen(b);
-            put(n, n.info.getExtras().getInt(WebScroll.TOP) + by, n.info.getExtras().getInt(WebScroll.BOTTOM) + by, b.left, b.right);
+            put(n, n.info.getExtras().getInt(WebScroll.TOP) + by - down, n.info.getExtras().getInt(WebScroll.BOTTOM) + by - down, b.left, b.right);
         }
 
         private void tell() {
@@ -417,7 +457,7 @@ public class LongPageTest {
         }
 
         private void shown(Node n) {
-            if (n != page) shadowOf(n.info).setOnPerformActionListener((action, args) -> {
+            if (n != page && n != outer) shadowOf(n.info).setOnPerformActionListener((action, args) -> {
                 if (action != android.R.id.accessibilityActionShowOnScreen) {
                     did.add((action == AccessibilityNodeInfo.ACTION_SET_TEXT ? "type " : "act on ") + n.info.getViewIdResourceName());
                     if (action == AccessibilityNodeInfo.ACTION_SET_TEXT) {
@@ -426,7 +466,7 @@ public class LongPageTest {
                     return true;
                 }
                 synchronized (later) {
-                    int top = n.info.getExtras().getInt(WebScroll.TOP) + offset, bottom = n.info.getExtras().getInt(WebScroll.BOTTOM) + offset;
+                    int top = n.info.getExtras().getInt(WebScroll.TOP) + offset - down, bottom = n.info.getExtras().getInt(WebScroll.BOTTOM) + offset - down;
                     did.add("show");
                     if (staysThere) return false;
                     int to = bottom <= offset || top >= offset + VIEW ? (top + bottom - VIEW) / 2 : top < offset ? top : bottom - VIEW;
@@ -483,7 +523,11 @@ public class LongPageTest {
     }
 
     private static Page planner(int all, boolean above) {
-        return new Page(all, 14, ROW, above, (row, i) -> row.add(node("TextView", "staticText").text("Course " + i),
+        return planner(all, 14, above);
+    }
+
+    private static Page planner(int all, int batch, boolean above) {
+        return new Page(all, batch, ROW, above, (row, i) -> row.add(node("TextView", "staticText").text("Course " + i),
                 node("TextView", "staticText").text(i * 3 + " euros")));
     }
 
@@ -955,6 +999,68 @@ public class LongPageTest {
     @Test
     public void aPageThatGoesBackAtAnyTimeLosesNoRowUnsaid() throws Exception {
         goesOnAtAnyTime(true);
+    }
+
+    /** The header of an app over a page, higher than the page at first: little enough of it stays to tell at once, or so much that only a scroll in vain does. */
+    private static final int[][] HEADERS = {{820, 5}, {820, 60}};
+
+    /** Which courses no item says. Those that the page had left before the first look are not missing. */
+    private static List<Integer> missing(JSONObject r) throws Exception {
+        String said = String.join("\n", texts(r)) + "\n";
+        List<Integer> out = new ArrayList<>();
+        boolean any = false;
+        for (int i = 0; i < 84; i++) {
+            boolean there = java.util.regex.Pattern.compile("Course " + i + "( |\n)").matcher(said).find();
+            any |= there;
+            if (!there && any) out.add(i);
+        }
+        return out;
+    }
+
+    /**
+     * An app collapses its header with the first scrolls, then stands still, and the page under it is read from there on. That
+     * page can go on by itself while the header is still what scrolls: the rows that it passes then were on no screen.
+     */
+    @Test
+    public void aPageUnderAHeaderThatGoesOnByItselfLosesNoRowUnsaid() throws Exception {
+        List<String> bad = new ArrayList<>();
+        for (int[] h : HEADERS) {
+            for (int after = 0; after < 5000; after += 400) {
+                freshInstall();
+                header = h;
+                Page p = planner(84, 0, false);
+                after(after, () -> p.move(p.offset + 900));
+                JSONObject r = p.read("{\"max_scrolls\":30,\"max_items\":200}");
+                String what = "left " + h[1] + " after " + after + ": ";
+                assertTrue(what + r, r.getBoolean("reached_end"));
+                if (!r.getBoolean("truncated") && !missing(r).isEmpty()) bad.add("\n" + what + missing(r) + p.did);
+            }
+            for (int seed = 0; seed < 6; seed++) {
+                freshInstall();
+                header = h;
+                Page p = planner();
+                p.whims = new java.util.Random(seed);
+                JSONObject r = p.read("{\"max_scrolls\":30,\"max_items\":200}");
+                if (!r.getBoolean("truncated") && !missing(r).isEmpty()) bad.add("\nleft " + h[1] + " seed " + seed + ": " + missing(r) + p.did);
+            }
+        }
+        assertTrue(bad.toString(), bad.isEmpty());
+    }
+
+    /** The page has not been scrolled in vain when it takes over from the header: it goes by whole screens, as without one. */
+    @Test
+    public void aPageUnderAHeaderTakesNoMoreScrolls() throws Exception {
+        int alone = planner(84, 0, false).read("{\"max_scrolls\":30,\"max_items\":200}").getInt("scrolls");
+        for (int[] h : HEADERS) {
+            freshInstall();
+            header = h;
+            Page p = planner(84, 0, false);
+            JSONObject r = p.read("{\"max_scrolls\":30,\"max_items\":200}");
+            assertTrue(p.did + " " + r, r.getBoolean("reached_end") && !r.getBoolean("truncated"));
+            assertEquals(p.did + " " + r, new ArrayList<>(), missing(r));
+            // Two for the header, one that moves nothing, and one more as the page shows a little less.
+            assertTrue(alone + " without a header: " + p.did, r.getInt("scrolls") <= alone + 4);
+        }
     }
 
     private void goesOnAtAnyTime(boolean above) throws Exception {
