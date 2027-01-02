@@ -952,7 +952,10 @@ that a dialog holds the page still, or that the keyboard leaves the app no room 
   although it does, it scrolls once more, another way where there is one, and then answers `moved: false`: not the
   end, unless the last row of the list, by its own numbering, is on the screen (the first one on the way up): some lists
   of One UI offer to go on there too. So does a page that a dialog holds still, also with `return_tree: false`. A web page may offer a direction at its end too: it has ended when nothing of it is left beyond that edge, or when it does not move and the browser last said that it stands at that end. A
-  view that offers no direction at all has ended when it stays where it is. `stopped_by: "list_gone"`: the app took
+  view that offers no direction at all has ended when it stays where it is. What holds a list may offer to go on for ever once
+  its header has collapsed, as around the tabs of Samsung Internet: the list in it goes on then, never one beside it, and
+  `phone_read_list` reads on there. With `return_tree: false` or `settle: "none"` the last scroll without `until_text`
+  is mostly not waited for, so `moved` is missing there unless the app refused it at once. `stopped_by: "list_gone"`: the app took
   the list away under the scroll. `found: true` with an `offscreen` match: the text is in the page, but no scroll this way
   brought it into view. `scrolled_instead` (`class`, `res_id`, `bounds`) names the list that moved because
   a larger one beside it is at its end. `rows_skipped`: a scroll went too far and the list did not go back.

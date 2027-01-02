@@ -11413,9 +11413,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return pickScrollable(root, dir, null, new Look(now() + patience()));
     }
 
-    /** @param passed gets a larger container beside the picked one that is at its end this way; or null */
     private static AccessibilityNodeInfo pickScrollable(AccessibilityNodeInfo root, final String dir,
             AccessibilityNodeInfo[] passed, Look look) {
+        return pickScrollable(root, dir, passed, look, Collections.emptyList());
+    }
+
+    /**
+     * @param passed gets a larger container beside the picked one that is at its end this way; or null
+     * @param still what took a scroll this way and stood still, whatever it offers: never picked, unlike what is in it
+     */
+    private static AccessibilityNodeInfo pickScrollable(AccessibilityNodeInfo root, final String dir,
+            AccessibilityNodeInfo[] passed, Look look, List<AccessibilityNodeInfo> still) {
         if (root == null) return null;
         final boolean vertical = dir.equals("down") || dir.equals("up");
         // [0] can scroll this way, [1] offers no scroll actions at all (gesture only), [2] exhausted
@@ -11425,7 +11433,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         root.getBoundsInScreen(b);
         final long third = (long) b.width() * b.height() / 3;
         look.walk(root, n -> {
-            if (!n.isScrollable() || !n.isEnabled()) return true;
+            if (!n.isScrollable() || !n.isEnabled() || still.contains(n)) return true;
             Boolean v = scrollsVertically(n);
             if (v != null && v != vertical) return true;
             int slot = scrollActionFor(n, dir) != 0 ? 0 : hasAnyScrollAction(n) ? 2 : 1;
@@ -11438,6 +11446,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (area >= bestArea[slot]) {
                 bestArea[slot] = area;
                 best[slot] = n;
+            } else if (slot == 0 && dir.equals("down") && fills(n, b, best[0])) {
+                best[0] = n;
             }
             return true;
         });
@@ -11446,6 +11456,57 @@ public class PhoneAccessibilityService extends AccessibilityService {
             passed[0] = best[2];
         }
         return best[slot];
+    }
+
+    /** So little of a header that has collapsed can be left, in dp. */
+    private static final int LEFT_OF_HEADER_DP = 4;
+
+    /**
+     * Whether n, which lies at b, is a list of the app in outer that leaves nothing of it free but a line: as good as a tie.
+     * The header over the tabs of Samsung Internet stays by 5 pixels, and what holds both offers to collapse it for ever.
+     */
+    private static boolean fills(AccessibilityNodeInfo n, Rect b, AccessibilityNodeInfo outer) {
+        Rect o = new Rect();
+        outer.getBoundsInScreen(o);
+        float line = LEFT_OF_HEADER_DP * Resources.getSystem().getDisplayMetrics().density;
+        return o.contains(b) && b.width() == o.width() && o.height() - b.height() <= line && !isWebContentNode(n) && !isWebContentNode(outer)
+                && isInside(n, outer);
+    }
+
+    /**
+     * The list to go on with in outer, which offers to scroll this way, took that and stood still: one that has most of it and
+     * can go this way itself. Null where there is none, and for a web page, which has ways of its own, see {@link WebScroll}.
+     *
+     * @param still gets outer when there is one: the call does not come back to it
+     */
+    private static AccessibilityNodeInfo moverIn(AccessibilityNodeInfo outer, String dir, List<AccessibilityNodeInfo> still) {
+        if (outer == null || isWebContentNode(outer)) return null;
+        List<AccessibilityNodeInfo> but = new ArrayList<>(still);
+        but.add(outer);
+        AccessibilityNodeInfo inner = pickScrollable(outer, dir, null, new Look(now() + patience()), but);
+        // One that is laid out in full is moved by what holds it.
+        if (inner == null || scrollActionFor(inner, dir) == 0 || !isMostOf(inner, outer) || but.contains(moverOf(inner, dir))) return null;
+        still.add(outer);
+        return inner;
+    }
+
+    /**
+     * The list that fills most of outer and has run out this way, or null. Where outer does not move either, whatever it
+     * offers, that is the end.
+     */
+    private static AccessibilityNodeInfo endedIn(AccessibilityNodeInfo outer, String dir) {
+        if (outer == null || isWebContentNode(outer)) return null;
+        AccessibilityNodeInfo inner = pickScrollable(outer, dir, null, new Look(now() + patience()), Collections.singletonList(outer));
+        return inner != null && !isWebContentNode(inner) && scrollActionFor(inner, dir) == 0 && hasAnyScrollAction(inner) && isMostOf(inner, outer)
+                ? inner : null;
+    }
+
+    /** Whether a list has at least 40% of what holds it, as in {@link #innerList}: a smaller one is a part of a row. */
+    private static boolean isMostOf(AccessibilityNodeInfo inner, AccessibilityNodeInfo outer) {
+        Rect b = new Rect(), o = new Rect();
+        inner.getBoundsInScreen(b);
+        outer.getBoundsInScreen(o);
+        return (long) b.width() * b.height() * 10 >= (long) o.width() * o.height() * 4;
     }
 
     /**
@@ -11488,19 +11549,28 @@ public class PhoneAccessibilityService extends AccessibilityService {
      * when the app put another one in its place.
      *
      * @param orAround whether what holds the list will do as well, once nothing in it can move
+     * @param still what was seen to stand still: none of these
      */
     private static AccessibilityNodeInfo sameList(final AccessibilityNodeInfo list, AccessibilityNodeInfo root,
-            String dir, boolean orAround) {
+            String dir, boolean orAround, List<AccessibilityNodeInfo> still) {
         final AccessibilityNodeInfo[] same = new AccessibilityNodeInfo[1];
         walk(root, n -> {
             if (n.isScrollable() && n.equals(list)) same[0] = n;
             return same[0] == null;
         });
         // What a web page offers does not tell whether it has run out, see WebScroll.
-        if (same[0] == null || scrollActionFor(same[0], dir) != 0 || isWebContentNode(same[0])) return same[0];
-        AccessibilityNodeInfo inner = pickScrollable(same[0], dir);
+        if (same[0] == null || isWebContentNode(same[0])) return same[0];
+        if (scrollActionFor(same[0], dir) != 0) {
+            // The header over a list can have gone only now: a new call would begin with the list, see fills.
+            AccessibilityNodeInfo now = orAround && dir.equals("down") ? pickScrollable(same[0], dir) : null;
+            Rect b = new Rect();
+            if (now != null) now.getBoundsInScreen(b);
+            return now != null && fills(now, b, same[0]) ? now : same[0];
+        }
+        AccessibilityNodeInfo inner = pickScrollable(same[0], dir, null, new Look(now() + patience()), still);
         if (inner != null && scrollActionFor(inner, dir) != 0) return inner;
         AccessibilityNodeInfo holder = orAround ? movingHolder(same[0], dir) : null;
+        while (holder != null && still.contains(holder)) holder = movingHolder(holder, dir);
         return holder != null ? holder : same[0];
     }
 
@@ -12301,6 +12371,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean fromStart = node != null && hasAnyScrollAction(node) && !goesOn(node, oppositeOf(dir));
         // The last scroll moved nothing although the container offers more that way.
         boolean stuck = false;
+        // What took a scroll and stood still though it offers more, while a list in it goes on.
+        List<AccessibilityNodeInfo> still = new ArrayList<>();
         boolean shown = false;
         boolean skipped = false;
         // Nothing is left that way, as far as the last step could tell; and whether that was waited for.
@@ -12361,7 +12433,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     break;
                 }
                 if (nodeId == null) {
-                    node = moverOf(list == null ? pickScrollable(root, dir) : sameList(list, root, dir, true), dir);
+                    node = moverOf(list == null ? pickScrollable(root, dir) : sameList(list, root, dir, true, still), dir);
                     if (node == null && list != null) {
                         stoppedBy = "list_gone";
                         break;
@@ -12409,6 +12481,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (last && !held && !p.optBoolean("return_tree", true)) {
                 if (Boolean.FALSE.equals(step.moved)) {
                     stuck = offersMore(node, dir, shown);
+                    AccessibilityNodeInfo inner = stuck && nodeId == null ? moverIn(node, dir, still) : null;
+                    if (inner != null) {
+                        list = inner;
+                        stuck = false;
+                        rounds++;
+                        continue;
+                    }
                     Boolean more = stuck || looked || quick ? Boolean.valueOf(stuck) : loadsMore(node, dir, shown, loopEnd, before.watch);
                     budgetExhausted = more == null;
                     reachedEnd = Boolean.FALSE.equals(more);
@@ -12468,9 +12547,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         ended = true;
                         continue;
                     }
+                    AccessibilityNodeInfo inner = nodeId == null ? moverIn(node, dir, still) : null;
+                    if (inner != null) {
+                        // The header is gone, and what holds it offers to go on all the same: the list under it does.
+                        list = inner;
+                        if (untilText == null && scrolls >= rounds) rounds++;
+                        continue;
+                    }
                     // Not the end. Once more, then say that nothing moves.
                     stuck = true;
-                    if (again) break;
+                    if (again) {
+                        inner = nodeId == null ? endedIn(node, dir) : null;
+                        if (inner == null) break;
+                        node = list = inner;
+                        stuck = false;
+                        ended = true;
+                        continue;
+                    }
                     if (untilText == null && maxScrolls == 1) rounds++;
                     continue;
                 }
@@ -13807,6 +13900,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean even = false;
         // The list offers to scroll and does not: what holds it does, see holderOfCutList.
         boolean standsStill = false;
+        // The same of what holds a list: that goes on in it, see moverIn.
+        List<AccessibilityNodeInfo> still = new ArrayList<>();
         Object startsMidway = false;
         // It was waited for a page that was drawn already.
         boolean late = false;
@@ -13857,7 +13952,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 }
                 AccessibilityNodeInfo container;
                 if (list != null) {
-                    container = sameList(list, root, dir, false);
+                    container = sameList(list, root, dir, false, still);
                     if (container == null) {
                         stoppedBy = "list_gone";
                         break;
@@ -14029,6 +14124,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         if (holder != null) {
                             standsStill = true;
                             scroller = holder;
+                        } else if (scroller != null && scroller.equals(list)) {
+                            AccessibilityNodeInfo inner = moverIn(list, dir, still);
+                            if (inner != null) scroller = list = inner;
                         }
                     } else {
                         if (rows.isEmpty() || offersMore(scroller, dir, shown) && !WebScroll.standsAtEnd(scroller, dir, shown)
