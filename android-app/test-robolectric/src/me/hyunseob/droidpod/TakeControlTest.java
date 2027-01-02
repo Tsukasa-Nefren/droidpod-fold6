@@ -59,8 +59,12 @@ public class TakeControlTest {
         int homePresses;
         int backPresses;
         long homeReadyAt;
+        /** What happens before each look for the launcher, by the number of looks so far. */
+        java.util.function.IntConsumer onLook = n -> {};
+        int looks;
 
         @Override boolean onlyHomeVisible(String home, long deadline) {
+            onLook.accept(looks++);
             return SystemClock.uptimeMillis() >= homeReadyAt && super.onlyHomeVisible(home, deadline);
         }
 
@@ -164,6 +168,155 @@ public class TakeControlTest {
         assertEquals(1, service.homePresses);
         assertEquals(10000, SystemClock.uptimeMillis() - start);
         assertTrue(TakeControl.blocked(service));
+    }
+
+    /**
+     * The return by itself with a launcher that hangs.
+     *
+     * @param answers how many questions it still answers before that
+     * @param look what happens before each look for it, which says how many there were before
+     */
+    private JSONObject returnToASlowHome(int answers, java.util.function.IntConsumer look) throws Exception {
+        SlowApps.reset();
+        installHome();
+        begin();
+        service.afterAction = () -> {
+            show("test.home");
+            SlowApps.hangsAfter("test.home", answers);
+        };
+        service.onLook = look;
+        try {
+            return rpc.dispatch("take_idle_end", idleViewer(), SystemClock.uptimeMillis() + 15000, "", 0);
+        } finally {
+            SlowApps.reset();
+        }
+    }
+
+    /** A launcher that starts again, or has much to do, gives no answer for five seconds. The return has ten. */
+    @Test @Config(sdk = 33, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void theReturnByItselfWaitsForALauncherThatHangs() throws Exception {
+        long start = SystemClock.uptimeMillis();
+        JSONObject back = returnToASlowHome(0, n -> {
+            if (n == 1) SlowApps.reset();
+        });
+        assertTrue(back.toString(), back.optBoolean("ok"));
+        assertFalse(TakeControl.blocked(service));
+        assertEquals(1, service.homePresses);
+        assertTrue("the launcher was not asked", SystemClock.uptimeMillis() - start >= SlowApps.NEVER);
+    }
+
+    /** The launcher can say its name and then hang as the guard asks what it shows. */
+    @Test @Config(sdk = 33, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void theReturnByItselfLooksAgainWhenTheGuardGetsNoAnswer() throws Exception {
+        long start = SystemClock.uptimeMillis();
+        JSONObject back = returnToASlowHome(1, n -> {
+            if (n == 1) SlowApps.reset();
+        });
+        assertTrue(back.toString(), back.optBoolean("ok"));
+        assertFalse(TakeControl.blocked(service));
+        assertTrue("the guard did not ask", SystemClock.uptimeMillis() - start >= SlowApps.NEVER);
+    }
+
+    /** No answer is no proof that Home is there: the agents stay out, also when the launcher has said its name before. */
+    @Test @Config(sdk = 33, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void aLauncherThatNeverAnswersGivesNobodyThePhone() throws Exception {
+        for (int answers = 0; answers < 2; answers++) {
+            long start = SystemClock.uptimeMillis();
+            refusal(returnToASlowHome(answers, n -> { }), "owner_control");
+            long took = SystemClock.uptimeMillis() - start;
+            assertTrue("gave up after " + took + " ms", took >= 10000);
+            assertTrue("went on for " + took + " ms", took <= 15000);
+            assertEquals(answers + 1, service.homePresses);
+            assertTrue(TakeControl.blocked(service));
+            assertFalse(TakeControl.enterAgent(service));
+        }
+    }
+
+    /** Nobody looks again after a pause or a revocation that came while the launcher was asked. */
+    @Test @Config(sdk = 33, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void anInterruptionEndsTheWaitForALauncherThatHangs() throws Exception {
+        int[] looks = new int[1];
+        refusal(returnToASlowHome(0, n -> {
+            looks[0]++;
+            TakeControl.freeze();
+        }), "owner_control");
+        assertEquals(1, looks[0]);
+        assertTrue(TakeControl.blocked(service));
+    }
+
+    private static long orders = System.nanoTime() / 1000;
+
+    private JSONObject ordered(String session) throws Exception {
+        return new JSONObject().put("session", session).put("order", ++orders);
+    }
+
+    /** The tab is closed during a claim. tsfunnel drops that request and returns the phone on another connection. */
+    @Test public void aClaimThatComesAfterItsReturnTakesNothing() throws Exception {
+        java.util.concurrent.CountDownLatch read = new java.util.concurrent.CountDownLatch(1), goOn = new java.util.concurrent.CountDownLatch(1);
+        JSONObject late = new JSONObject(ordered("one").toString()) {
+            @Override public String optString(String name, String fallback) {
+                read.countDown(); // the thread of the claim has its request, and gets no processor for a while
+                try {
+                    goOn.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return super.optString(name, fallback);
+            }
+        };
+        FutureTask<JSONObject> claim = new FutureTask<>(() -> call("take_begin", late));
+        new Thread(claim).start();
+        assertTrue(read.await(5, TimeUnit.SECONDS));
+        assertTrue(call("take_end", ordered("")).getBoolean("ok"));
+        goOn.countDown();
+        refusal(claim.get(5, TimeUnit.SECONDS), "owner_control");
+        assertFalse("agents are kept out, and tsfunnel does not know", TakeControl.blocked(service));
+        assertTrue(call("get_tree", new JSONObject().put("settle", "none")).has("screen"));
+        assertTrue(call("take_begin", ordered("two")).getBoolean("ok"));
+        assertTrue(TakeControl.blocked(service));
+    }
+
+    /** The other way round it is worse: the owner has the phone, and a return from before would open it to agents. */
+    @Test public void aReturnFromBeforeAClaimDoesNotEndIt() throws Exception {
+        JSONObject undo = ordered(""), idle = ordered("one").put("valid_until_ms", System.currentTimeMillis() + 30000);
+        assertTrue(call("take_begin", ordered("one")).getBoolean("ok"));
+        refusal(call("take_end", undo), "owner_control");
+        service.afterAction = () -> fail("the owner has the phone");
+        refusal(call("take_idle_end", idle), "owner_control");
+        assertTrue(TakeControl.blocked(service));
+        assertTrue(TakeControl.hideNotification(service, System.currentTimeMillis()));
+        assertTrue(call("take_frame", viewer()).has("base64"));
+        assertTrue(call("take_end", ordered("one")).getBoolean("ok"));
+        assertFalse(TakeControl.blocked(service));
+    }
+
+    /** The list in the app can still show a client that the server has forgotten. Revoke then changes nothing. */
+    @Test public void revokingAClientThatIsGoneLeavesTheOwnerThePhone() throws Exception {
+        installHome();
+        service.afterAction = () -> show("test.home");
+        try (FakeTsfunnel ts = new FakeTsfunnel()) {
+            begin();
+            ts.answer("/control/revoke", 404, "{\"ok\":false,\"error\":\"client_not_found\"}");
+            assertFalse(ControlClient.revokeClient(service, "gone"));
+            assertTrue(call("take_frame", viewer()).has("base64"));
+            assertTrue(call("take_idle_end", idleViewer()).optBoolean("ok"));
+            assertFalse(TakeControl.blocked(service));
+
+            // tsfunnel drops the viewer with a client it knows, and may have when it says nothing of use.
+            for (int status : new int[] {200, 500}) {
+                begin();
+                ts.answer("/control/revoke", status, "{\"ok\":" + (status == 200) + "}");
+                if (status == 200) assertTrue(ControlClient.revokeClient(service, "known"));
+                else assertThrows(java.io.IOException.class, () -> ControlClient.revokeClient(service, "known"));
+                refusal(call("take_frame", viewer()), "owner_control");
+                refusal(call("take_idle_end", idleViewer()), "owner_control");
+                assertTrue(TakeControl.blocked(service));
+                assertTrue(call("take_end", new JSONObject()).getBoolean("ok"));
+            }
+        }
+        begin();
+        assertThrows(Exception.class, () -> ControlClient.revokeClient(service, "known")); // nobody there
+        refusal(call("take_frame", viewer()), "owner_control");
     }
 
     @Test public void idleReturnKeepsPrivateNotificationsUntilCommitted() throws Exception {

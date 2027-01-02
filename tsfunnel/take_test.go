@@ -899,3 +899,141 @@ func TestTakeIdleCannotReopenAccess(t *testing.T) {
 		})
 	}
 }
+
+// The phone stays closed to agents when Android opens it after the server gave
+// up. So Android hears by when it has to be done, which leaves it its ten
+// seconds for Home and what comes before them.
+func TestTakeIdleReturnEndsInAndroidFirst(t *testing.T) {
+	var budget atomic.Int64
+	a := takeTestApp(t, func(req bridgeRequest) any {
+		if req.Action != "take_idle_end" {
+			return nil
+		}
+		if budget.Swap(int64(req.DeadlineMs)) == 0 {
+			select {
+			case <-time.After(time.Duration(req.DeadlineMs-100) * time.Millisecond): // the launcher hung that long
+			case <-time.After(3 * time.Second):
+			}
+		}
+		return map[string]bool{"ok": true}
+	})
+	for _, limit := range []time.Duration{2 * time.Second, 0} {
+		view := takeClaim(t, a, "")
+		view.idle = a.take.idle // as its timer does
+		ctx, cancel := context.WithCancel(t.Context())
+		if limit > 0 {
+			ctx, cancel = context.WithTimeout(t.Context(), limit)
+		}
+		_, code := a.takeOperation(ctx, "release", "owner", view)
+		cancel()
+		if code != "" || a.take.blocked() {
+			t.Fatalf("limit %v: Android is open, and the server says %q", limit, code)
+		}
+	}
+	if got := budget.Load(); got != phoneBudgetMs {
+		t.Fatalf("Android has %d ms, not all of its time", got)
+	}
+}
+
+// Every change of hands has a place in the order they were asked for. A claim
+// that was given up can get its turn in Android after what undid it.
+func TestTakeLateClaimIsToldFromTheReturnThatFollows(t *testing.T) {
+	for _, name := range []string{"first_claim", "reconnect"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var mu sync.Mutex
+			var newest float64
+			var viewer string
+			blocked := false
+			handle := func(req bridgeRequest) any { // as TakeControl.java does it
+				mu.Lock()
+				defer mu.Unlock()
+				order, _ := req.Params["order"].(float64)
+				if order > 0 && order <= newest {
+					return map[string]string{"outcome": "not_sent", "error_code": "owner_control"}
+				}
+				newest = max(newest, order)
+				viewer, _ = req.Params["session"].(string)
+				blocked = req.Action == "take_begin"
+				return map[string]bool{"ok": true}
+			}
+			begins := 0
+			lost := 1
+			if name == "reconnect" {
+				lost = 2
+			}
+			undone, late := make(chan struct{}), make(chan struct{})
+			a := takeTestApp(t, func(req bridgeRequest) any {
+				if req.Action == "take_begin" {
+					mu.Lock()
+					begins++
+					n := begins
+					mu.Unlock()
+					if n == lost {
+						cancel() // the tab is closed
+						<-undone
+						defer close(late)
+						return handle(req)
+					}
+				}
+				if req.Action == "take_begin" || req.Action == "take_end" {
+					defer func() {
+						if ctx.Err() != nil {
+							close(undone)
+						}
+					}()
+					return handle(req)
+				}
+				return nil
+			})
+			want := ""
+			if name == "reconnect" {
+				view := takeClaim(t, a, "")
+				want = view.Session
+				takeDo(t, a, "disconnect", view, "")
+			}
+			if _, code := a.takeOperation(ctx, "claim", "owner", takeMessage{}); code == "" {
+				t.Fatal("claimed")
+			}
+			select {
+			case <-late:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the claim was not undone")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if blocked != a.take.blocked() || viewer != want {
+				t.Fatalf("Android blocks agents: %v, the server: %v; the last viewer is known: %v", blocked, a.take.blocked(), viewer == want)
+			}
+		})
+	}
+}
+
+// The phone can still list a client that is long gone here. To revoke it takes
+// the phone from nobody, and Android goes by this answer.
+func TestTakeRevokingAnUnknownClientChangesNothing(t *testing.T) {
+	a := takeTestApp(t, func(req bridgeRequest) any {
+		if req.Action == "take_idle_end" {
+			return map[string]bool{"ok": true}
+		}
+		return nil
+	})
+	ctl := newControlServer(t, a)
+	revoke := func(client string) int {
+		status, _ := control(t, ctl, "secret", "POST", "/control/revoke", `{"client_id":"`+client+`"}`)
+		return status
+	}
+	view := takeClaim(t, a, "")
+	if code := revoke("gone"); code != http.StatusNotFound {
+		t.Fatalf("status %d", code)
+	}
+	takeDo(t, a, "frame", view, "")
+	view.idle = a.take.idle // as its timer does
+	takeDo(t, a, "release", view, "")
+	view = takeClaim(t, a, "")
+	if code := revoke("agent"); code != http.StatusOK || a.take.idle != nil || !a.take.blocked() {
+		t.Fatalf("status %d, a revocation has to end the viewer and its timer", code)
+	}
+	takeDo(t, a, "frame", view, "disconnected")
+}

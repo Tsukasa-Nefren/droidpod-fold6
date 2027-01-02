@@ -27,6 +27,7 @@ type takeControl struct {
 	idle                  *takeIdle
 	orphan                bool // A claim that failed closed the barrier, and it is not open again yet.
 	sequence              uint64
+	order                 int64  // Of the last change of hands that Android was asked for. Guarded by op.
 	lastFrame, lastDigest string // no pixels are retained
 	// Commands can wait for the current local capture, never for another input or a network write.
 	stream     *takeStream
@@ -505,7 +506,12 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		answer     any
 		blocked    bool // by this claim
 	)
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	limit := 12 * time.Second
+	if m.idle != nil {
+		// Nobody waits for this one, and Home can take Android ten seconds.
+		limit = phoneBudgetMs*time.Millisecond + 2*takeAnswerRoom
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	err := a.asOwner(owner, func() error {
 		t.mu.Lock()
@@ -762,8 +768,19 @@ func (f *takeFrame) validVideo(m takeMessage) bool {
 	return len(*f.Units) <= 120 && f.Repeats >= 0 && f.Repeats <= len(*f.Units) && size == total
 }
 
+// nextOrder is higher than all before, also those of an earlier process: Android
+// outlives this one, and refuses a change of hands that comes after a later one.
+func (t *takeControl) nextOrder() int64 {
+	t.order = max(t.order+1, sinceBoot().Microseconds())
+	return t.order
+}
+
+// The caller holds op for a change of hands.
 func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame, string) {
 	args := map[string]any{"session": m.Session}
+	if op == "claim" || op == "release" {
+		args["order"] = a.take.nextOrder()
+	}
 	var action string
 	switch op {
 	case "claim":
@@ -816,9 +833,10 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 
 func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string]any, m takeMessage) (*takeFrame, string) {
 	var budgetMs int64 // the usual one
-	if until, ok := ctx.Deadline(); ok && op == "claim" {
-		// Android waits for an agent's call that still runs there. It must not
-		// hand over the phone once nobody here waits for that any more.
+	if until, ok := ctx.Deadline(); ok && (op == "claim" || m.idle != nil) {
+		// Android waits for an agent's call that still runs there, or for the
+		// launcher. It must not hand over the phone once nobody here waits for
+		// that any more.
 		budgetMs = max(1, (time.Until(until) - takeAnswerRoom).Milliseconds())
 	}
 	raw, err := a.callPhoneRPCBudget(ctx, action, args, rpcCaller{}, 0, budgetMs)
