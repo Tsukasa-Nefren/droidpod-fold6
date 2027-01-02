@@ -41,14 +41,17 @@ type takeControl struct {
 type takeDeniedKey struct{}
 
 type takeRequest struct {
-	client rpcCaller
-	expiry time.Time
+	client  rpcCaller
+	session string // of the agent that asked: one login can serve several
+	expiry  time.Time
 }
 
 const (
 	takeRequestTTL = 10 * time.Minute
 	takeHeartbeat  = 15 * time.Second
 	takeIdleLimit  = 5 * time.Minute
+	// The agents of one login must not use up the room of all the others.
+	maxTakeRequests, maxTakeRequestsPerLogin = 64, 16
 	// takeAnswerRoom is what a claim keeps of its time for the phone's answer.
 	takeAnswerRoom = 500 * time.Millisecond
 	// How long until a failed claim that could not be undone is undone again:
@@ -179,17 +182,42 @@ func (a *App) requestTake(id any, caller rpcCaller) map[string]any {
 	if t.pending == nil {
 		t.pending = make(map[string]takeRequest)
 	}
+	login := 0
 	for key, p := range t.pending {
-		if !now.Before(p.expiry) || p.client.ClientID == caller.ClientID {
+		// A new link replaces the one before it only for the session that
+		// asked for both. Any other may belong to an agent that waits.
+		if !now.Before(p.expiry) || p.client.ClientID == caller.ClientID && p.session == caller.Session {
 			delete(t.pending, key)
+		} else if p.client.ClientID == caller.ClientID {
+			login++
 		}
 	}
-	if len(t.pending) >= 64 {
+	if len(t.pending) >= maxTakeRequests || login >= maxTakeRequestsPerLogin {
 		return errorResult(id, true, &phoneError{outcomeNotSent, "busy", "Too many pending owner requests."})
 	}
 	key := randomB64(24)
-	t.pending[key] = takeRequest{rpcCaller{ClientID: caller.ClientID, ClientName: caller.displayName()}, now.Add(takeRequestTTL)}
-	return textResult(id, marshalResult(map[string]any{"outcome": outcomeSent, "state": "pending", "url": a.publicBase + "/take#" + key, "expires_in": int(takeRequestTTL.Seconds()), "message": "Share the link with the owner. Wait for explicit return and read the screen again."}), false)
+	t.pending[key] = takeRequest{rpcCaller{ClientID: caller.ClientID, ClientName: caller.displayName()}, caller.Session, now.Add(takeRequestTTL)}
+	return textResult(id, marshalResult(map[string]any{"outcome": outcomeSent, "state": "pending", "url": a.publicBase + "/take#" + key, "expires_in": int(takeRequestTTL.Seconds()), "message": "Share the link with the owner. Wait for explicit return and read the screen again. Do not call phone_release meanwhile: it withdraws the link."}), false)
+}
+
+// withdrawTake takes back what caller asked the owner for in this session, as
+// long as nobody has used it: from then on it is the way back into the owner's
+// turn. A link of another session can be another agent's, and runs out.
+func (a *App) withdrawTake(caller rpcCaller) bool {
+	t := &a.take
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if caller.ClientID == "" || t.blocked() {
+		return false
+	}
+	withdrawn, now := false, a.now()
+	for key, p := range t.pending {
+		if p.client.ClientID == caller.ClientID && p.session == caller.Session && now.Before(p.expiry) {
+			delete(t.pending, key)
+			withdrawn = true
+		}
+	}
+	return withdrawn
 }
 
 func (t *takeControl) waitingForOwner(id string, now time.Time) bool {

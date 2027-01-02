@@ -24,7 +24,7 @@ line per node.
 | `phone_open_app` | Launch by package or display name and wait for it, up to `timeout_ms` (default 8 s, max 10 s); `launched` reports whether it reached the foreground, `in_front` what is there instead or on top. `beside` opens it next to another app, `start_page` on its start page. See [Opening apps and links](#opening-apps-and-links) |
 | `phone_open_url` | Open an `http(s)` URL (app schemes need `allow_deep_link: true`; `intent:`, `file:`, `content:` are refused). `wait_package` names the app the link should end in. See [Opening apps and links](#opening-apps-and-links) |
 | `phone_share` | Hand a file or `text` to one `app` through Android's share. See [Sharing with an app](#sharing-with-an-app) |
-| `phone_request_control` | Request a [manual step](setup.md#take-control) with no arguments. Requires control scope. Share the returned `url` with the owner and wait. A new invitation replaces the previous one for that client. |
+| `phone_request_control` | Request a [manual step](setup.md#take-control) with no arguments. Requires control scope. Share the returned `url` with the owner and wait. A new invitation replaces the previous one of the same MCP session. |
 | `phone_release` | Give up the screen when the task is done. See [One client at a time](#one-client-at-a-time) |
 | `phone_notifications` | Notifications captured in real time, screen on or off, the newest first; `more` says how many `limit` cut off. A conversation posted again without a new message, or a notification posted again with the same words and time, keeps its `posted_at`; a running one, such as a download, is listed once, as it is now, where it began. Replyable ones carry a `reply_key`, the ones still in the shade a `notification_key` and the titles of their buttons (`actions`). `withheld: true` means that Android 15 or newer kept the text (login codes and some other messages) from DroidPod: read it in the app or the notification shade |
 | `phone_reply_notification` | Answer through a notification's inline reply without opening the app; `operation_id`, `allow_duplicate`. From Android 12 on, a reply that would open the app is not offered (`replyable: false`): open the notification instead |
@@ -78,6 +78,13 @@ done button instead. Every other key answers `unsupported` with the Android vers
 does not claim the phone. The requester sees `take_control: "pending"` in
 `phone_status` until the request expires or the owner takes over. Stop working
 while waiting. A timeout is not confirmation that the owner completed the task.
+`phone_release` withdraws your invitation and says `invitation_withdrawn: true`:
+the link then opens nothing. Call it when you no longer need the owner, not while
+you wait. An invitation that the owner has already used stays. Agents that share a
+login ([one MCP session each](#one-client-at-a-time)) keep their own invitations:
+none replaces or withdraws that of another. So an invitation from an earlier
+session of yours stays until it expires, and `take_control` can be `pending`
+because another agent on your login waits.
 
 During direct control, all clients receive only a minimal `owner_control: true`
 status. Other tool calls return `owner_control`, including scripts and notification
@@ -248,10 +255,11 @@ nobody can work on a dark screen. See [Split screen and windows](#split-screen-a
 
 `phone_release` gives the screen up at once: call it after the last step of a task, not between steps. It
 also takes down the control indicator (unless another client uses the phone), gives up the client's own
-`phone_lock` locks and lets the display sleep again. Calls of other clients do not matter for it. It answers
-`released: true`, or `released: false` with a `reason`: `not_held` (nothing to give up) or `in_flight` (another
-call of the same client is still running, or an input on the phone, which goes on when its client hangs up). If
-the phone does not answer, the call fails and the screen is free when the 30 seconds are over.
+`phone_lock` locks, withdraws its unused [invitation](#owner-handoff) and lets the display sleep again. Calls of
+other clients do not matter for it. It answers `released: true`, or `released: false` with a `reason`:
+`not_held` (nothing to give up) or `in_flight` (another call of the same client is still running, or an input on
+the phone, which goes on when its client hangs up). If the phone does not answer, the call fails and the screen is
+free when the 30 seconds are over.
 
 An agent that comes back after the 30 seconds may find another app in front. When another one has used the screen
 since it looked last, its next click, text, key, scroll, drag, pinch or `back` is not sent: the answer is

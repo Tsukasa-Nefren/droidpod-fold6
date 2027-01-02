@@ -537,7 +537,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "phone_release",
-		"description": "Give up the phone screen when the task is done, so another connected client can use it at once instead of after 30 s without a call. Also gives up your phone_lock locks. Not needed between steps.",
+		"description": "Give up the phone screen when the task is done, so another client can use it at once, not 30 s after your last call. Also gives up your phone_lock locks and an unused phone_request_control link. Not needed between steps.",
 		"inputSchema": schema(nil, map[string]any{}),
 	},
 	{
