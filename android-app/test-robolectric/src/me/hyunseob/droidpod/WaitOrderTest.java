@@ -114,6 +114,33 @@ public class WaitOrderTest {
         }
     }
 
+    /**
+     * A script has little time left, so its wait ends with the time of the call, and the last look has none. What the looks before it
+     * could not rule out holds all the same: the button can stand in the rest of a long text, and nobody has seen it go.
+     */
+    @Test public void aWaitThatRunsOutOfTimeStillSaysWhatItCouldNotSee() throws Exception {
+        for (String condition : new String[] {"{\"text\":\"Archive\",\"gone\":true}", "{\"text\":\"Archive\",\"clickable\":true,\"gone\":true}",
+                "{\"text_regex\":\"^Arch\",\"gone\":true}", "{\"text_regex\":\"a+9\",\"gone\":true}", "{\"text_gone\":\"Archive\"}"}) {
+            for (int left : new int[] {2000, 2500, 3500, 15_000}) {
+                show();
+                boolean slow = condition.contains("a+9");
+                label.text(slow ? "a".repeat(90_000) : "word ".repeat(2000));
+                for (int i = 0; i < 20; i++) list.add(view("TextView", 80, 90).text("Row " + i));
+                App.takesMs = 3;
+                JSONObject r = a.service.waitFor(new JSONObject(condition).put("timeout_ms", 5000).put("return_tree", false), SystemClock.uptimeMillis() + left);
+                String what = condition + " with " + left + " ms left: " + r;
+                assertFalse(what, r.getBoolean("matched") || r.has("app_slow"));
+                assertTrue(what, r.optBoolean("truncated") && r.optString("hint").contains(slow ? "too slow" : "start of a very long text"));
+            }
+        }
+        // A button that was seen each time needs no reason.
+        show();
+        label.text("Archive");
+        App.takesMs = 3;
+        JSONObject r = a.service.waitFor(archive(true).put("gone", true).put("timeout_ms", 5000).put("return_tree", false), SystemClock.uptimeMillis() + 2500);
+        assertFalse("it was there all the time: " + r, r.getBoolean("matched") || r.has("truncated") || r.has("hint"));
+    }
+
     /** A page with more nodes than one look gets to is worth none: that one would get no further. */
     @Test public void aPageWithTooManyNodesIsNotReadAgainForThat() throws Exception {
         for (boolean selector : new boolean[] {false, true}) {

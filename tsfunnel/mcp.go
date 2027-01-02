@@ -350,7 +350,7 @@ func (a *App) handleRPC(ctx context.Context, msg map[string]any) (answer map[str
 			if name == "phone_status" {
 				return textResult(id, ownerStatus, false)
 			}
-			return ownerBusy(id, spec.mutating)
+			return ownerBusy(id, spec.mutating || spec.screen == screenControl) // a script sends inputs, too
 		}
 		if a.lease != nil {
 			a.lease.called(caller)

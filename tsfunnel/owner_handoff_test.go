@@ -116,6 +116,57 @@ func TestACallThatTheOwnerStopsAtTheDoorWasNotSent(t *testing.T) {
 	}
 }
 
+// What the agent is told of a call that the owner interrupts is what "Recent activity" says of it. Only a call that may have
+// sent something is unknown: a lock sends nothing, and a script has to have come to a step that does.
+func TestAnswerAndActivityAgreeOnWhatTheOwnerInterrupted(t *testing.T) {
+	call := func(id int, tool string, args map[string]any) map[string]any {
+		return map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}}
+	}
+	click := call(1, "phone_click", map[string]any{"text": "Pay"})
+	for name, c := range map[string]struct {
+		action string // with which the owner takes control
+		body   []any
+		want   []string
+	}{
+		"lock":           {"same_window", []any{call(1, "phone_lock", map[string]any{"action": "acquire", "window": "left"})}, []string{outcomeNotSent}},
+		"reading script": {"list_apps", []any{scriptCall(1, `apps(); click("Pay")`)}, []string{outcomeNotSent}},
+		"script":         {"click", []any{scriptCall(1, `click("Pay")`)}, []string{outcomeUnknown}},
+		"click":          {"click", []any{click}, []string{outcomeUnknown}},
+		"batch": {"click", []any{click, scriptCall(2, `click("Pay")`), call(3, "phone_lock", map[string]any{"action": "acquire"})},
+			[]string{outcomeUnknown, outcomeNotSent, outcomeNotSent}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body any = c.body
+			if len(c.body) == 1 {
+				body = c.body[0]
+			}
+			a, got := postWhileTaken(t, c.action, body)
+			if len(c.body) == 1 {
+				got = "[" + got + "]"
+			}
+			var answers []struct {
+				Result struct{ Content []struct{ Text string } }
+			}
+			if err := json.Unmarshal([]byte(got), &answers); err != nil || len(answers) != len(c.want) {
+				t.Fatalf("%v: %s", err, got)
+			}
+			entries := a.activity.list() // the latest first
+			if len(entries) != len(c.want) {
+				t.Fatalf("the activity log says %+v", entries)
+			}
+			for i, want := range c.want {
+				m, e := decode(t, answers[i].Result.Content[0].Text), entries[len(entries)-1-i]
+				if m["outcome"] != want || m["error_code"] != "owner_control" {
+					t.Errorf("answer %d = %v, want %s", i+1, m, want)
+				}
+				if e.Result != want || e.ErrorCode != "owner_control" {
+					t.Errorf("the activity log says %s, %s of call %d, want %s", e.Result, e.ErrorCode, i+1, want)
+				}
+			}
+		})
+	}
+}
+
 // "Recent activity" is where the owner looks up what became of a script. Taking control takes nobody's access away.
 func TestActivityNamesTheOwnerNotARevoke(t *testing.T) {
 	a, body := postWhileTaken(t, "get_notifications", scriptCall(1, `notifications(); sleep(5000)`))

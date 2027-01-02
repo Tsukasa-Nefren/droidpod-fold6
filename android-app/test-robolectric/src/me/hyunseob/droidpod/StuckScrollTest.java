@@ -56,7 +56,16 @@ public class StuckScrollTest {
     @Implements(AccessibilityNodeInfo.class)
     public static final class Live extends ShadowAccessibilityNodeInfo {
         static final List<AccessibilityNodeInfo> views = new ArrayList<>();
+        /** So many milliseconds the app takes to tell of one node. */
+        static int takesMs;
         @RealObject private AccessibilityNodeInfo copy;
+
+        @Implementation
+        @Override
+        protected AccessibilityNodeInfo getChild(int index) {
+            if (takesMs > 0) ShadowSystemClock.advanceBy(Duration.ofMillis(takesMs));
+            return super.getChild(index);
+        }
 
         @Implementation
         protected boolean refresh() {
@@ -90,6 +99,7 @@ public class StuckScrollTest {
         A11y.reset();
         Live.views.clear();
         Live.rowsGo = false;
+        Live.takesMs = 0;
         Glide.meanwhile = null;
         WaitsAtOnce.onTick = null;
         WaitsAtOnce.after(0, null);
@@ -127,6 +137,8 @@ public class StuckScrollTest {
         final String word;
         final int count;
         int first, scrolls;
+        /** When it was scrolled last. */
+        long at;
         /** Whether it tells which row is which, as a RecyclerView does and a list of Compose may not. */
         boolean numbered;
 
@@ -139,6 +151,7 @@ public class StuckScrollTest {
                 boolean down = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
                 if (!list.info.getActionList().contains(down ? DOWN : UP)) return false;
                 scrolls++;
+                at = android.os.SystemClock.uptimeMillis();
                 standAt(first + (down ? fits() - 1 : 1 - fits()));
                 return true;
             });
@@ -488,6 +501,23 @@ public class StuckScrollTest {
         assertEquals(r.toString(), 3, r.getInt("scrolls"));
         assertTrue(r.toString(), r.getBoolean("max_scrolls_reached"));
         assertTrue("looks: " + (high[0] - 150), high[0] - 150 <= 3 * 7);
+    }
+
+    /** Nor beyond its time. In an app that is slow to answer each look at what has grown takes seconds, and the scroll comes after all of them. */
+    @Test
+    public void aSlowAppWhoseListGrowsIsNotScrolledAfterTheTime() throws Exception {
+        for (int takes : new int[] {30, 100, 150, 200}) {
+            Settings s = new Settings().growsBy(1);
+            Live.takesMs = takes;
+            long end = android.os.SystemClock.uptimeMillis() + 15_000;
+            JSONObject r = s.a.service.scroll(json("{\"until_text\":\"nowhere\",\"return_tree\":false}"), end);
+            Live.takesMs = 0;
+            long over = s.rows.at - end;
+            assertTrue(takes + " " + r, r.getBoolean("budget_exhausted") && !r.getBoolean("found"));
+            assertEquals(takes + " " + r, s.rows.scrolls, r.getInt("scrolls"));
+            assertEquals(takes + " " + r, s.rows.scrolls > 0 ? "sent" : "not_sent", r.getString("outcome"));
+            assertTrue(takes + " ms for each answer: scrolled " + over + " ms after the time: " + r, over <= 0);
+        }
     }
 
     /** What is moved by a swipe only is looked at once more, too. */
