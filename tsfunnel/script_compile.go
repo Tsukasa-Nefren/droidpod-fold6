@@ -41,7 +41,8 @@ func compileScript(code string) (*goja.Program, error) {
 func foldWork(tree *ast.Program) float64 {
 	work := 0.0
 	for _, s := range tree.Body {
-		work += foldOf(s).emitted()
+		f := foldOf(s)
+		work += f.built + f.emitted()
 	}
 	return work
 }
@@ -54,8 +55,10 @@ func foldWork(tree *ast.Program) float64 {
 type fold struct {
 	constant bool
 	literal  bool
+	throws   bool    // it may end in an error, whatever is known of its value: the engine takes that for a constant
 	ask      float64 // steps to tell whether it is constant
 	code     float64 // steps to make its code
+	built    float64 // steps once before that, also where its code is never made (checkConstantString)
 
 	// What is known of a constant's value.
 	truth   known
@@ -80,8 +83,8 @@ func knownAs(b bool) known {
 	return no
 }
 
-// foldStart is what it takes to work out a constant besides its parts.
-const foldStart = 8
+// foldStart is what it takes to work out a constant besides its parts, and foldThrow what an error takes besides that.
+const foldStart, foldThrow = 8, 64
 
 // valued is the steps to work out a constant.
 func (f fold) valued() float64 {
@@ -119,6 +122,9 @@ func foldOf(n ast.Node) fold {
 		return fold{constant: true, literal: true, ask: 1, code: 1, nullish: no, truth: knownAs(n.Value), words: 1}
 	case *ast.NullLiteral:
 		return fold{constant: true, literal: true, ask: 1, code: 1, nullish: yes, truth: no, words: 1}
+	case *ast.BracketExpression:
+		x, key := foldOf(n.Left), foldOf(n.Member)
+		return fold{ask: 1, code: 1 + x.ask + x.emitted() + key.ask + key.emitted(), built: x.built + key.built + key.emitted()}
 	case *ast.UnaryExpression:
 		return foldUnary(n.Operator, foldOf(n.Operand))
 	case *ast.BinaryExpression:
@@ -129,12 +135,16 @@ func foldOf(n ast.Node) fold {
 		}
 		return foldBinary(n.Operator, left, right)
 	}
-	return fold{ask: 1, code: 1 + foldParts(reflect.ValueOf(n))}
+	code, built := foldParts(reflect.ValueOf(n))
+	return fold{ask: 1, code: 1 + code, built: built}
 }
 
 // foldParts adds up what is inside a node that is no constant itself. goja has no walker for its tree.
-func foldParts(v reflect.Value) float64 {
-	work := 0.0
+func foldParts(v reflect.Value) (work, built float64) {
+	add := func(v reflect.Value) {
+		w, b := foldParts(v)
+		work, built = work+w, built+b
+	}
 	switch v.Kind() {
 	case reflect.Interface, reflect.Pointer:
 		if v.IsNil() {
@@ -143,7 +153,7 @@ func foldParts(v reflect.Value) float64 {
 		if n, ok := v.Interface().(ast.Node); ok && v.Kind() == reflect.Interface {
 			// The engine asks a few of its parts twice: a[1+1], {[1+1]: 0}.
 			f := foldOf(n)
-			return f.emitted() + f.ask
+			return f.emitted() + f.ask, f.built
 		}
 		return foldParts(v.Elem())
 	case reflect.Slice:
@@ -152,18 +162,18 @@ func foldParts(v reflect.Value) float64 {
 			break
 		}
 		for i := range v.Len() {
-			work += foldParts(v.Index(i))
+			add(v.Index(i))
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
-			work += foldParts(v.Field(i))
+			add(v.Field(i))
 		}
 	}
-	return work
+	return work, built
 }
 
 func foldUnary(op token.Token, x fold) fold {
-	f := fold{constant: x.constant, ask: 1 + x.ask, code: 1 + x.code, nullish: no, words: 1}
+	f := fold{constant: x.constant, throws: x.throws, ask: 1 + x.ask, code: 1 + x.code, built: x.built, nullish: no, words: 1}
 	switch op {
 	case token.NOT:
 		switch x.truth {
@@ -183,6 +193,10 @@ func foldUnary(op token.Token, x fold) fold {
 	case token.MINUS, token.PLUS:
 		f.code = 1 + x.emitted()
 		f.truth = unknown
+		if op == token.PLUS && x.big {
+			f.throws = true
+			f.code += foldThrow
+		}
 	}
 	f.big, f.words, f.most = x.big, x.words+1, x.most+1
 	return f
@@ -194,7 +208,7 @@ func foldLogical(op token.Token, left, right fold) fold {
 		if op == token.LOGICAL_AND {
 			kept = left.code
 		}
-		return fold{ask: 1 + left.ask, code: 1 + left.ask + kept + right.emitted()}
+		return fold{ask: 1 + left.ask, code: 1 + left.ask + kept + right.emitted(), built: left.built + right.built}
 	}
 	// ends says whether the left side is the result, so that the right one never counts.
 	ends := unknown
@@ -210,8 +224,10 @@ func foldLogical(op token.Token, left, right fold) fold {
 			ends = knownAs(left.nullish == no)
 		}
 	}
-	f := fold{constant: ends != no || right.constant, ask: 1 + left.ask + left.valued(), code: 1 + left.ask + left.valued()}
+	f := fold{constant: ends != no || right.constant || left.throws, throws: left.throws, ask: 1 + left.ask + left.valued(),
+		code: 1 + left.ask + left.valued(), built: left.built + right.built}
 	if ends != yes {
+		f.throws = f.throws || right.throws
 		f.ask += right.ask
 		f.code += right.emitted()
 	}
@@ -227,7 +243,8 @@ func foldLogical(op token.Token, left, right fold) fold {
 }
 
 func foldBinary(op token.Token, left, right fold) fold {
-	f := fold{constant: left.constant && right.constant, ask: 1 + left.ask, code: 1 + left.emitted() + right.emitted(), nullish: no, words: 1}
+	f := fold{constant: left.constant && right.constant, ask: 1 + left.ask, code: 1 + left.emitted() + right.emitted(),
+		built: left.built + right.built, nullish: no, words: 1}
 	if left.constant {
 		f.ask += right.ask
 	}
@@ -235,6 +252,12 @@ func foldBinary(op token.Token, left, right fold) fold {
 		return f
 	}
 	f.big = left.big || right.big
+	f.throws = left.throws || right.throws
+	if f.big || op == token.IN || op == token.INSTANCEOF {
+		// A BigInt with a number, a division by 0n, a negative exponent.
+		f.throws = true
+		f.code += foldThrow
+	}
 	words := left.words + right.words
 	switch op {
 	case token.PLUS, token.MINUS:
@@ -245,7 +268,9 @@ func foldBinary(op token.Token, left, right fold) fold {
 			f.most = left.most * right.most
 		}
 	case token.EXPONENT:
-		if f.big {
+		if f.big && left.most < 2 {
+			f.most = 1 // 0, 1 and -1 stay as short as they are
+		} else if f.big {
 			bits := min(64*left.words, math.Log2(left.most)+1)
 			f.words, f.most = bits*right.most/64+1, math.Pow(left.most, right.most)
 		}
