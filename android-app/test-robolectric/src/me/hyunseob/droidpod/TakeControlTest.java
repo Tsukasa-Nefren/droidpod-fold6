@@ -232,6 +232,163 @@ public class TakeControlTest {
         }
     }
 
+    private void homeScreen(int rows) {
+        A11y window = screen();
+        Node page = Node.of("test.home", "android.widget.FrameLayout", 0, 0, 320, 470);
+        for (int r = 0; r < rows; r++) {
+            Node row = Node.of("test.home", "android.view.ViewGroup", 0, 20 * r, 320, 20 * r + 20);
+            for (int c = 0; c < 6; c++) {
+                row.add(Node.of("test.home", "android.widget.TextView", 50 * c, 20 * r, 50 * c + 50, 20 * r + 20).text("App " + r + c).click());
+            }
+            page.add(row);
+        }
+        Node root = Node.of("test.home", "android.widget.FrameLayout", 0, 0, 320, 470).add(page);
+        window.app("Home", root);
+        ReflectionHelpers.callInstanceMethod(root.info, "setSealed", ReflectionHelpers.ClassParameter.from(boolean.class, true));
+        shadowOf(service).setWindows(window.service.getWindows());
+        shadowOf(service).setRootInActiveWindow(window.service.getRootInActiveWindow());
+    }
+
+    /**
+     * The return by itself with a launcher of 74 parts that takes so long for each answer, as tsfunnel asks for it: with
+     * 15.5 seconds.
+     */
+    private JSONObject returnToABusyHome(long ms, java.util.function.IntConsumer look) throws Exception {
+        SlowApps.reset();
+        installHome();
+        begin();
+        service.looks = 0;
+        service.onLook = look;
+        service.afterAction = () -> {
+            homeScreen(10);
+            SlowApps.takes("test.home", ms);
+        };
+        try {
+            return rpc.dispatch("take_idle_end", idleViewer(), SystemClock.uptimeMillis() + 15500, "", 0);
+        } finally {
+            SlowApps.reset();
+        }
+    }
+
+    /** Every answer comes, and all of them together take longer than one look had. The return goes on until it has seen everything. */
+    @Test @Config(sdk = 32, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void theReturnByItselfHasTimeForAHomeScreenThatAnswersSlowly() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        for (long ms : new long[] {100, 140, 180}) {
+            long start = SystemClock.uptimeMillis();
+            JSONObject back = returnToABusyHome(ms, n -> { });
+            long took = SystemClock.uptimeMillis() - start;
+            assertTrue(ms + " ms for each answer: " + back + " after " + took + " ms", back.optBoolean("ok"));
+            assertTrue("not all of it was asked for: " + took, took >= 70 * ms);
+            assertTrue("tsfunnel waits no longer: " + took, took <= 15500);
+            assertFalse(TakeControl.blocked(service));
+        }
+    }
+
+    /** With less time than all answers need nobody has seen all of Home, so the phone stays the owner's. */
+    @Test @Config(sdk = 32, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void aHomeScreenThatWasNotSeenInTimeGivesNobodyThePhone() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        long start = SystemClock.uptimeMillis();
+        refusal(returnToABusyHome(400, n -> { }), "app_slow");
+        long took = SystemClock.uptimeMillis() - start;
+        assertTrue("gave up after " + took + " ms", took >= 15000);
+        assertTrue("went on for " + took + " ms", took <= 18000);
+        assertTrue(TakeControl.blocked(service));
+        assertFalse(TakeControl.enterAgent(service));
+    }
+
+    /** The guard reads all of a slow Home, and then another app is there, or the phone is paused: that look counts for nothing. */
+    @Test @Config(sdk = 32, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void whatComesDuringASlowLookKeepsThePhoneTheOwners() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        refusal(returnToABusyHome(140, n -> {
+            if (n == 1) show("test.form");
+        }), "owner_control");
+        assertTrue(TakeControl.blocked(service));
+        call("take_end", new JSONObject());
+        refusal(returnToABusyHome(140, n -> {
+            if (n == 1) TakeControl.freeze();
+        }), "owner_control");
+        assertTrue(TakeControl.blocked(service));
+    }
+
+    /** Home changes while the guard reads it, as when its window goes over to the recent apps. Only a look at what is there now counts. */
+    @Test @Config(sdk = 32, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
+    public void aHomeScreenThatChangesDuringTheLookIsLookedAtAgain() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        java.util.function.IntConsumer changes = n -> {
+            if (n != 1) return;
+            AccessibilityEvent e = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+            e.setPackageName("test.home");
+            e.setClassName("android.widget.FrameLayout");
+            service.onAccessibilityEvent(e);
+        };
+        assertTrue(returnToABusyHome(1, changes).optBoolean("ok"));
+        assertEquals("two looks, each of which asks twice", 4, service.looks);
+        refusal(returnToABusyHome(140, changes), "owner_control"); // no time is left for another one
+        assertTrue(TakeControl.blocked(service));
+    }
+
+    private void toastOf(String pkg) {
+        AccessibilityEvent toast = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED);
+        toast.setPackageName(pkg);
+        toast.setClassName("android.widget.Toast");
+        toast.getText().add("Transfer sent");
+        service.onAccessibilityEvent(toast);
+    }
+
+    /** A short message of a protected app keeps the guard from saying yes for some seconds. Then Home is all there is. */
+    @Test public void theReturnByItselfWaitsForAMessageToGo() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        installHome();
+        begin();
+        service.afterAction = () -> {
+            show("test.home");
+            toastOf("test.secret");
+        };
+        long start = SystemClock.uptimeMillis();
+        JSONObject back = rpc.dispatch("take_idle_end", idleViewer(), start + 15500, "", 0);
+        long took = SystemClock.uptimeMillis() - start;
+        assertTrue(back.toString(), back.optBoolean("ok"));
+        assertTrue("the message was still there after " + took + " ms", took >= 4500);
+        assertTrue("took " + took + " ms", took <= 5500);
+        assertEquals(1, service.homePresses);
+        assertFalse(TakeControl.blocked(service));
+    }
+
+    /** One message after the other, or something of a protected app that stays: nobody gets the phone, and the reason is the last one. */
+    @Test public void theReturnByItselfDoesNotGetPastWhatStays() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        installHome();
+        begin();
+        service.afterAction = () -> show("test.home");
+        service.onLook = n -> toastOf("test.secret");
+        long start = SystemClock.uptimeMillis();
+        refusal(rpc.dispatch("take_idle_end", idleViewer(), start + 15500, "", 0), "blocked_notification");
+        assertEquals(10000, SystemClock.uptimeMillis() - start);
+        assertTrue(TakeControl.blocked(service));
+        assertFalse(TakeControl.enterAgent(service));
+    }
+
+    /** What ends the owner's time in control ends the wait for the message as well. */
+    @Test public void aPauseEndsTheWaitForAMessage() throws Exception {
+        TestApp.prefs().edit().putString(Prefs.KEY_GUARD_APPS, "test.secret").commit();
+        installHome();
+        begin();
+        service.afterAction = () -> {
+            show("test.home");
+            toastOf("test.secret");
+        };
+        service.onLook = n -> {
+            if (n == 3) TakeControl.freeze();
+        };
+        long start = SystemClock.uptimeMillis();
+        refusal(rpc.dispatch("take_idle_end", idleViewer(), start + 15500, "", 0), "owner_control");
+        assertTrue(SystemClock.uptimeMillis() - start < 2000);
+        assertTrue(TakeControl.blocked(service));
+    }
+
     /** Nobody looks again after a pause or a revocation that came while the launcher was asked. */
     @Test @Config(sdk = 33, shadows = {SlowApps.Window.class, SlowApps.View.class, SlowApps.Service.class})
     public void anInterruptionEndsTheWaitForALauncherThatHangs() throws Exception {
@@ -290,6 +447,33 @@ public class TakeControlTest {
         assertFalse(TakeControl.blocked(service));
     }
 
+    /**
+     * Revoke gets no answer: nobody listens, or the answer does not come in time. The viewer goes through the server alone,
+     * which has dropped it already if it did revoke the client, so the phone has nothing to stop and the return by itself works.
+     */
+    @Test public void revokeWithoutAnAnswerLeavesTheOwnerThePhone() throws Exception {
+        installHome();
+        service.afterAction = () -> show("test.home");
+        for (boolean listens : new boolean[] {false, true}) {
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(1)); // since the last picture
+            begin();
+            FakeTsfunnel ts = new FakeTsfunnel().hold("/control/revoke");
+            try {
+                if (!listens) ts.stopListening();
+                assertThrows(java.io.IOException.class, () -> ControlClient.revokeClient(service, "client"));
+                assertEquals(listens, ts.takeRequests().contains("/control/revoke"));
+            } finally {
+                ts.close();
+            }
+            JSONObject frame = call("take_frame", viewer());
+            assertTrue("the picture stopped: " + frame, frame.has("base64"));
+            assertFalse("agents stay out", TakeControl.enterAgent(service));
+            JSONObject back = call("take_idle_end", idleViewer());
+            assertTrue("the phone did not go back: " + back, back.optBoolean("ok"));
+            assertFalse(TakeControl.blocked(service));
+        }
+    }
+
     /** The list in the app can still show a client that the server has forgotten. Revoke then changes nothing. */
     @Test public void revokingAClientThatIsGoneLeavesTheOwnerThePhone() throws Exception {
         installHome();
@@ -314,9 +498,6 @@ public class TakeControlTest {
                 assertTrue(call("take_end", new JSONObject()).getBoolean("ok"));
             }
         }
-        begin();
-        assertThrows(Exception.class, () -> ControlClient.revokeClient(service, "known")); // nobody there
-        refusal(call("take_frame", viewer()), "owner_control");
     }
 
     @Test public void idleReturnKeepsPrivateNotificationsUntilCommitted() throws Exception {

@@ -186,6 +186,74 @@ func TestARefusedNotificationLeavesTheClientWhatItHeld(t *testing.T) {
 	mustBeBusy(t, app, ctxBeta, "phone_click", map[string]any{"text": "OK"})
 }
 
+// The same in a script: one that only tried to open such a notification leaves the screen to the others when it ends.
+func TestAScriptWhoseNotificationOpensNothingKeepsNobodyOut(t *testing.T) {
+	const open = `try { notificationAction({notification_key: "k~1", action: "open"}); } catch (e) {}`
+	const track = `try { notificationAction({notification_key: "k~1", action: "button", button: "Track"}); } catch (e) {}`
+	gone := map[string]any{"outcome": outcomeNotSent, "error_code": "notification_gone", "error": "gone"}
+	protected := map[string]any{"outcome": outcomeNotSent, "error_code": "blocked_app", "error": "protected"}
+	late := map[string]any{"outcome": outcomeUnknown, "error_code": "action_timeout", "error": "late"}
+	click := map[string]any{"text": "OK", "window": "left"}
+	for name, c := range map[string]struct {
+		code   string
+		answer map[string]any
+		holds  bool
+	}{
+		"gone":                     {open, gone, false},
+		"not caught":               {`notificationAction({notification_key: "k~1", action: "open"})`, gone, false},
+		"protected":                {open, protected, false},
+		"a button that is gone":    {track, gone, false},
+		"two of them":              {open + track, gone, false},
+		"and a dismissal":          {open + `notificationAction({notification_key: "k~2", action: "dismiss"})`, gone, false},
+		"and a tap":                {open + `click("OK")`, gone, true},
+		"a look before it":         {`read();` + open, gone, true},
+		"a tap that was not sent":  {open + `try { click("Nowhere") } catch (e) {}`, gone, true},
+		"opened":                   {open, map[string]any{"outcome": outcomeSent}, true},
+		"opened after one is gone": {open + `notificationAction({notification_key: "k~3", action: "open"})`, gone, true},
+		// The app may be about to open.
+		"not known": {open, late, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app, _, clock := newSplitApp(t, func(req bridgeRequest) any {
+				switch {
+				case req.Action == "click" && req.Params["text"] == "Nowhere":
+					return map[string]any{"outcome": outcomeNotSent, "error_code": "no_match", "error": "nothing"}
+				case req.Action != "notification_action":
+					return nil
+				case req.Params["action"] == "dismiss" || req.Params["notification_key"] == "k~3":
+					return map[string]any{"outcome": outcomeSent}
+				}
+				return c.answer
+			})
+			callTool(t, app, ctxAlpha, "phone_script", map[string]any{"code": c.code})
+			if !c.holds {
+				if h := held(app, "client_a"); h != "" {
+					t.Errorf("the client still holds %q", h)
+				}
+				mustCall(t, app, ctxBeta, "phone_click", click)
+				return
+			}
+			mustBeBusy(t, app, ctxBeta, "phone_click", click)
+			clock.t = clock.t.Add(screenLeaseControlTTL)
+			mustCall(t, app, ctxBeta, "phone_click", click)
+		})
+	}
+	t.Run("what it held before", func(t *testing.T) {
+		app, _, clock := newSplitApp(t, func(req bridgeRequest) any {
+			if req.Action == "notification_action" {
+				return gone
+			}
+			return nil
+		})
+		mustCall(t, app, ctxAlpha, "phone_click", map[string]any{"text": "OK"})
+		clock.t = clock.t.Add(20 * time.Second)
+		callTool(t, app, ctxAlpha, "phone_script", map[string]any{"code": open})
+		if h := held(app, "client_a"); !strings.HasSuffix(h, " 10000") {
+			t.Errorf("20 s after its click the client holds %q, want the whole screen for 10 s more", h)
+		}
+	})
+}
+
 func TestNotificationActionErrorsHaveHints(t *testing.T) {
 	for _, code := range []string{"needs_screen", "button_not_found", "not_dismissable", "not_openable", "notification_changed", "notification_gone"} {
 		if errorHints[code] == "" || !activityCodes[code] {

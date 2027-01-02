@@ -122,6 +122,9 @@ type scriptOptions struct {
 	Admit func() bool
 	// WindowUsed is set once a step found the default window; it may be nil.
 	WindowUsed *bool
+	// ScreenUsed is set once a step that took the screen was more than a
+	// notification that opened nothing; it may be nil.
+	ScreenUsed *bool
 }
 
 // scriptAbort is the value a script is interrupted with.
@@ -1902,6 +1905,11 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 	if s.opts.WindowUsed != nil && actionScreenUse(action) != screenNone && windowScope(s.opts.Window) == scopeFromArgs(params) {
 		defer func() { *s.opts.WindowUsed = *s.opts.WindowUsed || !missing }()
 	}
+	// The same for a notification that was to open an app (see handleNotificationAction).
+	opensNothing := false
+	if s.opts.ScreenUsed != nil && s.needsScreen(action, params) {
+		defer func() { *s.opts.ScreenUsed = *s.opts.ScreenUsed || !opensNothing }()
+	}
 	left := s.stepBudget(time.Duration(phoneBudgetFor(action)) * time.Millisecond)
 	if left < 200*time.Millisecond {
 		s.stop("script_timeout", "too little time remains for another phone call", name)
@@ -1926,6 +1934,7 @@ func (s *scriptRun) call(name, action string, mutating bool, params map[string]a
 		leaseTTLMs = 0 // The lease covers one window; an app that opens may take any place.
 	}
 	res, err := s.callPhone(action, params, leaseTTLMs, left)
+	opensNothing = action == "notification_action" && readScreenAnswer(res, err).Outcome == outcomeNotSent
 	if s.ctx.Err() != nil {
 		s.stopForContext(name)
 	}

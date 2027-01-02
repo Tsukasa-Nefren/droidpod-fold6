@@ -239,7 +239,8 @@ what came up instead.
 A client that uses the screen keeps it for 30 seconds after its last call (10 seconds if it only read the
 screen), so that it can think between steps. Until then another client's screen tools answer `busy` with
 `retry_after_ms`, which starts again with each call of the first. A `phone_notification_action` that opens nothing, for
-example because the notification is gone, does not count as such a call. Notifications, `phone_status` and `phone_list_apps`
+example because the notification is gone, does not count as such a call, and a script that did nothing else on the
+screen does not either. Notifications, `phone_status` and `phone_list_apps`
 stay available to everyone. A script holds the screen only from its first step that needs it (see [Scripts](#scripts)).
 A client that names a `window` keeps only that window, and gives up the whole screen if it held it from an earlier
 call; `busy_scope` then says which one, and a call that names another window works at once. A call that needs the
@@ -860,7 +861,9 @@ Other reasons why `find()` cannot see all of a screen only add `truncated`, and 
 a part that did not come although the search was repeated, an app or a web page that has nothing to read so far, a very long
 text of which Android gives only the start, or one for which a `text_regex` was too slow. `count: 0` then does not say that it is not there, and `exists()` throws `partly_read`.
 `phone_wait` adds the same `truncated` and `hint` to `matched: false` for the first two of these: with `gone` or `text_gone` what
-nobody could look at is not gone, and `waitGone()` throws `partly_read`.
+nobody could look at is not gone, and `waitGone()` throws `partly_read`. With these it does so for a very long text as well, when
+what should go can be in the rest of that. Such a wait lasts for all of its `timeout_ms`, also when it is gone: wait for something
+that appears instead, or name the `res_id` or `class` of what should go.
 `phone_scroll` with `until_text` (with `found: false`) and `phone_read_list` add `app_slow: true` when they may have missed
 something, and the note of a tree says that parts are missing.
 
