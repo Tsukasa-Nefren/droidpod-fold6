@@ -755,7 +755,7 @@ the editor put in something of its own, such as a closing bracket: take a screen
 Monaco gives the keyboard only the line of the cursor, or only the word there. After a text with line breaks, or where one
 word is all there is, `value_matches` is `null` when that is as it should be: the rest could not be compared, and the
 editor can have changed it. Take a screenshot then, too. A bracket or an indent that it put into the line of the cursor
-still gives `false`.
+still gives `false`. All of this also goes for `append` with `ime_fallback:true`, and where the tree does show the field of such an editor.
 Some of these pages have a field without a place on the screen that only catches keys. Name it with `node_id` or
 `target`, and the text is typed by the keyboard (`method: "ime_insert"`) instead of being set, which the page would
 not notice. `value_matches` is `null` when the page has taken the text out of that field again.
@@ -854,8 +854,8 @@ When an app does not answer in time, only a part of its screen can be read. The 
 an input answers `not_sent` / `app_slow` rather than `no_match` or a guess at the only match, `phone_wait` adds
 `app_slow: true` to `matched: false`, and `find()` fails with `app_slow` or, with matches, adds `truncated` and `app_slow`.
 Other reasons why `find()` cannot see all of a screen only add `truncated`, and a `hint` when nothing matched: more than 2,000 nodes,
-a part that did not come although the search was repeated, an app or a web page that has nothing to read so far, or a very long
-text of which Android gives only the start. `count: 0` then does not say that it is not there, and `exists()` throws `partly_read`.
+a part that did not come although the search was repeated, an app or a web page that has nothing to read so far, a very long
+text of which Android gives only the start, or one for which a `text_regex` was too slow. `count: 0` then does not say that it is not there, and `exists()` throws `partly_read`.
 `phone_scroll` with `until_text` (with `found: false`) and `phone_read_list` add `app_slow: true` when they may have missed
 something, and the note of a tree says that parts are missing.
 

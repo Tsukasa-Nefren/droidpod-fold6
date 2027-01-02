@@ -78,7 +78,7 @@ final class ImeEditor {
     private String was = "";
     /** What came after the new text then. */
     private String behind = "";
-    /** What {@link #insert} typed last, and what was around it; null after anything else. */
+    /** What {@link #insert} or {@link #addAtEnd} typed last, and what was around it; null after anything else. */
     private String inserted;
     private Spot place;
     /** What {@link #typeOver} has deleted, piece by piece. */
@@ -523,7 +523,7 @@ final class ImeEditor {
                 input.check();
                 connection.select(end, end);
                 SystemClock.sleep(SETTLE_MS);
-                if (!stands(s.before + first, "", s.after)) {
+                if (!stands(s.before + first, "", s.after, 0)) {
                     throw BridgeException.unknown("ime_unverified", "The cursor does not go behind the first line. Read the screen before you type again.");
                 }
             }
@@ -531,10 +531,11 @@ final class ImeEditor {
             boolean started = false;
             for (String line : rest.substring(1).split("\n", -1)) {
                 check.check();
+                int breaks = breaks(look(LOOK_LIMIT));
                 press(KeyEvent.KEYCODE_ENTER, KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON);
                 if (!started) SystemClock.sleep(SETTLE_MS);
                 started = true;
-                requireLine(before, "", s.after);
+                requireLine(before, "", s.after, breaks + 1);
                 if (line.isEmpty()) continue;
                 put(line);
                 before += "\n" + line;
@@ -547,18 +548,23 @@ final class ImeEditor {
 
     /**
      * Whether an editor with text holds what it did before text was typed: Lexical drops all of several lines when they go in anywhere
-     * but at the end of a line. Not known where the keyboard sees one line or one word only and the end of text looks the same.
+     * but at the end of a line. Not known where the keyboard sees one line or one word only and the end of text looks the same,
+     * nor where it sees only what is on screen and text ends with all of that, as the same lines once more.
      */
     private static boolean nothing(Spot n, Spot s, String text) {
         String was = s.before + s.after, last = text.substring(text.lastIndexOf('\n') + 1);
         return n.whole && n.selected.isEmpty() && !EditorText.blank(was) && !EditorText.blank(text.substring(0, text.indexOf('\n')))
                 && n.before.equals(s.before) && n.after.equals(s.after)
-                && (was.indexOf('\n') >= 0 || !s.before.endsWith(last) && !sameWord(s, last));
+                && (was.indexOf('\n') >= 0 ? s.before.isEmpty() || !(s.before + text).endsWith(s.before) : !s.before.endsWith(last) && !sameWord(s, last));
+    }
+
+    private static boolean isOneWord(Spot s) {
+        return (s.before + s.after).chars().noneMatch(Character::isWhitespace);
     }
 
     /** Monaco can give the keyboard only the word that the cursor touches: whether that would be the same one behind last. */
     private static boolean sameWord(Spot s, String last) {
-        if ((s.before + s.after).chars().anyMatch(Character::isWhitespace)) return false;
+        if (!isOneWord(s)) return false;
         return s.before.isEmpty() ? !Character.isLetterOrDigit(last.charAt(last.length() - 1)) : last.endsWith(s.before);
     }
 
@@ -580,20 +586,33 @@ final class ImeEditor {
                 ? end : -1;
     }
 
-    /** Waits a moment until before stands before the cursor and after behind it, with line, unless it is blank, in a line of its own. */
+    private static int breaks(Spot n) {
+        return (int) n.before.chars().filter(c -> c == '\n').count();
+    }
+
     private void requireLine(String before, String line, String after) throws BridgeException {
-        if (stands(before, line, after)) return;
+        requireLine(before, line, after, 0);
+    }
+
+    /**
+     * Waits a moment until before stands before the cursor and after behind it, with line, unless it is blank, in a line of its own.
+     *
+     * @param breaks so many line breaks have to be seen before the cursor: an editor that gives one word of its text only looks as if
+     *     nothing had arrived, and would get all of it twice
+     */
+    private void requireLine(String before, String line, String after, int breaks) throws BridgeException {
+        if (stands(before, line, after, breaks)) return;
         throw BridgeException.unknown("ime_unverified", "The page has done something else with a line break, such as sending what was there."
                 + " Read the screen before you type again.");
     }
 
-    private boolean stands(String before, String line, String after) throws BridgeException {
+    private boolean stands(String before, String line, String after, int breaks) throws BridgeException {
         for (int tries = 0; tries < 6; tries++) {
             if (tries > 0) SystemClock.sleep(60);
             Spot n = look(LOOK_LIMIT);
             // Lexical can have a space of its own selected in a new line, which goes with the next text.
             boolean free = EditorText.blank(n.selected) && n.selected.indexOf('\n') < 0 && n.selected.indexOf('\ufffc') < 0;
-            if (n.whole && free && EditorText.same(n.before, before) && EditorText.same(n.after, after)
+            if (n.whole && free && breaks(n) >= breaks && EditorText.same(n.before, before) && EditorText.same(n.after, after)
                     && (EditorText.blank(line) || EditorText.same(n.before.substring(n.before.lastIndexOf('\n') + 1), line))) return true;
         }
         return false;
@@ -630,6 +649,8 @@ final class ImeEditor {
                 // The text is in, and a pause or a lost connection does not change that.
             }
         }
+        inserted = text;
+        place = s;
         String around = typed(s, text, "");
         prove(text, around, check);
         return around;
@@ -819,6 +840,8 @@ final class ImeEditor {
             SystemClock.sleep(SETTLE_MS);
             Spot n = look(LOOK_LIMIT);
             if (!n.whole || !n.selected.isEmpty() || n.before.endsWith("\n") || !n.after.equals(s.after) || !EditorText.same(n.before, s.before + text)) return;
+            // An editor for code that gives one word only shows the same before and after a text of blank lines.
+            if (EditorText.blank(text) && n.before.length() <= s.before.length() && isOneWord(s)) return;
         } catch (BridgeException e) {
             return; // the caller looks whether all of it is there
         }
@@ -874,9 +897,9 @@ final class ImeEditor {
         }
     }
 
-    /** The same, but null when {@link #insert} typed into an editor that gives too little of its text to tell, see {@link EditorText#inserted}. */
+    /** The same, but null after {@link #insert} and {@link #addAtEnd} when the editor gives too little of its text to tell, see {@link EditorText#inserted}. */
     Boolean arrived(String around, String was) {
-        if (!web || !multiline || inserted == null || !place.whole) return shows(around, was);
+        if (proven || !web || !multiline || inserted == null || !place.whole) return shows(around, was);
         try {
             Spot s = look(LOOK_LIMIT);
             if (!s.whole || !s.selected.isEmpty()) return shows(around, was);

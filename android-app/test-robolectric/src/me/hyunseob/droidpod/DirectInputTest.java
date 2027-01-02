@@ -319,11 +319,17 @@ public class DirectInputTest {
     }
 
     private JSONObject monaco(Monaco editor, String text) throws Exception {
+        return monaco(editor, text, "at_cursor");
+    }
+
+    /** @param how at_cursor, or append with the cursor at the end */
+    private JSONObject monaco(Monaco editor, String text, String how) throws Exception {
         EditorInfo info = new EditorInfo();
         info.packageName = APP;
         info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
         ReflectionHelpers.setField(a.service, "currentEditor", new ImeEditor(info, editor));
-        request = new JSONObject().put("text", text).put("at_cursor", true).put("return_tree", false);
+        request = new JSONObject().put("text", text).put(how, true).put("return_tree", false);
+        if (how.equals("append")) request.put("ime_fallback", true);
         JSONObject r = type();
         assertEquals(r.toString(), "sent ime_direct", r.getString("outcome") + " " + r.optString("method"));
         assertTrue(r.toString(), r.has("value_matches"));
@@ -379,6 +385,24 @@ public class DirectInputTest {
                 assertEquals(what + "|" + doc + "|" + m.given + r, false, r.get("value_matches"));
                 assertTrue(r.toString(), r.getString("hint").contains("the editor changed it"));
             }
+        }
+    }
+
+    /** append does not say more or less than at_cursor of such an editor. */
+    @Test public void textAddedToAnEditorForCodeIsComparedTheSame() throws Exception {
+        for (boolean word : new boolean[] {false, true}) {
+            Monaco m = new Monaco("foo();\nbar();", 13);
+            m.word = word;
+            JSONObject r = monaco(m, "\n// one\n// two", "append");
+            assertEquals("foo();\nbar();\n// one\n// two", m.doc);
+            assertTrue(word + " " + r, r.isNull("value_matches"));
+            assertTrue(r.toString(), r.getString("hint").contains("Do not type it again"));
+        }
+        for (boolean closes : new boolean[] {false, true}) {
+            Monaco m = new Monaco("const a = 1;", 12);
+            m.closes = closes;
+            JSONObject r = monaco(m, " foo(", "append");
+            assertEquals(m.doc + r, !closes, r.get("value_matches"));
         }
     }
 

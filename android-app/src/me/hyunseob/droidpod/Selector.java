@@ -82,6 +82,8 @@ final class Selector {
     private final Pattern regex;
     /** Whether the regex is looked for in all of a long text. Else, as for an input, only where {@link #find} looks. */
     private boolean wholeTexts;
+    /** A long text was not looked through to its end, see {@link #findInLong}. */
+    private boolean gaveUp;
 
     /** Thrown for a text_regex that is not a valid Java regular expression. */
     static final class InvalidRegex extends IllegalArgumentException {
@@ -528,7 +530,15 @@ final class Selector {
     }
 
     private boolean finds(String s) {
-        return wholeTexts ? findInLong(regex, s) : find(regex, s);
+        if (!wholeTexts) return find(regex, s);
+        Boolean found = findInLong(regex, s);
+        gaveUp |= found == null;
+        return Boolean.TRUE.equals(found);
+    }
+
+    /** Whether it or its within was too slow for all of a long text, so that what was not found can be in the rest. */
+    boolean gaveUp() {
+        return gaveUp || within != null && within.gaveUp();
     }
 
     /** From now on it and its within look in all of a long text, for a search that says whether something is there. */
@@ -577,12 +587,15 @@ final class Selector {
     /**
      * Like {@link #find}, and then in the rest of s, part by part, while that is quick: a pattern that was slow on the
      * first part gets no other. The parts overlap by half; ^ and $ stay the ends of s.
+     *
+     * @return null when it was not found and the time was up before the last part
      */
-    static boolean findInLong(Pattern re, String s) {
+    static Boolean findInLong(Pattern re, String s) {
         long end = System.nanoTime() + REGEX_BUDGET_MS * 1_000_000L;
         if (find(re, s)) return true;
         int step = MAX_REGEX_INPUT / 2;
-        for (int from = step; from + step < s.length() && System.nanoTime() < end; from += step) {
+        for (int from = step; from + step < s.length(); from += step) {
+            if (System.nanoTime() >= end) return null;
             Matcher m = re.matcher(new TimedChars(s, System.nanoTime() + REGEX_BUDGET_MS * 1_000_000L));
             m.region(from, Math.min(s.length(), from + MAX_REGEX_INPUT)).useAnchoringBounds(false).useTransparentBounds(true);
             if (m.find()) return true;
