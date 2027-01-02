@@ -218,6 +218,90 @@ func TestSignOutPromisesNothingForTheTurnOfAnother(t *testing.T) {
 	}
 }
 
+// turnOnPhone is Android's side of a change of hands: who the viewer is there, and whether agents are kept out.
+type turnOnPhone struct {
+	viewer  string
+	blocked bool
+	before  func(action string) any // an answer that comes instead
+	after   func(action string)
+}
+
+func (p *turnOnPhone) answer(q bridgeRequest) any {
+	if p.before != nil {
+		if out := p.before(q.Action); out != nil {
+			return out
+		}
+	}
+	session, _ := q.Params["session"].(string)
+	switch q.Action {
+	case "take_begin":
+		p.viewer, p.blocked = session, true
+	case "take_idle_end":
+		if p.blocked && p.viewer != session {
+			return map[string]any{"ok": false, "error_code": "owner_control"}
+		}
+		p.viewer, p.blocked = "", false
+	case "take_end":
+		p.viewer, p.blocked = "", false
+	default:
+		return nil
+	}
+	if p.after != nil {
+		p.after(q.Action)
+	}
+	return map[string]bool{"ok": true}
+}
+
+// One browser lost its connection in control, and its timer will return the phone. Another one takes the turn up, and
+// signs out before it has it. The timer has to work as if nobody had tried.
+func TestSignOutWhileTakingUpATurnLeavesItsReturn(t *testing.T) {
+	phone := &turnOnPhone{}
+	a := takeTestApp(t, phone.answer)
+	view := takeClaim(t, a, "")
+	takeDo(t, a, "disconnect", view, "")
+	timer, held := a.take.idle, true
+	phone.after = func(action string) {
+		phone.after = nil
+		held, _ = a.signOutOwner("second")
+	}
+	if _, code := a.takeOperation(t.Context(), "claim", "second", takeMessage{}); code != "unauthorized" || held {
+		t.Fatalf("claim %q, held %v", code, held)
+	}
+	if a.take.idle != timer || timer.unknown || phone.viewer != view.Session {
+		t.Fatalf("Android has viewer %q, want %q back", phone.viewer, view.Session)
+	}
+	view.idle = timer // as it does when the time is up
+	if _, code := a.takeOperation(t.Context(), "release", "owner", view); code != "" || a.take.blocked() || phone.blocked {
+		t.Fatalf("the return by itself: %q, blocked %v", code, a.take.blocked())
+	}
+}
+
+// The browser whose timer would return the phone signs out while another one takes the turn up. If that fails, nobody is
+// left who returns it, and the page has to say so. If a new claim fails, it is undone, and there is nothing to say.
+func TestSignOutSaysWhatAFailingClaimOfAnotherLeaves(t *testing.T) {
+	for _, turn := range []bool{true, false} {
+		phone := &turnOnPhone{}
+		a := takeTestApp(t, phone.answer)
+		if turn {
+			takeDo(t, a, "disconnect", takeClaim(t, a, ""), "")
+		}
+		var held bool
+		phone.before = func(action string) any {
+			if action != "take_begin" {
+				return nil
+			}
+			held, _ = a.signOutOwner("owner")
+			return map[string]any{"ok": false, "error_code": "busy"}
+		}
+		if _, code := a.takeOperation(t.Context(), "claim", "second", takeMessage{}); code != "busy" {
+			t.Fatalf("claim: %q", code)
+		}
+		if held != turn || a.take.blocked() != turn {
+			t.Fatalf("a turn to take up %v: held %v, blocked %v", turn, held, a.take.blocked())
+		}
+	}
+}
+
 // What was not stored would be undone by a restart, so the owner must not read that the browser is signed out.
 func TestSignOutThatCannotBeStoredChangesNothing(t *testing.T) {
 	w := newWatchTest(t)

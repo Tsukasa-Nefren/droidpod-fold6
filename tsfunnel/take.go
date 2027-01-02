@@ -37,6 +37,7 @@ type takeControl struct {
 	op         sync.Mutex
 	cancel     context.CancelFunc
 	acting     string // The owner whose request cancel ends.
+	opens      bool   // That request opens the barrier: a return, or a claim that is undone if it fails.
 	generation uint64
 }
 
@@ -358,7 +359,9 @@ func (a *App) undoClaim(ctx context.Context, generation uint64, told string, blo
 	t := &a.take
 	t.mu.Lock()
 	idle := t.idle
-	if t.orphan || t.generation != generation || !blocked && idle == nil {
+	// Whatever ended the turn that a reconnect was for took its timer too. With it still there, only the one who
+	// reconnected is gone, as after signing out, and the return of the other browser has to work yet.
+	if t.orphan || blocked && t.generation != generation || !blocked && idle == nil {
 		t.mu.Unlock()
 		return // an earlier claim is still being undone, or nothing is left to undo
 	}
@@ -553,8 +556,9 @@ func (a *App) signOutOwner(owner string) (held bool, code string) {
 	if t.owner == owner || t.acting == owner {
 		t.freezeLocked()
 	}
-	// A turn that another browser is ending, or a claim that is being undone, opens the phone yet.
-	return t.blocked() && t.idle == nil && !t.orphan && t.cancel == nil, ""
+	// A turn that another browser is ending, or a claim that is being undone, opens the phone yet. One that another
+	// browser takes up again does not: if that fails, nobody is left who returns it.
+	return t.blocked() && t.idle == nil && !t.orphan && (t.cancel == nil || !t.opens), ""
 }
 
 // leaveViewer ends the viewer whose owner gives the phone back, its stream and
@@ -722,7 +726,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			code = "invalid_args"
 			return nil
 		}
-		t.cancel, t.acting = cancel, owner
+		t.cancel, t.acting, t.opens = cancel, owner, op == "release" || blocked
 		generation = t.generation
 		return nil
 	})

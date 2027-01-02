@@ -20,6 +20,9 @@ func TestScriptsWithTooMuchToPrepareAreRefused(t *testing.T) {
 		"shift":      "return 1n << 9000000n",
 		"both ways":  "return 1n >> (0n - 9000000n)",
 		"worked out": "return 2n ** (3000n * 3000n)",
+		"an error":   "let a; return " + strings.Repeat("(", 26) + "typeof (1n + 1) && a" + strings.Repeat(") || 0", 26),
+		"no value":   "let a; return " + strings.Repeat("(", 26) + "void (1n + 1) ?? a" + strings.Repeat(") || 0", 26),
+		"never used": "let a; return 1 || a[3n ** 3000000n]",
 	} {
 		t.Run(name, func(t *testing.T) {
 			out := runTestScript(t, app, fullCaller, "globalAction(\"home\");\n"+code, nil)
@@ -52,6 +55,9 @@ func TestScriptsWithOrdinaryConstantsAreNotRefused(t *testing.T) {
 		"long sum":          {"let n = 1; return " + strings.Repeat("n + ", 2000) + "n", 2001.0},
 		"big numbers":       {"return String(((1n << 64n) - 1n) & (2n ** (64n - 1n)))", "9223372036854775808"},
 		"bigger number":     {"return String(2n ** 4096n).length", 1234.0},
+		"small bases":       {"return String(0n ** 2n + 1n ** 9000000n)", "1"},
+		"kinds of values":   {"let a; return typeof 1n && typeof 'x' && void 0 || " + strings.Repeat("a || ", 50) + "'x'", "x"},
+		"keys":              {"const a = {b: {c: 7}}; return a['b']['c'] + " + strings.Repeat("a['b']['c'] * ", 300) + "0", 7.0},
 		"count at run time": {"const n = 9000000n; const f = x => x << 9000000n; return String(n)", "9000000"},
 		"time":              {"return 24 * 60 * 60 * 1000", 86400000.0},
 		"evaluated code":    {"const a = 2; return eval('a + 1 || 0') + Function('b', 'return b * 2 || 0')(5) + new Function('return 0 || 0 || 3')()", 16.0},
