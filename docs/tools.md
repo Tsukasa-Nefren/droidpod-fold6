@@ -1239,7 +1239,7 @@ the answer of a `phone_update` whose access ended while it asked GitHub.
   without counting spaces (`null` when only blank text was typed), and there is no `value_before`. It is `false` when the
   page has put in something of its own with the text, such as a closing bracket, quote or tag, or an indent (also when `text` took the place of all that
   was in the field): the text is in there all the same, so do not type it again. It is `null` when words stand behind the text that were not there before,
-  since a page can also only suggest them. If that does
+  since a page can also only suggest them, and when more space stands in front of it than the keyboard had seen there. If that does
   not work, nothing is typed (`append_unsupported`, `replace_unsupported`, with a `hint`); the same goes for a
   line break alone, which would press Enter. `replace` searches the lines the page has loaded; where blank lines
   may be missing in the tree, name a part of one line. Typing without either still overwrites the whole field.

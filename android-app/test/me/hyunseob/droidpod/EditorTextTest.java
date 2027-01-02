@@ -167,6 +167,23 @@ final class EditorTextTest {
         Check.eq("MARKS", "" + EditorText.own("if (x) {", "\n" + line, "", "  " + line, "\n" + line), "the indent of the only line there is");
         Check.eq("UNSEEN", "" + EditorText.own("if (x) {", "\n" + line, "", line, "\n" + line), "the same without one: the rest is not to be seen");
         Check.eq("MARKS", "" + EditorText.own("if (x) {", "\n" + line, "", line, ")\n" + line), "the copy has no bracket");
+        String[][] indents = {
+            // before the cursor, typed, what stands before the cursor now
+            {"", "foo();", "  foo();", "MARKS"}, {"", "foo();", "\tfoo();", "MARKS"}, {"  ", "foo();", "    foo();", "MARKS"}, {"{\n", "foo();", "{\n  foo();", "MARKS"},
+            {"{\n  ", "foo();\nbar();", "{\n    foo();\nbar();", "MARKS"}, {"{\n", " foo();", "{\n  foo();", "MARKS"},
+            {"", "foo();", "foo();", "NONE"}, {"  ", "foo();", "  foo();", "NONE"}, {"  ", "foo();", "foo();", "NONE"}, {"{\n", "  foo();", "{\n  foo();", "NONE"},
+            {"  ", "foo();", "\u00a0 foo();", "NONE"}, {"{\n\n  ", "foo();", "{\n  foo();", "NONE"},
+            // The line was there before, and how it stands is not about the text.
+            {"b", " foo", "  b foo", "NONE"}, {"{\nb", " foo", "{\n  b foo", "NONE"}, {"", "foo", "{\n  foo", "NONE"}, {"b", "  ", "b    ", "NONE"},
+        };
+        for (String[] l : indents) Check.eq(l[3], "" + EditorText.own(l[0], l[1], "", l[2], ""), String.join("|", l));
+        String two = "foo();\nbar();";
+        Check.eq("MARKS", "" + EditorText.atEnd("", two, "{\n  " + two, true), "the keyboard gets lines: the space is new");
+        Check.eq("UNSEEN", "" + EditorText.atEnd("", two, "{\n  " + two, false), "it may get one word only: the space may be older");
+        Check.eq("MARKS", "" + EditorText.atEnd("  ", two, "{\n    " + two, false), "a space was there, and now there are more");
+        for (String[] l : new String[][] {{"", "{\n"}, {"", ""}, {"  ", "{\n  "}, {"  ", "{\n"}, {"b ", "{\n  let b "}, {"b", "{\n  b"}, {"{\n", "{\n"}}) {
+            Check.eq("NONE", "" + EditorText.atEnd(l[0], two, l[1] + two, true), String.join("|", l));
+        }
         for (String[] l : shown) Check.eq(l[5], "" + EditorText.added(l[0], l[1], l[2], l[3], l[4]), String.join("|", l));
     }
 

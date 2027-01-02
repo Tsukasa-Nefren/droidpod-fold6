@@ -90,8 +90,13 @@ final class ImeEditor {
      * cursor, and does not clean up after a longer one. Nothing of it is in the document.
      */
     private String stale = "";
-    /** All of the text was selected with the key and has the new one in it, though the keyboard sees only one line of it. */
-    private boolean proven;
+    /**
+     * All of the text was selected with the key and has the new one in it, though the keyboard sees only one line of it: what the
+     * editor has put in of its own then. Null when that was not to be seen.
+     */
+    private EditorText.Own proven;
+    /** The same, but the space in front of the new text may be from the editor, or not. */
+    private boolean unclear;
     /** Android showed a text in the field that the keyboard did not find there, see {@link #lookBefore}. */
     private boolean unsure;
 
@@ -311,8 +316,9 @@ final class ImeEditor {
      * @param blankToo an editor without text is fine: a new note may show some advice as its text
      */
     private Spot lookAt(String shown, boolean blankToo, Check check) throws BridgeException {
-        proven = false; // that was the last text
+        proven = null; // that was the last text
         stale = "";
+        unclear = false;
         inserted = null;
         Spot s = look(check);
         if (shown == null || blankToo && EditorText.blank(s.before + s.selected + s.after)) return s;
@@ -410,10 +416,15 @@ final class ImeEditor {
             check.check();
             pressed = true;
             selectAllByKey();
-            for (int tries = 0; !proven && tries < 3; tries++) {
+            // A keyboard that gets one word only has never seen a space.
+            boolean lines = n.before.chars().anyMatch(Character::isWhitespace);
+            for (int tries = 0; proven == null && !unclear && tries < 3; tries++) {
                 SystemClock.sleep(SETTLE_MS);
                 n = look(LOOK_LIMIT);
-                proven = n.before.isEmpty() && (around == null ? n.selected.equals(text) : n.selected.endsWith(text));
+                if (!n.before.isEmpty() || (around == null ? !n.selected.equals(text) : !n.selected.endsWith(text))) continue;
+                proven = around == null ? EditorText.Own.NONE : EditorText.atEnd(ahead, text, n.selected, lines);
+                unclear = proven == EditorText.Own.UNSEEN;
+                if (unclear) proven = null;
             }
         } catch (BridgeException ignored) {
             // The text is in. Whether it is all there is for the caller to find out.
@@ -474,6 +485,11 @@ final class ImeEditor {
     /** What {@link #typeOver} has deleted, also when it did not come to an end: an editor for code gives its lines screen by screen. */
     List<String> deleted() {
         return deleted;
+    }
+
+    /** Whether the text is in, and nobody knows whether the space in front of it is from the editor. */
+    boolean unclear() {
+        return unclear;
     }
 
     /** Whether only what Android shows can tell that the text is in, since the keyboard may be in another field. */
@@ -899,7 +915,7 @@ final class ImeEditor {
 
     /** What the editor of a web page has put in of its own with the new text, as far as it tells the keyboard. */
     EditorText.Own own() {
-        if (proven) return EditorText.Own.NONE;
+        if (proven != null) return proven;
         // What an older text has left behind the cursor is in no document, and looks like something new there.
         if (!web || !multiline || unsure || !stale.isEmpty() || behind.length() >= LOOK_LIMIT) return EditorText.Own.UNSEEN;
         try {
@@ -913,7 +929,7 @@ final class ImeEditor {
 
     /** Whether the text at the cursor has around in it, the answer of one of the four above; for was see {@link EditorText#shows}. */
     boolean shows(String around, String was) {
-        if (proven) return true;
+        if (proven != null) return true;
         try {
             Spot s = look(was == null || !EditorText.shows(was, around) ? 1000 : LOOK_LIMIT);
             return EditorText.shows(s.before + s.selected + s.after, around, was);
@@ -924,7 +940,9 @@ final class ImeEditor {
 
     /** The same, but null after {@link #insert} and {@link #addAtEnd} when the editor gives too little of its text to tell, see {@link EditorText#inserted}. */
     Boolean arrived(String around, String was) {
-        if (proven || !web || !multiline || inserted == null || !place.whole) return shows(around, was);
+        if (unclear) return null;
+        if (proven != null) return proven == EditorText.Own.NONE;
+        if (!web || !multiline || inserted == null || !place.whole) return shows(around, was);
         try {
             Spot s = look(LOOK_LIMIT);
             if (!s.whole || !s.selected.isEmpty()) return shows(around, was);
@@ -936,7 +954,7 @@ final class ImeEditor {
 
     /** Whether text is all that the editor holds, see {@link #typeOver}. */
     boolean holds(String text, String before) {
-        if (proven) return true;
+        if (proven != null) return true;
         try {
             Spot s = look(LOOK_LIMIT);
             return EditorText.isAll(s.before + s.selected + s.after, text, before);

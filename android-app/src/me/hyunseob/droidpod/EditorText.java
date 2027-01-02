@@ -294,7 +294,10 @@ final class EditorText {
         return s.chars().filter(x -> x == c).count();
     }
 
-    /** Whether a line of text that begins in text has more space in front of it in shown, which ends like all of the three. */
+    /**
+     * Whether a line has more space in front of it in shown, which ends like all of the three: one that begins in text, or the one
+     * that text begins, when nothing but space stood there before.
+     */
     private static boolean isIndented(String before, String text, String after, String shown) {
         String all = before + text + after;
         int from = before.length(), to = from + text.length();
@@ -307,17 +310,33 @@ final class EditorText {
                 if (!line && (shown.charAt(i - 1) == ' ' || shown.charAt(i - 1) == '\t')) space++;
             }
             line |= i == 0; // an editor for code gives one line alone
-            boolean ended = false;
+            boolean ended = false, first = j >= from && j < to;
             for (; j > 0 && !counts(all.charAt(j - 1)); j--) {
                 if (all.charAt(j - 1) == '\n') {
-                    typed |= !ended && j > from && j <= to;
+                    typed |= !ended && (first || j > from && j <= to);
                     ended = true;
                 }
                 if (!ended && !noWidth(all.charAt(j - 1))) given++;
             }
+            typed |= i == 0 && j == 0 && !ended && first;
             if (line && typed && space > given) return true;
             if (i == 0 || j <= from || shown.charAt(i - 1) != all.charAt(j - 1)) return false;
         }
+    }
+
+    /**
+     * What an editor for code has put in of its own with a text at the end of its document, by all of that, which ends with text. What
+     * stood before it nobody has seen but for its last line.
+     *
+     * @param before what the editor gave before the cursor then
+     * @param lines it is known to give all of the line, and not only the word at the cursor
+     * @return {@link Own#UNSEEN} when more space stands in front of text than was seen, and may have been there
+     */
+    static Own atEnd(String before, String text, String document, boolean lines) {
+        String ahead = document.substring(0, document.length() - text.length());
+        String line = before.substring(before.lastIndexOf('\n') + 1), is = ahead.substring(ahead.lastIndexOf('\n') + 1);
+        if (!blank(line) || !blank(is) || !isIndented(line, text, "", is + text)) return Own.NONE;
+        return lines || !line.isEmpty() ? Own.MARKS : Own.UNSEEN;
     }
 
     /** Whether behind is what follows the cursor in its line, and then the end of what stood there before the editor made one line of it. */

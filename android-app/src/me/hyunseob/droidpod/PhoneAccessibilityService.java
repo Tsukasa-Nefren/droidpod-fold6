@@ -11061,6 +11061,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         own = !is || !inWeb ? EditorText.Own.UNSEEN : over ? marksIn(active) : ownIn(active, around, text, value, valueBefore);
                         matches = arrived && told && own != EditorText.Own.MARKS && own != EditorText.Own.WORDS;
                         endUnseen = arrived && !told;
+                        if (active != null && active.unclear()) {
+                            tooLittle = endUnseen = true;
+                            matches = false;
+                        }
                         // The tree follows the editor a moment later, word by word in a note.
                         if (arrived && !inTree && (!still || value.equals(valueBefore)) && !LongText.mayBeCut(value) && now() < end) {
                             sleep(50);

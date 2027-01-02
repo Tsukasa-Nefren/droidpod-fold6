@@ -284,7 +284,7 @@ public class DirectInputTest {
     private static final class Monaco implements ImeEditor.Connection {
         String doc, given;
         int at;
-        boolean word, closes, indents, drops;
+        boolean word, closes, indents, drops, moves;
 
         Monaco(String doc, int at) {
             this.doc = doc;
@@ -307,7 +307,7 @@ public class DirectInputTest {
             int old = line().length(), cursor = at - from();
             String browser = given.substring(0, cursor) + s + given.substring(cursor);
             if (drops) return;
-            String in = indents ? s.replace("\n", "\n\t") : s;
+            String in = (moves ? "\t" : "") + (indents ? s.replace("\n", "\n\t") : s);
             doc = doc.substring(0, at) + in + (closes ? ")" : "") + doc.substring(at);
             at += in.length();
             given = line() + browser.substring(old);
@@ -384,6 +384,24 @@ public class DirectInputTest {
                 JSONObject r = monaco(m, what.equals("closes") ? " foo(" : what.equals("closes lines") ? "\n// one\nfoo(" : what.equals("drops") ? " x" : what.endsWith("blank line") ? "\n// one\n" : "\n// one\n// two");
                 assertEquals(what + "|" + doc + "|" + m.given + r, false, r.get("value_matches"));
                 assertTrue(r.toString(), r.getString("hint").contains("the editor changed it"));
+            }
+        }
+    }
+
+    /** The text begins a line, and the editor moves it to the right, as Monaco does with format on type. */
+    @Test public void anIndentInFrontOfTheTextIsNoMatch() throws Exception {
+        for (String how : new String[] {"at_cursor", "append"}) {
+            for (String text : new String[] {"foo();", "foo();\nlet a = 2;"}) {
+                for (boolean moves : new boolean[] {false, true}) {
+                    Monaco m = new Monaco("if (a) {\n", 9);
+                    m.moves = moves;
+                    JSONObject r = monaco(m, text, how);
+                    String told = how + "|" + text + "|" + moves + r;
+                    assertEquals(told, "if (a) {\n" + (moves ? "\t" : "") + text, m.doc);
+                    // The first one of two lines is not to be seen.
+                    assertEquals(told, text.contains("\n") ? JSONObject.NULL : !moves, r.get("value_matches"));
+                    if (moves) assertTrue(told, r.getString("hint").contains("Do not type it again"));
+                }
             }
         }
     }
