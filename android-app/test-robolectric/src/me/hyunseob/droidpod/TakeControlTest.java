@@ -247,6 +247,18 @@ public class TakeControlTest {
         assertFalse(homeWith(AccessibilityWindowInfo.TYPE_APPLICATION, "test.app", handle));
     }
 
+    /** The browser is closed as the owner gives the phone back: that is done here, and tsfunnel never heard of it. */
+    @Test public void aReturnWhoseAnswerGotLostIsConfirmedToTheTimer() throws Exception {
+        installHome();
+        begin();
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        service.afterAction = () -> fail("the phone is in the hands of agents");
+        assertTrue(call("take_idle_end", idleViewer()).optBoolean("ok"));
+        refusal(call("take_idle_end", idleViewer().put(RpcDispatcher.PARAM_CALLER_ID, "agent")), "owner_control");
+        TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, true).commit();
+        refusal(call("take_idle_end", idleViewer()), "paused");
+    }
+
     @Test public void idleReturnCannotUnlockOrOutliveAnInterruption() throws Exception {
         installHome();
         begin();
@@ -502,6 +514,32 @@ public class TakeControlTest {
         assertTrue(claim.get().toString(), claim.get().optBoolean("ok"));
         assertTrue("control came after " + took + " ms", took < 2000);
         refusal(wait.get(3, TimeUnit.SECONDS), "owner_control");
+    }
+
+    /** A list can take 45 seconds to read. The claim gave up long before that, and nobody had the phone then. */
+    @Test public void aListThatIsReadEndsWhenTheOwnerTakesControl() throws Exception {
+        A11y a = screen();
+        Node list = Node.of("test.form", "androidx.recyclerview.widget.RecyclerView", 0, 0, 320, 470).scroll();
+        list.info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        for (int i = 0; i < 5; i++) {
+            list.add(Node.of("test.form", "android.widget.TextView", 0, i * 90, 320, i * 90 + 90).text("Row " + i));
+        }
+        a.app("List", Node.of("test.form", "View", 0, 0, 320, 470).add(list));
+        shadowOf(service).setWindows(a.service.getWindows());
+        shadowOf(service).setRootInActiveWindow(a.service.getRootInActiveWindow());
+        java.util.concurrent.atomic.AtomicInteger pages = new java.util.concurrent.atomic.AtomicInteger();
+        shadowOf(list.info).setOnPerformActionListener((action, args) -> {
+            int page = pages.incrementAndGet();
+            try {
+                Thread.sleep(100); // the page takes its time
+            } catch (InterruptedException e) {
+                return false;
+            }
+            for (int i = 0; i < 5; i++) list.kids().get(i).text("Row " + (page * 4 + i));
+            return true;
+        });
+        ownerGetsThePhoneDuring("read_list", new JSONObject().put("max_scrolls", 30).put("max_items", 500));
+        assertTrue("it was under way", pages.get() > 0);
     }
 
     /** An input runs to its end, and a claim that gives up on it leaves the next wait alone. */
@@ -1322,10 +1360,25 @@ public class TakeControlTest {
         assertTrue(videoFrame(1).optBoolean("before_input"));
         pictures.draw();
         assertFalse(videoFrame(1).optBoolean("before_input"));
-        gesture(tapOn(videoFrame(2), 2));
-        // Nothing on the screen reacted to this one.
-        SystemClock.sleep(200);
-        assertFalse(videoFrame(2).optBoolean("before_input"));
+    }
+
+    /** An app can show another page without an event. Until the display has drawn again, nobody has seen that page. */
+    @Test public void noAmountOfTimeMakesAnOldPictureTheResultOfABack() throws Exception {
+        Pictures pictures = video();
+        JSONObject page = videoFrame(0);
+        SystemClock.sleep(5);
+        long pressed = SystemClock.uptimeMillis();
+        assertEquals("sent", call("take_input", viewer().put("screenshot_id", page.getString("screenshot_id"))
+                .put("seq", 1).put("action", "back")).optString("outcome"));
+        assertEquals(1, service.backPresses);
+        for (int wait : new int[] {10, 200, 1000}) {
+            SystemClock.sleep(wait);
+            JSONObject old = videoFrame(1);
+            assertTrue(wait + " ms: " + old, old.optBoolean("before_input"));
+        }
+        assertTrue("the encoder is asked for a newer picture", pictures.change >= pressed);
+        pictures.draw();
+        assertFalse(videoFrame(1).optBoolean("before_input"));
     }
 
     @Test public void burstNeedsFreshSequencesAndStableGeometry() throws Exception {
@@ -1492,8 +1545,8 @@ public class TakeControlTest {
         long before = System.currentTimeMillis() - 1000;
         begin();
         service.afterAction = () -> show("test.home");
-        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
         long during = System.currentTimeMillis();
+        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
         for (boolean confirmed : new boolean[] {false, true}) {
             if (confirmed) TakeControl.confirmNotificationReturn(service, TakeControl.pendingNotificationReturn(service));
             copied("secret", during);
@@ -1502,6 +1555,53 @@ public class TakeControlTest {
             agentsRead("earlier");
         }
         copied("later", during + 60000);
+        agentsRead("later");
+    }
+
+    /** The time of day goes on by itself here, whatever the phone's own clock does. */
+    private static long after(long ms) throws Exception {
+        for (long end = System.currentTimeMillis() + ms; System.currentTimeMillis() < end; ) Thread.sleep(1);
+        return System.currentTimeMillis();
+    }
+
+    /** The confirmation can take a while to come. What was copied since the return is not the owner's private text. */
+    @Test public void theReturnByItselfEndsThePrivateTimeAndNotItsConfirmation() throws Exception {
+        installHome();
+        begin();
+        long during = after(5);
+        after(5);
+        service.afterAction = () -> show("test.home");
+        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
+        long later = after(20);
+        after(20);
+        copied("later", later);
+        agentsAreRefusedTheClip(); // nobody has confirmed it yet
+        TakeControl.confirmNotificationReturn(service, TakeControl.pendingNotificationReturn(service));
+        copied("secret", during);
+        agentsAreRefusedTheClip();
+        assertTrue(TakeControl.hideNotification(service, during));
+        copied("later", later);
+        agentsRead("later");
+        assertFalse(TakeControl.hideNotification(service, later));
+    }
+
+    /** The owner has the phone again before anybody confirmed the return. All of that is private. */
+    @Test public void aReturnThatWasNotConfirmedDoesNotCutTheNextPrivateTimeShort() throws Exception {
+        installHome();
+        begin();
+        service.afterAction = () -> show("test.home");
+        assertTrue(call("take_idle_end", idleViewer()).getBoolean("ok"));
+        after(5);
+        begin();
+        long during = after(5);
+        copied("secret", during);
+        agentsAreRefusedTheClip();
+        after(5);
+        assertTrue(call("take_end", viewer()).getBoolean("ok"));
+        long later = after(5);
+        copied("secret", during);
+        agentsAreRefusedTheClip();
+        copied("later", later);
         agentsRead("later");
     }
 

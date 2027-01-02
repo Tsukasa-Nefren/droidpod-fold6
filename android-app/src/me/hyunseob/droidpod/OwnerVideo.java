@@ -126,11 +126,12 @@ final class OwnerVideo {
      *     comes by itself, the display is made to draw one.
      */
     static Batch poll(Context ctx, Screenshot shot, long after, long asked, long change) {
-        MediaProjection projection = LegacyScreenCapture.projection();
         synchronized (LOCK) {
             if (asked != turn) return null;
             Source fake = source;
             if (fake != null) return fake.poll(shot, after, change);
+            // Not before the lock: once release() has had it, a consent read earlier would start the encoder again.
+            MediaProjection projection = LegacyScreenCapture.projection();
             if (projection == null) return null;
             OwnerVideo v = running;
             if (v != null && (owner != projection || v.screenWidth != shot.screenWidth

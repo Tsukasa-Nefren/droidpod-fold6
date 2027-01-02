@@ -154,7 +154,7 @@ public class OwnerVideoTest {
 
     @Implements(VirtualDisplay.class)
     public static class Mirror {
-        int width, height;
+        int width, height, attached;
         Surface surface;
         boolean released;
 
@@ -164,6 +164,7 @@ public class OwnerVideoTest {
         }
 
         @Implementation protected void setSurface(Surface s) {
+            if (s != null) attached++;
             surface = s;
         }
 
@@ -280,5 +281,53 @@ public class OwnerVideoTest {
         e.broken = true;
         e.picture(false);
         assertFalse(OwnerVideo.available());
+    }
+
+    /** The owner turns video off while a request is on its way: it must not start the encoder again. */
+    @Test public void aRequestThatComesAfterVideoWasTurnedOffStartsNothing() throws Exception {
+        start(968, 2376, 720);
+        Screenshot shot = Screenshot.create(Screenshot.ScreenContext.sizeOnly(968, 2376), new JSONObject(), null);
+        long turn = OwnerVideo.turn();
+        OwnerVideo.Batch[] got = new OwnerVideo.Batch[1];
+        Thread late = new Thread(() -> got[0] = OwnerVideo.poll(TestApp.app(), shot, 1, turn, 0));
+        synchronized (ReflectionHelpers.<Object>getStaticField(OwnerVideo.class, "LOCK")) {
+            late.start();
+            while (late.getState() != Thread.State.BLOCKED) Thread.sleep(1);
+            LegacyScreenCapture.allowVideo(false);
+        }
+        late.join(5000);
+        assertNull(got[0]);
+        assertEquals("no other encoder", 1, encoders.size());
+        assertEquals("no other mirror", 1, mirrors.size());
+        assertTrue(mirrors.get(0).released);
+    }
+
+    /** Nothing on the screen moves after an input. The display is made to draw it once more, which proves that. */
+    @Test public void aStillScreenIsDrawnAgainForAnInput() throws Exception {
+        start(968, 2376, 720);
+        Encoder e = last();
+        later(e, 1000);
+        Screenshot shot = Screenshot.create(Screenshot.ScreenContext.sizeOnly(968, 2376), new JSONObject().put("max_width", 720), null);
+        long input = SystemClock.uptimeMillis();
+        int attached = mirrors.get(0).attached;
+        long cursor = 1;
+        for (int i = 0; i < 30; i++) {
+            later(e, 33);
+            OwnerVideo.Batch b = OwnerVideo.poll(TestApp.app(), shot, cursor, OwnerVideo.turn(), input);
+            if (b == null) throw new AssertionError("the viewer lost its place");
+            cursor = b.cursor;
+            if (b.pictureAt >= input) {
+                assertTrue("after " + (SystemClock.uptimeMillis() - input) + " ms", SystemClock.uptimeMillis() - input < 500);
+                return;
+            }
+            if (mirrors.get(0).attached > attached) {
+                attached = Integer.MAX_VALUE;
+                later(e, 16);
+                e.picture(false);
+                later(e, 20);
+                e.picture(false);
+            }
+        }
+        throw new AssertionError("no picture from after the input");
     }
 }

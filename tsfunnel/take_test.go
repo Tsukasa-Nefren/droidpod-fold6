@@ -536,7 +536,7 @@ func TestTakeFailedClaimGivesThePhoneBack(t *testing.T) {
 
 // Android takes the idle return from the viewer that began last, as in TakeControl.java.
 func TestTakeFailedReconnectKeepsTheIdleReturn(t *testing.T) {
-	for _, name := range []string{"response_lost", "browser_gone"} {
+	for _, name := range []string{"response_lost", "browser_gone", "android_busy"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -549,11 +549,15 @@ func TestTakeFailedReconnectKeepsTheIdleReturn(t *testing.T) {
 				session, _ := req.Params["session"].(string)
 				switch req.Action {
 				case "take_begin":
+					begins++
+					if begins == 3 && name == "android_busy" {
+						return map[string]string{"error_code": "busy"}
+					}
 					viewer = session
-					if begins++; begins != 2 {
+					if begins != 2 {
 						return nil
 					}
-					if name == "response_lost" {
+					if name != "browser_gone" {
 						return map[string]any{}
 					}
 					cancel()
@@ -571,6 +575,11 @@ func TestTakeFailedReconnectKeepsTheIdleReturn(t *testing.T) {
 			if _, code := a.takeOperation(ctx, "claim", "owner", takeMessage{}); code == "" || !a.take.blocked() {
 				t.Fatal("the reconnect went through, or opened the phone", code)
 			}
+			eventually(t, "Android never knew the last viewer again", func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return viewer == view.Session
+			})
 			view.idle = a.take.idle // as its timer does
 			_, code := a.takeOperation(t.Context(), "release", "owner", view)
 			if code != "" || a.take.blocked() {
@@ -632,6 +641,165 @@ func TestTakeClaimThatNeverReachedAndroidIsUndone(t *testing.T) {
 			}
 			if _, code := a.takeOperation(ctx, "claim", "owner", takeMessage{}); code != want || a.take.blocked() {
 				t.Fatalf("code %q, blocked %v", code, a.take.blocked())
+			}
+		})
+	}
+}
+
+// eventually waits for what a timer of the server does.
+func eventually(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal(what)
+		}
+	}
+}
+
+// A call of an agent, such as phone_read_list, can go on in Android after its
+// client was told of the owner. Android waits for it before it hands over the
+// phone, and the claim must not give up first: neither would know then.
+func TestTakeClaimEndsInAndroidFirst(t *testing.T) {
+	reading := make(chan struct{}) // never ends here
+	var ends atomic.Int32
+	a := takeTestApp(t, func(req bridgeRequest) any {
+		switch req.Action {
+		case "take_begin":
+			select {
+			case <-reading:
+			case <-t.Context().Done():
+			case <-time.After(time.Duration(req.DeadlineMs) * time.Millisecond):
+			}
+			return map[string]string{"error_code": "busy"}
+		case "take_end":
+			ends.Add(1)
+			return map[string]string{"error_code": "busy"}
+		}
+		return nil
+	})
+	key := takeLink(t, a)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if _, code := a.takeOperation(ctx, "claim", "owner", takeMessage{Request: key}); code != "busy" {
+		t.Errorf("the claim did not wait for Android: %q", code)
+	}
+	if a.take.blocked() || ends.Load() != 0 {
+		t.Fatalf("blocked %v, Android was told to return %d times", a.take.blocked(), ends.Load())
+	}
+	if s := a.lease.snapshot("agent"); s == nil || !*s.Mine {
+		t.Fatal("the agent that asked has no lease")
+	}
+}
+
+// Nobody has the phone after a claim that failed, and no timer runs. So the
+// server asks Android until it knows that it does not keep agents out either.
+func TestTakeClaimIsUndoneOnceAndroidAnswers(t *testing.T) {
+	for _, name := range []string{"alone", "second_claim_busy", "pause", "second_claim"} {
+		t.Run(name, func(t *testing.T) {
+			var begins, ends atomic.Int32
+			var android atomic.Bool // blocked there
+			a := takeTestApp(t, func(req bridgeRequest) any {
+				switch req.Action {
+				case "take_begin":
+					if begins.Add(1) > 1 && name != "second_claim" {
+						return map[string]string{"error_code": "busy"}
+					}
+					android.Store(true)
+					if begins.Load() == 1 {
+						return map[string]any{} // the answer is lost
+					}
+				case "take_end":
+					if ends.Add(1) == 1 {
+						return map[string]string{"error_code": "busy"}
+					}
+					android.Store(false)
+				}
+				return nil
+			})
+			takeDo(t, a, "claim", takeMessage{}, "bridge_bad_response")
+			if !a.take.blocked() {
+				t.Fatal("open while Android may be blocked")
+			}
+			switch name {
+			case "second_claim_busy":
+				// This one did not reach Android, but the one before it did.
+				takeDo(t, a, "claim", takeMessage{}, "busy")
+				if !a.take.blocked() {
+					t.Fatal("open while Android may be blocked")
+				}
+			case "second_claim", "pause":
+				if name == "pause" {
+					a.setPaused(true)
+					a.setPaused(false)
+				} else {
+					takeClaim(t, a, "")
+				}
+				time.Sleep(takeUndoAgain + 500*time.Millisecond)
+				if !a.take.blocked() || ends.Load() != 1 {
+					t.Fatal("the phone of the owner, or of a pause, was given to the agents")
+				}
+				return
+			}
+			eventually(t, "agents are kept out for good", func() bool { return !a.take.blocked() })
+			if android.Load() {
+				t.Fatal("open while Android is blocked")
+			}
+		})
+	}
+}
+
+// The owner confirms the return and closes the page. Android has the phone
+// back then, and the barrier here has to open with it.
+func TestTakeReturnOutlivesItsPage(t *testing.T) {
+	for _, name := range []string{"request_ends", "page_says_goodbye", "during_a_capture", "pause", "signed_out"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			capturing := make(chan struct{})
+			var a *App
+			var view takeMessage
+			a = takeTestApp(t, func(req bridgeRequest) any {
+				switch req.Action {
+				case "take_frame":
+					close(capturing)
+					time.Sleep(300 * time.Millisecond)
+				case "take_end":
+					switch name {
+					case "request_ends":
+						cancel()
+					case "page_says_goodbye":
+						_, _ = a.takeOperation(t.Context(), "disconnect", "owner", view)
+					case "pause":
+						a.setPaused(true)
+						a.setPaused(false)
+					case "signed_out":
+						a.endOwnerSessions("owner")
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
+				return nil
+			})
+			view = takeClaim(t, a, takeLink(t, a))
+			if name == "during_a_capture" {
+				go a.takeOperation(t.Context(), "frame", "owner", view)
+				<-capturing
+				time.AfterFunc(50*time.Millisecond, func() {
+					cancel()
+					_, _ = a.takeOperation(t.Context(), "disconnect", "owner", view)
+				})
+			}
+			_, code := a.takeOperation(ctx, "release", "owner", view)
+			if name == "pause" || name == "signed_out" {
+				if code == "" || !a.take.blocked() {
+					t.Fatalf("code %q: a pause or a sign-out must win", code)
+				}
+				return
+			}
+			if code != "" || a.take.blocked() || a.take.idle != nil {
+				t.Fatalf("code %q, blocked %v", code, a.take.blocked())
+			}
+			if s := a.lease.snapshot("agent"); s == nil || !*s.Mine {
+				t.Fatal("the agent that asked has no lease")
 			}
 		})
 	}

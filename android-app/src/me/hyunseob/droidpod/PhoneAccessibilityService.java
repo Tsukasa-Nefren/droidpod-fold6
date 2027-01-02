@@ -13717,6 +13717,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     stoppedBy = "paused";
                     break;
                 }
+                // tsfunnel has given up this call by now. A list can take 45 seconds, and a claim waits for 12.
+                if (TakeControl.ownerWaits()) {
+                    String why = "The owner takes control.";
+                    throw scrolls == 0 ? BridgeException.guarded("owner_control", why) : BridgeException.unknown("owner_control", why);
+                }
                 if (scrolls > 0 && now() >= loopEnd) {
                     stoppedBy = "budget";
                     break;
