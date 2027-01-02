@@ -15538,6 +15538,67 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** How long what an early look may have got from the middle of a change has to stay. */
     private static final int DOUBT_MS = 80;
 
+    /**
+     * How long a text of a web page has to be away before it counts as gone. A page that draws it anew lacks it for a few ms, but Chromium
+     * passes on what changes only every 150 ms, and every 350 ms until the page has loaded. In Samsung Internet up to 392 ms were measured.
+     */
+    private static final int REDRAWN_MS = 500;
+    private static final String REDRAWN_HINT = "It was not there at the end, but not for long enough to tell: a web page that draws a text anew"
+            + " lacks it for a moment, too. Wait for it to go once more.";
+
+    /** What the looks of one wait saw of the thing that is to go. */
+    private final class Going {
+        /** Since when it is away, as far as anybody looked, or 0. */
+        long since;
+        /** Whether it was there at all, and whether it has come back. */
+        boolean seen, cameBack;
+        private AccessibilityNodeInfo last;
+        private boolean inPage;
+        private int window;
+
+        /**
+         * After each look.
+         *
+         * @param there it, or null when it was not found
+         * @param clean whether that says that it is away: all of the screen was looked through
+         * @param looked whether anybody looked for it
+         */
+        void saw(AccessibilityNodeInfo there, boolean clean, boolean looked) {
+            if (there != null) {
+                seen = true;
+                cameBack |= since != 0;
+                if (!there.equals(last)) inPage = isInPage(there);
+                last = there;
+                window = there.getWindowId();
+            }
+            if (there != null || !looked) since = 0;
+            else if (since == 0 && clean) since = now();
+        }
+
+        /** Whether it may come back to the screen that root is of. Nothing does when its window has closed or another one is in front. */
+        boolean mayComeBack(AccessibilityNodeInfo root) {
+            return seen ? (inPage || cameBack) && window == root.getWindowId() : isMostlyPage(root);
+        }
+    }
+
+    private static boolean isInPage(AccessibilityNodeInfo n) {
+        for (AccessibilityNodeInfo p = n; p != null; p = Ask.parent(p)) if (TouchPoint.ofChrome(p) || isBrowserView(p)) return true;
+        return false;
+    }
+
+    /** Whether a web page takes up most of the window; an advertisement does not. */
+    private boolean isMostlyPage(AccessibilityNodeInfo root) {
+        long half = halfArea(root);
+        boolean[] is = {false};
+        Rect b = new Rect();
+        walk(root, n -> {
+            if (!isBrowserView(n)) return true;
+            n.getBoundsInScreen(b);
+            return !(is[0] = (long) b.width() * b.height() >= half);
+        });
+        return is[0];
+    }
+
     /** A window that is missing for longer is not just between two screens. */
     private static final long STAYS_AWAY_MS = 1000;
 
@@ -15627,10 +15688,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // Since when early looks have said yes to what may only be the middle of a change, and whether it has stayed.
         long doubtSince = 0;
         boolean stayed = false;
+        Going going = new Going();
+        // It is away, and may come back.
+        boolean redrawn;
         while (true) {
             // Before the look: what happens during it may need another one.
             long events = uiEvents;
-            slow = absent = false;
+            slow = absent = redrawn = false;
             String before = part, restBefore = rest;
             part = rest = null;
             // The one look more goes on from what the app has answered.
@@ -15640,6 +15704,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // A wait can outlast the app it started in; matching text inside a
             // protected app would leak its screen one guess at a time.
             guardScreen(false);
+            long at = now();
             AccessibilityWindowInfo target = null;
             AccessibilityNodeInfo root = null;
             BridgeException missing = null;
@@ -15700,6 +15765,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             if (gone) {
                 if (present) ok = false;
+                going.saw(s == null ? null : s.match, ok, s != null);
                 s = null;
             } else if ((sel != null || text != null) && !present) {
                 absent = ok;
@@ -15711,6 +15777,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (there.match == null) part = there.part;
                 rest = restOfText(there.goesOn, false);
                 if (there.match != null || slow || part != null || rest != null) ok = false;
+                going.saw(there.match, ok, true);
+            } else if (textGone != null) {
+                going.saw(null, false, false);
             }
             // An event makes a look fall into the middle of a change: a list is being filled anew, or the app in front has no
             // content yet and Android names the one beside it. What an early look sees there is there. That something is gone,
@@ -15722,6 +15791,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if ((ok ? gone || textGone != null : absent && timeout == 0 && !slow) && !back && awaitPageBack(root)) {
                 back = now() >= end;
                 continue;
+            }
+            // What was not there in all of the time that the caller gave is gone, however short that was. An app that did not answer
+            // meanwhile was asked by an earlier call, which may have seen it.
+            if (ok && (gone || textGone != null) && at - going.since < REDRAWN_MS && (going.seen || at < end || p.optLong("waited_ms") > 0)
+                    && going.mayComeBack(root)) {
+                redrawn = true;
+                ok = false;
             }
             if (ok) {
                 matched = true;
@@ -15753,7 +15829,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 due = Math.min(end, looked + (looked - start < 800 ? 80 : 150));
                 rested = true;
             }
-            long until = doubt ? Math.min(due, doubtSince + DOUBT_MS) : due;
+            long until = doubt ? Math.min(due, doubtSince + DOUBT_MS) : redrawn ? Math.min(due, going.since + REDRAWN_MS) : due;
             boolean early = awaitLook(events, earlyLeft > 0 ? looked + EARLY_GAP_MS : until, until);
             isDue = !early && until == due;
             stayed = !early && until != due;
@@ -15776,6 +15852,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             out.put("hint", where.sure() || timeout == 0 || !lacksPage(seen) ? where.after(part) : isBlankPage(seen) ? STILL_BLANK_HINT : NEVER_PAGE_HINT);
         }
         else if (!matched && part != null) out.put("hint", part);
+        else if (redrawn) out.put("hint", REDRAWN_HINT);
         else if (matched && (gone || textGone != null)) out.put("hint", behindLock(seen));
         else if (!matched && pkg != null && !hasWindowParam(p) && !pkg.equals(foregroundPackage()) && showsWindow(pkg)) {
             out.put("hint", "The app shows a window, but another app is in front, as when a timer rings. Wait for something in it, with"

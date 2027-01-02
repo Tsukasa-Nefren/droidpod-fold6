@@ -851,6 +851,10 @@ In `phone_wait`, when `editable` is omitted, plain `text` never matches inside a
 `phone_wait` looks again as soon as Android reports a change on the screen. It also looks every 80 to 150 ms, for apps that report
 nothing, and no more often than about that on a screen that changes all the time, such as a video. That something is gone or that
 another app is in front it reports once that has stayed so for up to 80 ms, since a screen can be empty for a moment while it changes.
+A browser passes on late what its page does: a text that the page draws anew within a few ms can be missing in the tree for 0.4 s. So
+a text of a web page counts as gone once it has been away for half a second, and so does a text in an app that has come back before in
+the same wait. What nobody has seen yet is watched for as long when a web page fills the window; `timeout_ms: 0` and `exists()` look
+once. When the time is up before that, the answer is `matched: false` with a `hint`, and `waitGone()` throws `wait_timeout` with it.
 With the screen off, what a search or `phone_wait` does not find is neither missing nor gone: they answer `screen_off` at once,
 in scripts too (`find()`, `exists()`, `readField()`, `wait()`, `waitGone()`). What can still be read there counts, such as
 the `package` in front.
