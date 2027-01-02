@@ -30,10 +30,27 @@ import org.robolectric.util.ReflectionHelpers;
  * under a header that collapses. And where the list gets another size between the look at it and the scroll.
  */
 @RunWith(RobolectricTestRunner.class)
-@Config(shadows = {WaitsAtOnce.class, StuckScrollTest.Live.class}, instrumentedPackages = WaitsAtOnce.SERVICE)
+@Config(shadows = {StuckScrollTest.Glide.class, StuckScrollTest.Live.class}, instrumentedPackages = WaitsAtOnce.SERVICE)
 public class StuckScrollTest {
     private static final String APP = "com.example.browser";
     private static final AccessibilityAction DOWN = AccessibilityAction.ACTION_SCROLL_FORWARD, UP = AccessibilityAction.ACTION_SCROLL_BACKWARD;
+
+    /** The cursor goes to what is scrolled first, which takes as long as a keyboard does to close. */
+    @Implements(PhoneAccessibilityService.class)
+    public static final class Glide extends WaitsAtOnce {
+        /** What the phone does meanwhile. */
+        static Runnable meanwhile;
+
+        @Implementation
+        protected void aimCursorAt(AccessibilityNodeInfo node, boolean keepIfInside, boolean waitForArrival) {
+            if (meanwhile != null) meanwhile.run();
+        }
+
+        @Implementation
+        protected void aimCursor(int x, int y, boolean waitForArrival) {
+            if (meanwhile != null) meanwhile.run();
+        }
+    }
 
     /** Android reads a node anew from the app; Robolectric hands out copies that stay as they were. */
     @Implements(AccessibilityNodeInfo.class)
@@ -51,8 +68,19 @@ public class StuckScrollTest {
                 now.getBoundsInScreen(at);
                 copy.setBoundsInScreen(at);
                 for (AccessibilityAction a : new AccessibilityAction[] {DOWN, UP}) offer(copy, now.getActionList().contains(a), a);
+                return true;
             }
-            return true;
+            // A row that has left the screen is gone: the list shows others in its views.
+            for (AccessibilityNodeInfo list : views) if (has(list, copy)) return true;
+            return !rowsGo;
+        }
+
+        static boolean rowsGo;
+
+        private static boolean has(AccessibilityNodeInfo in, AccessibilityNodeInfo n) {
+            if (in.equals(n)) return true;
+            for (int i = 0; i < in.getChildCount(); i++) if (has(in.getChild(i), n)) return true;
+            return false;
         }
     }
 
@@ -61,6 +89,8 @@ public class StuckScrollTest {
         TestApp.reset();
         A11y.reset();
         Live.views.clear();
+        Live.rowsGo = false;
+        Glide.meanwhile = null;
         WaitsAtOnce.onTick = null;
         WaitsAtOnce.after(0, null);
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
@@ -97,6 +127,8 @@ public class StuckScrollTest {
         final String word;
         final int count;
         int first, scrolls;
+        /** Whether it tells which row is which, as a RecyclerView does and a list of Compose may not. */
+        boolean numbered;
 
         Rows(String cls, String word, int count, int l, int t, int r, int b) {
             this.word = word;
@@ -126,8 +158,10 @@ public class StuckScrollTest {
             List<Node> on = new ArrayList<>();
             for (int i = 0; i < fits(); i++) {
                 int y = at.top + i * HIGH;
-                on.add(view("LinearLayout", at.left, y, at.right, y + HIGH).id(APP + ":id/row").click().add(
-                        view("TextView", at.left, y, at.right, y + HIGH).text(word + " " + (first + i))));
+                Node line = view("LinearLayout", at.left, y, at.right, y + HIGH).id(APP + ":id/row").click().add(
+                        view("TextView", at.left, y, at.right, y + HIGH).text(word + " " + (first + i)));
+                if (numbered) line.info.setCollectionItemInfo(AccessibilityNodeInfo.CollectionItemInfo.obtain(first + i, 1, 0, 1, false));
+                on.add(line);
             }
             show(list, on);
             offer(list.info, first > 0, UP);
@@ -358,6 +392,138 @@ public class StuckScrollTest {
                 assertTrue(high + " " + r, r.getBoolean("reached_end"));
                 assertFalse(high + " " + r, r.getBoolean("truncated"));
                 assertEquals(high + " " + r, 0, t.beside.scrolls);
+            }
+        }
+    }
+
+    /** The settings of an app under a keyboard, [60,210] of the screen, and [60,460] once that is closed. */
+    private static final class Settings {
+        final A11y a = new A11y();
+        final Rows rows = new Rows("androidx.recyclerview.widget.RecyclerView", "Setting", 100, 0, 60, 320, 210);
+        int glides;
+
+        Settings() {
+            a.app("Settings", view("FrameLayout", 0, 0, 320, 470).add(rows.list));
+        }
+
+        /** With each glide of the cursor the list grows by so much, until the keyboard has gone. */
+        Settings growsBy(int step) {
+            Glide.meanwhile = () -> {
+                glides++;
+                Rect at = new Rect();
+                rows.list.info.getBoundsInScreen(at);
+                if (at.bottom < 460) rows.place(60, Math.min(460, at.bottom + step));
+            };
+            return this;
+        }
+
+        JSONObject until(String text, String more) throws Exception {
+            return a.service.scroll(json("{\"until_text\":\"" + text + "\",\"exact\":true" + more + "}"), deadline());
+        }
+    }
+
+    /** Seen on the Fold6: the row stood where the keyboard had been, and the first scroll took it off the other edge. */
+    @Test
+    public void aRowThatComesIntoViewBeforeTheScrollIsSeen() throws Exception {
+        for (String more : new String[] {"", ",\"return_tree\":false", ",\"settle\":\"fast\"", ",\"settle\":\"none\"", ",\"direction\":\"up\"", "node"}) {
+            for (int step : new int[] {250, 50, 20}) {
+                Settings s = new Settings();
+                boolean up = more.contains("up");
+                if (up) s.rows.standAt(50);
+                String args = more;
+                if (more.equals("node")) {
+                    String tree = s.a.service.getTree(json("{}")).getJSONObject("screen").getString("tree");
+                    args = ",\"node_id\":" + tree.replaceAll("(?s).*\\[(\\d+)\\] RecyclerView.*", "$1");
+                }
+                s.growsBy(step);
+                int first = s.rows.first;
+                JSONObject r = s.until("Setting " + (first + 4), args);
+                assertTrue(more + step + r, r.getBoolean("found"));
+                assertEquals("it is there already: " + more + step + r, step < 250 ? r.getInt("scrolls") : 0, r.getInt("scrolls"));
+                assertFalse(more + step + r, r.has("max_scrolls_reached") || r.has("rows_skipped"));
+                if (step == 250) {
+                    assertEquals(more + r, "not_sent", r.getString("outcome"));
+                    assertEquals(more + r, first, s.rows.first);
+                }
+            }
+        }
+    }
+
+    /** What is further down is reached by as many scrolls as before, each going by what was looked at. */
+    @Test
+    public void aTextFurtherDownTakesNoMoreScrolls() throws Exception {
+        Settings s = new Settings().growsBy(250);
+        JSONObject r = s.until("Setting 20", "");
+        assertTrue(r.toString(), r.getBoolean("found"));
+        assertEquals(r.toString(), 2, r.getInt("scrolls")); // 0 to 7, 7 to 14, 14 to 21
+        assertEquals("once more at the beginning", 3, s.glides);
+
+        // Where nothing changes there is no second look, and no wait.
+        s = new Settings();
+        s.rows.place(60, 460);
+        s.growsBy(0);
+        r = s.until("Setting 20", "");
+        assertEquals(r.toString(), 2, r.getInt("scrolls"));
+        assertEquals(2, s.glides);
+
+        // A list that gets smaller shows nothing new.
+        Settings t = new Settings();
+        t.rows.place(60, 460);
+        int[] glides = {0};
+        Glide.meanwhile = () -> {
+            if (glides[0]++ == 0) t.rows.place(60, 210);
+        };
+        r = t.until("Setting 8", "");
+        assertTrue(r.toString(), r.getBoolean("found"));
+        assertEquals(r.toString(), r.getInt("scrolls"), glides[0]);
+    }
+
+    /** Something that never stops growing does not hold the call up. */
+    @Test
+    public void aListThatGrowsForEverIsScrolledAllTheSame() throws Exception {
+        Settings s = new Settings();
+        int[] high = {150};
+        Glide.meanwhile = () -> s.rows.place(60, 60 + ++high[0]);
+        JSONObject r = s.until("nowhere", ",\"max_scrolls\":3");
+        assertEquals(r.toString(), 3, r.getInt("scrolls"));
+        assertTrue(r.toString(), r.getBoolean("max_scrolls_reached"));
+        assertTrue("looks: " + (high[0] - 150), high[0] - 150 <= 3 * 7);
+    }
+
+    /** What is moved by a swipe only is looked at once more, too. */
+    @Test
+    public void aRowIsSeenBeforeASwipeAsWell() throws Exception {
+        Settings s = new Settings();
+        s.rows.place(60, 310);
+        offer(s.rows.list.info, false, DOWN);
+        Glide.meanwhile = () -> {
+            s.rows.place(60, 460);
+            offer(s.rows.list.info, false, DOWN);
+        };
+        JSONObject r = s.until("Setting 6", "");
+        assertTrue(r.toString(), r.getBoolean("found"));
+        assertEquals(r.toString(), 0, r.getInt("scrolls"));
+    }
+
+    /** Reading a list notices by itself what a scroll has passed, with and without numbers. */
+    @Test
+    public void readingMissesNothingWhenTheListGrows() throws Exception {
+        Live.rowsGo = true;
+        for (boolean numbered : new boolean[] {true, false}) {
+            for (int step : new int[] {250, 50}) {
+                // One that grows with every scroll, and does not number its rows: nothing is missing, but it says that it may be.
+                if (!numbered && step == 50) continue;
+                Live.views.clear();
+                Settings s = new Settings();
+                s.rows.numbered = numbered;
+                s.rows.standAt(0);
+                s.growsBy(step);
+                JSONObject r = s.a.service.readList(json("{\"max_items\":30}"), deadline());
+                JSONArray items = r.getJSONArray("items");
+                List<String> texts = new ArrayList<>();
+                for (int i = 0; i < items.length(); i++) texts.add(items.getJSONObject(i).getString("text"));
+                assertEquals(numbered + " " + step + r, s.rows.all().subList(0, 30), texts);
+                assertFalse(numbered + " " + step + r, r.has("rows_skipped"));
             }
         }
     }

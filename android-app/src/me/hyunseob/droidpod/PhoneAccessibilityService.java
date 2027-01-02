@@ -145,6 +145,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** Loops (wait, scroll-until) stop this long before the RPC deadline so a tree still fits. */
     private static final long TREE_RESERVE_MS = 1500;
     private static final long SCROLL_LOOP_BUDGET_MS = 12000;
+    /** So often in a row a list that keeps growing is searched again before a scroll: a keyboard that closes does so for 0.3 s. */
+    private static final int GROWS_MAX = 6;
     private static final int WAIT_MS = 5000, WAIT_MAX_MS = 10000;
     /** How long an app that was gone for a moment has to stay before it counts as where a link ended. */
     private static final long GIVE_WAY_MS = 700;
@@ -11685,6 +11687,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo match;
         String matched;
         int fingerprint = 17;
+        /** Where each thing that scrolls was, by which {@link #hasGrown} tells whether it shows more by now. */
+        final Map<AccessibilityNodeInfo, Rect> lists = new HashMap<>();
         /** The time ran out: see {@link Look#cut}. */
         boolean cut;
         /** What of the screen the search did not get to see besides, see {@link #unreadPart(boolean, boolean)}; or null. */
@@ -11730,6 +11734,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             h = 31 * h + r.right;
             h = 31 * h + r.bottom;
             s.fingerprint = h;
+            if (q != null && n.isScrollable()) s.lists.put(n, new Rect(r));
             if (q != null && !exactHit[0] && !n.isEditable() && (titleToo || !isPage(n)) && !n.equals(but)) {
                 String[] td = shownText(n);
                 int text = Selector.rate(Selector.norm(td[0]), q);
@@ -11763,6 +11768,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
         }
         return s;
+    }
+
+    /**
+     * Whether list, read anew from the app, is larger than it was at searched: it has rows then that nobody has looked at,
+     * and a scroll goes by all that it shows now. That is so when the keyboard closes meanwhile.
+     */
+    private static boolean hasGrown(AccessibilityNodeInfo list, Rect searched) {
+        if (searched == null || !Ask.refresh(list)) return false;
+        Rect b = new Rect();
+        list.getBoundsInScreen(b);
+        return b.height() > searched.height() || b.width() > searched.width();
     }
 
     private static final int AHEAD_NODES = 30_000;
@@ -11884,6 +11900,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private static final class Step {
         /** False when the list had already run out in this direction and nothing was sent. */
         boolean delivered;
+        /** Nothing was sent, as the list has grown since it was searched: see {@link #hasGrown}. */
+        boolean grown;
         /** Whether content moved; null when only a tree comparison can tell. */
         Boolean moved;
         String method;
@@ -12050,12 +12068,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
     /** @param little a web page moves by less than half of what is in view */
     private Step scrollStep(AccessibilityNodeInfo node, String dir, boolean waitForCursor, boolean again, boolean shown, boolean little)
             throws BridgeException {
-        return scrollStep(node, dir, waitForCursor, again, shown, little, null);
+        return scrollStep(node, dir, waitForCursor, again, shown, little, null, null);
     }
 
-    /** @param seen what the list showed when it was last read, if that was looked at then; or null */
+    /**
+     * @param seen what the list showed when it was last read, if that was looked at then; or null
+     * @param searched where the list was when a text was looked for in it; or null. Nothing is sent when it has grown since
+     */
     private Step scrollStep(AccessibilityNodeInfo node, String dir, boolean waitForCursor, boolean again, boolean shown, boolean little,
-            LastSeen seen) throws BridgeException {
+            LastSeen seen, Rect searched) throws BridgeException {
         Step step = new Step();
         if (node != null) {
             step.window = node.getWindowId();
@@ -12074,6 +12095,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 WebScroll.Pace pace = next == null && !little ? WebScroll.Pace.of(node, dir, getResources().getDisplayMetrics().density) : null;
                 if (pace != null) action = pace.first(action);
                 step.seen = seen != null ? seen : LastSeen.of(node, dir);
+                // As late as can be: the glide of the cursor takes as long as the keyboard does to close.
+                if (step.grown = hasGrown(node, searched)) return step;
                 boolean ok = row >= 0 && act(node, android.R.id.accessibilityActionScrollToPosition,
                         ListScroll.to(row), sentAt);
                 if (ok) {
@@ -12161,6 +12184,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
         if (x1 == x2 && root != null && !root.isScrollable()) x1 = x2 = besideField(root, x1, y1, y2, area);
         aimCursor(x1, y1, waitForCursor);
+        if (node != null && (step.grown = hasGrown(node, searched))) return step;
         aim.at(x1, y1, windowId).at(x2, y2, windowId);
         cursorDrag(x1, y1, x2, y2, 350);
         requireCompleted(swipe(x1, y1, x2, y2, 350, aim));
@@ -12375,6 +12399,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         List<AccessibilityNodeInfo> still = new ArrayList<>();
         boolean shown = false;
         boolean skipped = false;
+        int grows = 0;
         // Nothing is left that way, as far as the last step could tell; and whether that was waited for.
         boolean ended = false;
         boolean looked = false;
@@ -12453,9 +12478,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             Step step;
             try {
                 // Without a list to swipe on, stay inside the window that was asked for.
-                step = scrollStep(node != null || targetWin == null ? node : root, dir,
-                        scrolls == 0 && waitCursor(settleMode), stuck, shown);
-                shown = step.shown;
+                step = scrollStep(node != null || targetWin == null ? node : root, dir, scrolls == 0 && waitCursor(settleMode), stuck, shown,
+                        false, null, node == null || grows >= GROWS_MAX ? null : seen.lists.get(node));
+                shown = step.grown ? shown : step.shown;
             } catch (BridgeException e) {
                 // A step whose delivery is unknown makes the whole call unknown,
                 // however many scrolls went out before it.
@@ -12465,6 +12490,23 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 stoppedMsg = e.getMessage();
                 break;
             }
+            if (step.grown) {
+                // What has come into view since the last look would go by unseen.
+                grows++;
+                stuck = false;
+                refreshCache();
+                try {
+                    root = currentRoot(p, true);
+                } catch (BridgeException e) {
+                    stoppedBy = e.code;
+                    break;
+                }
+                seen = scan(root, untilText, exact, false, closed);
+                partly |= seen.cut;
+                found = seen.match != null;
+                continue;
+            }
+            grows = 0;
             method = step.method;
             if (!step.delivered) {
                 ended = true;
@@ -14176,7 +14218,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     // Without a list to swipe on, stay inside the window that was asked for.
                     AccessibilityNodeInfo node = scroller != null || windowId < 0 ? scroller : root;
                     step = scrollStep(node, turn ? up ? "down" : "up" : dir,
-                            scrolls == 0 && waitCursor(settleMode), retryScroll && !looked, shown, false, turn || node != goes ? null : ahead);
+                            scrolls == 0 && waitCursor(settleMode), retryScroll && !looked, shown, false, turn || node != goes ? null : ahead, null);
                     shown = step.shown;
                 } catch (BridgeException e) {
                     if (failsWholeLoop(scrolls, e)) throw e.put("scrolls", scrolls);

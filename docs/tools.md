@@ -967,6 +967,8 @@ that a dialog holds the page still, or that the keyboard leaves the app no room 
   in `match`: it did not come out. A row that the edge of an app's own list cuts off is brought into full view as well; that counts
   in `scrolls`. For a control fixed on a web page that the edge cuts off, the page moves a little and goes back. After
   `max_scrolls_reached` the same call goes on from where the list is.
+- A list can grow between the look at it and the scroll, as while the keyboard closes. `until_text` then looks again before it
+  scrolls, so a text that has come into view is found with `scrolls: 0`.
 - `phone_scroll` with `until_text` works the same way: it stays in one list (`reached_end` is that list's), a later scroll stopped by a protection reports it
   as `stopped_by` and `error_code`, and a scroll whose delivery is unknown makes the whole call `unknown`
   (with the number of scrolls before it), never `sent`.
