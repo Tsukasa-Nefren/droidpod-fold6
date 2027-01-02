@@ -598,6 +598,47 @@ func TestTakeFailedReconnectKeepsTheIdleReturn(t *testing.T) {
 	}
 }
 
+// The five minutes can end before Android knows the last viewer again: it took the reconnect, whose answer got lost, and
+// was then out of reach.
+func TestTakeIdleReturnComesBeforeTheReconnectIsUndone(t *testing.T) {
+	for _, unreachable := range []int{1, 2} { // tries to undo it that fail
+		var mu sync.Mutex
+		var viewer string
+		begins := 0
+		a := takeTestApp(t, func(req bridgeRequest) any {
+			mu.Lock()
+			defer mu.Unlock()
+			session, _ := req.Params["session"].(string)
+			switch req.Action {
+			case "take_begin":
+				begins++
+				if begins > 2 && begins <= 2+unreachable {
+					return map[string]string{"error_code": "busy"}
+				}
+				viewer = session
+				if begins == 2 {
+					return map[string]any{}
+				}
+			case "take_idle_end":
+				if session != viewer {
+					return map[string]string{"outcome": "not_sent", "error_code": "owner_control"}
+				}
+				return map[string]bool{"ok": true}
+			}
+			return nil
+		})
+		view := takeClaim(t, a, "")
+		takeDo(t, a, "disconnect", view, "")
+		if _, code := a.takeOperation(t.Context(), "claim", "owner", takeMessage{}); code == "" || !a.take.blocked() {
+			t.Fatal("the reconnect went through, or opened the phone", code)
+		}
+		a.take.mu.Lock()
+		a.take.idle.timer.Reset(0)
+		a.take.mu.Unlock()
+		eventually(t, "the agents stay out after the five minutes", func() bool { return !a.take.blocked() })
+	}
+}
+
 func TestTakeFailedClaimLeavesOthersAsTheyWere(t *testing.T) {
 	for _, name := range []string{"agent_never_drains", "busy", "storage_error"} {
 		t.Run(name, func(t *testing.T) {
