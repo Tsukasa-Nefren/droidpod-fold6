@@ -6508,6 +6508,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         for (Hit h : containers) {
             int q = rate(h.node, sel, half);
             if (q != Selector.NONE) hits.add(new Hit(h.node, q));
+            else noteCut(h.node, sel, half, look);
         }
         return hits.size() == 1 ? hits : new ArrayList<>();
     }
@@ -6551,13 +6552,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (skipScope && n.equals(scope)) return true;
                     int q = rate(n, sel, half);
                     if (q != Selector.NONE && !out.containsKey(n)) out.put(n, new Hit(n, q));
-                    if (q == Selector.NONE && sel.words() && n.getText() != null && LongText.mayBeCut(n.getText())) {
-                        look.textCut = true;
-                        if (look.awaited != null) {
-                            look.goesOn |= canGoOn(n, sel, half, look);
-                            cutLabel[0] = true;
-                        }
-                    }
+                    if (q == Selector.NONE) cutLabel[0] |= noteCut(n, sel, half, look);
                     if (pair && !look.row) look.row = canBeRow(n, sel);
                     return true;
                 });
@@ -6568,6 +6563,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // It can be a label of such a row, whatever it is itself.
         look.goesOn |= cutLabel[0] && look.row;
         return new ArrayList<>(out.values());
+    }
+
+    /** Notes in look when Android gave only the start of the text of n, in which sel does not find its words; whether that is so. */
+    private static boolean noteCut(AccessibilityNodeInfo n, Selector sel, long half, Look look) {
+        if (!sel.words() || n.getText() == null || !LongText.mayBeCut(n.getText())) return false;
+        look.textCut = true;
+        if (look.awaited != null) look.goesOn |= canGoOn(n, sel, half, look);
+        return true;
     }
 
     /** Whether n, of whose text Android gave only the start, can be what sel asks for by what comes after that. */

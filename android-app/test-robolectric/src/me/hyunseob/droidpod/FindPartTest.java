@@ -294,6 +294,34 @@ public class FindPartTest {
         for (String condition : GONE) isNotSeenToGo(condition, null);
     }
 
+    /** What is looked for can also be said by the container itself, and its text can be a long one. */
+    @Test
+    public void whatCanBeInTheRestOfTheContainersTextIsNotGone() throws Exception {
+        for (int length : new int[] {10_000, 100_000}) {
+            String words = "word ".repeat(length / 5);
+            a.clear().app("Editor", screen(view("TextView", 0, 400).text(words).id("page"), view("Button", 400, 440).text("Save").id("save").click()));
+            for (String within : new String[] {"{\"res_id\":\"page\"}", "\"#page\"", "\"word\"", "{\"class\":\"TextView\"}"}) {
+                for (String words2 : new String[] {"\"text\":\"Archive\"", "\"text_regex\":\"^Arch\"", "\"text\":\"Archive\",\"class\":\"TextView\""}) {
+                    String condition = "{" + words2 + ",\"within\":" + within + "}";
+                    mayBeThere(condition, START);
+                    isNotSeenToGo(condition.substring(0, condition.length() - 1) + ",\"gone\":true}", START);
+                }
+            }
+            // The container is no button, has no such description, or says all it has to say.
+            for (String condition : new String[] {"{\"text\":\"Archive\",\"class\":\"Button\",\"within\":\"#page\",\"gone\":true}",
+                    "{\"text\":\"Archive\",\"desc\":\"Files\",\"within\":\"#page\",\"gone\":true}", "{\"class\":\"Button\",\"within\":\"#page\",\"gone\":true}",
+                    "{\"text\":\"Archive\",\"within\":\"#page\",\"exact\":true,\"gone\":true}", "{\"text\":\"Archive\",\"within\":\"#save\",\"gone\":true}"}) isGone(condition);
+            isNotThere("{\"text\":\"Archive\",\"within\":\"#save\"}");
+            // It is in the part that came.
+            a.clear().app("Editor", screen(view("TextView", 0, 400).text(("Archive " + words).substring(0, length)).id("page")));
+            assertEquals(1, find("{\"text\":\"Archive\",\"within\":\"#page\"}").getInt("count"));
+            isNotSeenToGo("{\"text\":\"Archive\",\"within\":\"#page\",\"gone\":true}", null);
+            // What somebody writes does not count.
+            a.clear().app("Editor", screen(view("EditText", 0, 400).text(words).edit().id("note")));
+            isGone("{\"text\":\"Archive\",\"within\":\"#note\",\"gone\":true}");
+        }
+    }
+
     /** A wait on a page with a long text ends as before when that text cannot be what it waits for. */
     @Test
     public void aLongTextThatCannotBeItKeepsNoWaitOpen() throws Exception {

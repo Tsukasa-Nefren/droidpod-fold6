@@ -869,7 +869,7 @@ a part that did not come although the search was repeated, an app or a web page 
 text of which Android gives only the start, or one for which a `text_regex` was too slow. `count: 0` then does not say that it is not there, and `exists()` throws `partly_read`.
 `phone_wait` adds the same `truncated` and `hint` to `matched: false` for the first two of these: with `gone` or `text_gone` what
 nobody could look at is not gone, and `waitGone()` throws `partly_read`. With these it does so for a very long text as well, when
-what should go can be in the rest of that. Such a wait lasts for all of its `timeout_ms`, also when it is gone: wait for something
+what should go can be in the rest of that, or of the text of the node that `within` names. Such a wait lasts for all of its `timeout_ms`, also when it is gone: wait for something
 that appears instead, or name the `res_id` or `class` of what should go.
 `phone_scroll` with `until_text` (with `found: false`) and `phone_read_list` add `app_slow: true` when they may have missed
 something, and the note of a tree says that parts are missing.
