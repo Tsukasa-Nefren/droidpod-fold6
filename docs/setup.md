@@ -202,7 +202,8 @@ Android allows. For a moving picture, turn on
    Successful phone input and **Wake phone** reset it. Watching the screen or
    closing the tab does not. When the time is up, DroidPod may wake an unlocked
    display, but opens no lock screen. It presses Home once and waits up to 10
-   seconds for the launcher. If the phone is locked, Home cannot be verified or
+   seconds for the launcher, and about 5 more for one that is slow to show all
+   it has. If the phone is locked, Home cannot be verified or
    the timer is 30 seconds late, agents stay blocked.
    Pause, revocation and restart cancel the timer.
    Reopen `/take` and reconnect explicitly. If a previous connection

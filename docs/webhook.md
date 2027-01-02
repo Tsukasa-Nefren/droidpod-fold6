@@ -38,7 +38,7 @@ X-DroidPod-Signature: sha256=3f6c…  (only when a signing secret is set)
 | `title`, `text` | The notification's title and (expanded) text; `text` is cut off after 4,000 characters |
 | `room` | Conversation or group title. Present only when the notification has one |
 | `timestamp` | When it was posted, in Unix seconds |
-| `replyable` | Whether it offers an inline reply |
+| `replyable` | Whether it offers an inline reply that DroidPod can send. From Android 12 on, a reply that would open the app does not count |
 | `reply_key` | Present when `replyable`. Pass it to `phone_reply_notification` to answer through MCP |
 
 A test event is `{"event":"test","service":"droidpod","timestamp":1800000000}`.

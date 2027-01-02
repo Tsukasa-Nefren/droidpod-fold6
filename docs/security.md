@@ -92,7 +92,7 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   saved or deleted, no approval can be requested, and no temporary full access applies; agents can only
   list and read saved scripts. Temporary full access lasts at most 60 minutes. A policy change that cannot
   be written to disk is undone. A script stops for good, whatever it catches, on owner stop, request cancellation,
-  an explicit timeout, Pause, Revoke, an `unknown` outcome or any protection refusal,
+  an explicit timeout, Pause, Revoke, Take Control, an `unknown` outcome or any protection refusal,
   including one nested in a step's answer (`screen.error`, `stopped_by`). Script code, arguments and error
   codes a script chose are never written to the log.
 - **The owner decides how much to automate.** A long batch can be legitimate, and even a short loop
@@ -146,8 +146,10 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   automatic return. After five minutes without input, even with the tab
   closed, DroidPod requires a valid owner session and an unlocked Home
   screen to return automatically. Going Home leaves recent tasks, widgets
-  and notifications intact. Notifications stay private until the server
-  confirms the return. An invitation or an MCP token cannot grant
+  and notifications intact. Notifications that arrived and text that was
+  copied while you had the phone stay private after the return. After an
+  automatic one, agents get no notification and nothing newly copied until
+  the server has confirmed it. An invitation or an MCP token cannot grant
   viewer access. **Sign out of this browser** on `/take` ends that browser's
   session, its view and its control, and never returns the phone to agents. It
   says so only once the phone has stored it. Revoke All also removes registered passkeys on the phone.
