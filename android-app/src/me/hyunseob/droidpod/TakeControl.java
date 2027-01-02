@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -28,7 +29,7 @@ import org.json.JSONObject;
 final class TakeControl {
     /** What only the owner's viewer asks for, through tsfunnel. */
     static final Set<String> ACTIONS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
-            "take_begin", "take_frame", "take_watch", "take_input", "take_end", "take_idle_end")));
+            "take_begin", "take_frame", "take_watch", "take_input", "take_wake", "take_end", "take_idle_end")));
     private static final String BLOCKED = "take_blocked";
     private static final String PRIVATE_SINCE = "take_private_since";
     /** When a return by itself ended that time. It counts once tsfunnel has confirmed the return. */
@@ -46,6 +47,10 @@ final class TakeControl {
     // A status request started before a handoff cannot close its private interval.
     private static volatile Object handoff = new Object();
     private static final int TAP_FRAME_MS = 1200;
+    /** What a lock screen can take to open: LockScreen.dismiss (2.6 s), a swipe that Android never confirms (4.3 s) and the wait after it. */
+    private static final long OPEN_LOCK_MS = 8000;
+    /** How long an input of the owner, or the wake, keeps the display on. */
+    private static final long HOLD_MS = 15_000;
     // The viewer sends the number of the picture it shows. A new number for each
     // of 30 pictures a second would push the one it still shows out of the list.
     private static final int VIDEO_FRAME_MS = 400;
@@ -184,10 +189,19 @@ final class TakeControl {
     // may use owner capture/input. Neither a request flag nor BLOCKED alone
     // grants this permission. Recheck after waits and before publishing pixels.
     static void requireViewer(PhoneAccessibilityService ax) throws BridgeException {
+        requireTurn(ax);
+        ax.guardInput(false);
+        requireNoConsent();
+    }
+
+    /** The same while the display is off or a lock screen is up, which only the wake may pass. */
+    static void requireTurn(PhoneAccessibilityService ax) throws BridgeException {
         if (!gate.isWriteLockedByCurrentThread() || viewer.isEmpty() || !blocked(ax)
                 || ax != PhoneAccessibilityService.instance) throw denied();
         check(ax, generation);
-        ax.guardInput(false);
+    }
+
+    private static void requireNoConsent() throws BridgeException {
         if (LegacyScreenCapture.consentPending()) {
             throw BridgeException.guarded("protected_ui", "Screen capture consent is pending.");
         }
@@ -278,7 +292,7 @@ final class TakeControl {
                 }
                 check(ctx, start);
                 if (SystemClock.uptimeMillis() >= deadline) throw busy();
-                if (begin) return transition(ctx, session, start, false);
+                if (begin) return begin(ctx, session, start, deadline, p.optBoolean("keep_dark"));
                 // The owner's return came and its answer got lost, so tsfunnel still keeps the agents out.
                 if (idleEnd && !blocked(ctx)) return new JSONObject().put("ok", true);
                 if (!blocked(ctx) || !viewer.equals(session) || generation != start) throw denied();
@@ -290,6 +304,19 @@ final class TakeControl {
                     if (!RpcDispatcher.beginOwnerInput()) throw busy();
                     try {
                         return returnFromHome(ax, start, deadline, p.optLong("valid_until_ms", 0));
+                    } finally {
+                        RpcDispatcher.endOwnerInput();
+                    }
+                }
+                if ("take_wake".equals(action)) {
+                    // It needs no picture: that there is none is what it is for.
+                    if (!RpcDispatcher.beginOwnerInput()) throw busy();
+                    try {
+                        ax.clearOwnerUpdate();
+                        frames.clear();
+                        screen = null;
+                        wakeForOwner(ax, start, deadline);
+                        return new JSONObject().put("ok", true);
                     } finally {
                         RpcDispatcher.endOwnerInput();
                     }
@@ -382,7 +409,7 @@ final class TakeControl {
                     // A frame never keeps the device awake. An input may
                     // itself have paused or revoked access, or locked the phone.
                     try {
-                        ax.screenHold.ownerSent(ticket, 15_000);
+                        ax.screenHold.ownerSent(ticket, HOLD_MS);
                     } catch (BridgeException | RuntimeException ignored) {
                         // The input was sent even if the next screen is unavailable.
                         ax.clearOwnerUpdate();
@@ -404,9 +431,14 @@ final class TakeControl {
                 gate.writeLock().unlock();
             }
         } catch (BridgeException e) {
-            return (BridgeException.UNKNOWN.equals(e.outcome)
+            BridgeException out = BridgeException.UNKNOWN.equals(e.outcome)
                     ? BridgeException.unknown(e.code, "Check the latest frame before continuing.")
-                    : BridgeException.guarded(e.code, "The phone refused the request.")).toJson(input);
+                    : BridgeException.guarded(e.code, "The phone refused the request.");
+            // The viewer offers to wake the phone only where that can help.
+            if ("screen_off".equals(e.code) || "device_locked".equals(e.code)) {
+                out.put("credential_required", LockScreen.needsCredential(ctx));
+            }
+            return out.toJson(input);
         } catch (Exception | Ask.AppSlow e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             return (input ? BridgeException.unknown("internal_error", "Input outcome unknown.")
@@ -586,18 +618,59 @@ final class TakeControl {
             check(ctx, start);
             generation = start;
             viewer = session;
-            // Never dismiss the lock screen here. Only wake an unlocked, eligible display.
-            if (ax != null && !ax.isScreenOn() && !ax.isLocked() && !LockScreen.needsCredential(ctx)) {
-                try {
-                    if (LegacyScreenCapture.consentPending()) throw denied();
-                    check(ctx, start);
-                    PhoneAccessibilityService.wakeScreen(ctx);
-                } catch (BridgeException ignored) {
-                    // The first frame reports the blocking condition. Return remains possible.
-                }
-            }
         }
         return new JSONObject().put("ok", true);
+    }
+
+    /**
+     * Hands the phone to the viewer and has it show something. The handoff stands whatever becomes of that: the first
+     * frame reports what is in the way, and the viewer can try again.
+     *
+     * @param keepDark nobody looks: tsfunnel only undoes a claim that failed
+     */
+    private static JSONObject begin(Context ctx, String session, long start, long deadline, boolean keepDark) throws Exception {
+        JSONObject out = transition(ctx, session, start, false);
+        PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
+        if (keepDark || ax == null || ax.isScreenOn() && !ax.isLocked() || LockScreen.needsCredential(ctx)) return out;
+        if (!RpcDispatcher.beginOwnerInput()) return out; // never wait for an update here
+        try {
+            wakeForOwner(ax, start, deadline);
+        } catch (BridgeException | RuntimeException | Ask.AppSlow refused) {
+            // See above.
+        } finally {
+            RpcDispatcher.endOwnerInput();
+        }
+        return out;
+    }
+
+    /**
+     * Turns the display on and has Android put away a lock screen that asks for nothing. Where only the owner can open the
+     * phone it does neither. Called with the gate and the owner's input held, so no agent and no other input runs meanwhile.
+     */
+    private static void wakeForOwner(PhoneAccessibilityService ax, long start, long deadline) throws BridgeException {
+        InputPauseGuard request = InputPauseGuard.request(ax);
+        BooleanSupplier off = () -> request.stale(ax) || start != interruption.get() || ax != PhoneAccessibilityService.instance;
+        requireWakeable(ax, off);
+        if (!PhoneAccessibilityService.wakeScreen(ax)) {
+            throw BridgeException.notSent("wake_failed", "The screen stayed off: this device does not let a background service wake it.");
+        }
+        // Each step takes its time. The owner can have paused meanwhile, and the lock screen can want a PIN by now.
+        requireWakeable(ax, off);
+        long ticket = ax.screenHold.generation();
+        if (ax.isLocked()) {
+            if (deadline - SystemClock.uptimeMillis() < OPEN_LOCK_MS) throw LockScreen.refusal(ax);
+            boolean open = ax.ownerOpenLockScreen(off);
+            requireWakeable(ax, off);
+            if (!open) throw LockScreen.refusal(ax);
+        }
+        ax.screenHold.ownerSent(ticket, HOLD_MS);
+    }
+
+    private static void requireWakeable(PhoneAccessibilityService ax, BooleanSupplier off) throws BridgeException {
+        requireTurn(ax);
+        if (off.getAsBoolean()) throw BridgeException.guarded("paused", "DroidPod was paused on the phone.");
+        requireNoConsent();
+        if (LockScreen.needsCredential(ax)) throw LockScreen.refusal(ax);
     }
 
     private static int coordinate(JSONObject p, String key) throws BridgeException {

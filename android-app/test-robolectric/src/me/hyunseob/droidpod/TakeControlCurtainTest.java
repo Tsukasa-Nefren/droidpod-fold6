@@ -277,6 +277,39 @@ public class TakeControlCurtainTest {
         refused("device_locked", frame());
     }
 
+    /** The wake only turns the display on. Whose black screen it is, and whether there is one, stays as it was. */
+    @Test public void wakingThePhoneNeitherStartsNorEndsABlackScreen() throws Exception {
+        for (boolean black : new boolean[] {false, true}) {
+            for (boolean button : new boolean[] {false, true}) {
+                String what = "black " + black + ", button " + button;
+                if (black) assertEquals("on", agent("black_screen", "action", "on").optString("state"));
+                if (button) {
+                    take();
+                    assertTrue(frame().has("base64"));
+                }
+                display(false);
+                FutureTask<JSONObject> task = new FutureTask<>(() -> rpc.dispatch(button ? "take_wake" : "take_begin",
+                        new JSONObject().put("session", "one"), SystemClock.uptimeMillis() + 10_000, "", 0));
+                new Thread(task).start();
+                for (int i = 0; i < 2000 && !task.isDone(); i++) {
+                    if (i == 5) display(true); // as Android does when it is woken
+                    idle();
+                    Thread.sleep(2);
+                }
+                JSONObject woken = task.get(1, TimeUnit.SECONDS);
+                assertTrue(what + woken, woken.optBoolean("ok"));
+                assertEquals(what, black, service.blackScreen != null);
+                JSONObject seen = frame();
+                assertTrue(what + seen, seen.has("base64"));
+                if (black) shows(RED, pixel(seen, 100, 100));
+                if (black) assertTrue(what, service.blackScreen.byAgent);
+                giveBack();
+                if (black) service.dismissBlackScreen(service.blackScreen);
+                idle();
+            }
+        }
+    }
+
     // ------------------------------------------------------------ video
 
     private TakeControlTest.Pictures video() {

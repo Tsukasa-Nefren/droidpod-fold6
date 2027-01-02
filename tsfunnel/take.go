@@ -238,6 +238,7 @@ func (t *takeControl) waitingForOwner(id string, now time.Time) bool {
 // from the browser. The only target in this release is the physical phone.
 type takeMessage struct {
 	idle         *takeIdle   // only set by the timer, never decoded from a request
+	undo         bool        // a claim that only makes up for one that failed: nobody looks
 	Binary       bool        `json:"binary,omitempty"`
 	Video        bool        `json:"video,omitempty"`
 	videoAfter   uint64      // The last delivery of the private stream, 0 for none.
@@ -378,7 +379,7 @@ func (a *App) undoneClaim(ctx context.Context, told string, idle *takeIdle) bool
 		defer cancel()
 		op, m := "release", takeMessage{}
 		if idle != nil {
-			op, m.Session = "claim", idle.session
+			op, m.Session, m.undo = "claim", idle.session, true
 		}
 		if _, failed := a.takeRPC(ctx, op, m); failed != "" {
 			return false
@@ -474,7 +475,7 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 		if code == "unauthorized" {
 			status = http.StatusUnauthorized
 		}
-		writeControlJSON(w, status, map[string]string{"error": code})
+		writeControlJSON(w, status, takeError(data, code))
 		return
 	}
 	writeControlJSON(w, 200, data)
@@ -546,7 +547,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	)
 	switch op {
 	case "status", "disconnect", "heartbeat":
-	case "input", "release":
+	case "input", "wake", "release":
 		if m.idle != nil {
 			t.command.Lock()
 		} else if !t.command.TryLock() {
@@ -624,7 +625,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				drain = t.drained
 			}
 			m.Session = randomB64(32)
-		case "disconnect", "frame", "input", "release", "heartbeat":
+		case "disconnect", "frame", "input", "wake", "release", "heartbeat":
 			if m.idle != nil {
 				if m.idle != t.idle {
 					code = "disconnected"
@@ -731,9 +732,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			code = "disconnected"
 			return nil
 		}
-		if op == "input" || op == "frame" && code != "" {
+		if op == "input" || op == "wake" || op == "frame" && code != "" {
 			t.lastFrame, t.lastDigest = "", ""
-			if op == "input" && t.stream != nil {
+			if op != "frame" && t.stream != nil {
 				select {
 				case t.stream.wake <- struct{}{}:
 				default:
@@ -741,6 +742,9 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			}
 		}
 		if code != "" {
+			if data != nil && data.credential != nil {
+				answer = takeLocked(*data.credential)
+			}
 			return nil
 		}
 		switch op {
@@ -753,7 +757,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		case "release":
 			code = a.finishTakeLocked()
 			answer = map[string]bool{"ok": code == ""}
-		case "input":
+		case "input", "wake":
 			a.armIdleLocked()
 			answer = map[string]bool{"ok": true}
 		case "frame":
@@ -797,7 +801,22 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 	return answer, code
 }
 
+// takeLocked comes with screen_off and device_locked: whether only the owner
+// can open the phone, with a PIN, so that waking it from here is no use.
+type takeLocked bool
+
+// takeError is what the viewer gets for code. data is what came with it.
+func takeError(data any, code string) map[string]any {
+	m := map[string]any{"error": code}
+	if locked, ok := data.(takeLocked); ok {
+		m["credential_required"] = bool(locked)
+	}
+	return m
+}
+
 type takeFrame struct {
+	credential *bool // never sent: see takeLocked
+
 	Route        string `json:"route,omitempty"`
 	Path         int    `json:"path,omitempty"`
 	PatchX       int    `json:"patch_x,omitempty"`
@@ -863,6 +882,11 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 	switch op {
 	case "claim":
 		action = "take_begin"
+		if m.undo {
+			args["keep_dark"] = true
+		}
+	case "wake":
+		action = "take_wake"
 	case "release":
 		action = "take_end"
 		if m.idle != nil {
@@ -911,10 +935,10 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 
 func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string]any, m takeMessage) (*takeFrame, string) {
 	var budgetMs int64 // the usual one
-	if until, ok := ctx.Deadline(); ok && (op == "claim" || m.idle != nil) {
-		// Android waits for an agent's call that still runs there, or for the
-		// launcher. It must not hand over the phone once nobody here waits for
-		// that any more.
+	if until, ok := ctx.Deadline(); ok && (op == "claim" || op == "wake" || m.idle != nil) {
+		// Android waits for an agent's call that still runs there, for the
+		// lock screen or for the launcher. It must not hand over the phone
+		// once nobody here waits for that any more.
 		budgetMs = max(1, (time.Until(until) - takeAnswerRoom).Milliseconds())
 	}
 	raw, err := a.callPhoneRPCBudget(ctx, action, args, rpcCaller{}, 0, budgetMs)
@@ -931,6 +955,7 @@ func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string
 		OK      bool   `json:"ok"`
 		Outcome string `json:"outcome"`
 		Code    string `json:"error_code"`
+		Locked  *bool  `json:"credential_required"`
 		takeFrame
 	}
 	if json.Unmarshal(raw, &result) != nil {
@@ -940,6 +965,9 @@ func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string
 		return nil, "unknown"
 	}
 	if result.Code != "" {
+		if result.Locked != nil {
+			return &takeFrame{credential: result.Locked}, result.Code
+		}
 		return nil, result.Code
 	}
 	switch op {

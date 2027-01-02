@@ -38,6 +38,7 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowAccessibilityService;
 import org.robolectric.shadows.ShadowKeyguardManager;
 import org.robolectric.shadows.ShadowPowerManager;
+import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 
 /** Which lock screens DroidPod opens, how it asks, and what it reports (LockScreen, LockScreenActivity). */
@@ -56,6 +57,7 @@ public class LockScreenTest {
     private Runnable whenAsked = () -> { };
     private Runnable whenSwiped = () -> { };
     private Runnable whenLocked = () -> { };
+    private boolean wakes = true;
 
     @Before
     public void setup() {
@@ -67,6 +69,7 @@ public class LockScreenTest {
         PhoneAccessibilityService.instance = a.service;
         rpc = new RpcDispatcher(a.service);
         app = TestApp.app();
+        ShadowPowerManager.clearWakeLocks();
         keyguard = shadowOf(app.getSystemService(KeyguardManager.class));
         shadowOf(app.getSystemService(PowerManager.class)).setIsInteractive(true);
         while (shadowOf(app).getNextStartedActivity() != null) { }
@@ -96,7 +99,8 @@ public class LockScreenTest {
     }
 
     private JSONObject call(String action, JSONObject params) {
-        return rpc.dispatch(action, params, SystemClock.uptimeMillis() + 10_000, "test", LEASE_MS);
+        boolean owner = TakeControl.ACTIONS.contains(action);
+        return rpc.dispatch(action, params, SystemClock.uptimeMillis() + 10_000, owner ? "" : "test", owner ? 0 : LEASE_MS);
     }
 
     private void pause() {
@@ -149,6 +153,10 @@ public class LockScreenTest {
                 whenSwiped.run();
                 d.callback().onCompleted(d.description());
             }
+            if (wakeAsked()) {
+                if (wakes) power().setIsInteractive(true);
+                else ShadowSystemClock.advanceBy(Duration.ofMillis(50));
+            }
             if (locksAsked() > locks) {
                 locks++;
                 whenLocked.run();
@@ -157,6 +165,15 @@ public class LockScreenTest {
             Thread.sleep(5);
         }
         return task.get(1, TimeUnit.SECONDS);
+    }
+
+    private ShadowPowerManager power() {
+        return shadowOf(app.getSystemService(PowerManager.class));
+    }
+
+    private static boolean wakeAsked() {
+        PowerManager.WakeLock lock = ShadowPowerManager.getLatestWakeLock();
+        return lock != null && "DroidPod:WakeLock".equals(shadowOf(lock).getTag());
     }
 
     private int locksAsked() {
@@ -639,5 +656,202 @@ public class LockScreenTest {
         ActivityInfo info = app.getPackageManager().getActivityInfo(
                 new android.content.ComponentName(app, LockScreenActivity.class), 0);
         assertFalse(info.exported);
+    }
+
+    // ---- The owner in Take Control
+
+    private static JSONObject viewer() throws Exception {
+        return new JSONObject().put("session", "one");
+    }
+
+    private void dark() {
+        power().setIsInteractive(false);
+        ShadowPowerManager.clearWakeLocks();
+    }
+
+    /** Control as it is once the display went off in the middle of it. */
+    private void inControlInTheDark() throws Exception {
+        assertTrue(call("take_begin", viewer().put("keep_dark", true)).getBoolean("ok"));
+        dark();
+    }
+
+    private static void assertRefused(JSONObject r, String code, Boolean credential) {
+        assertEquals(r.toString(), code, r.optString("error_code"));
+        assertEquals(r.toString(), credential, r.opt("credential_required"));
+    }
+
+    private void assertLeftAlone(String what) {
+        assertFalse(what + ": it was woken", wakeAsked());
+        assertNull(what + ": Android was asked to open it", shadowOf(app).peekNextStartedActivity());
+        assertEquals(what + ": it was swiped", 0, swipes());
+    }
+
+    private void assertOpen(String what) {
+        assertTrue(what + ": dark", a.service.isScreenOn());
+        assertFalse(what + ": locked", LockScreen.isShowing(app));
+    }
+
+    @Test
+    public void takingControlWakesThePhoneAndOpensALockScreenThatAsksForNothing() throws Exception {
+        BridgeState.update(e -> e.serviceRunning = true);
+        for (boolean extendUnlock : new boolean[] {false, true}) {
+            for (boolean button : new boolean[] {false, true}) {
+                String what = "Extend Unlock " + extendUnlock + ", button " + button;
+                openToAll(extendUnlock);
+                if (button) {
+                    inControlInTheDark();
+                    assertRefused(call("take_frame", viewer()), "screen_off", false);
+                } else {
+                    dark();
+                }
+                JSONObject r = callWith(Android.OPENS, button ? "take_wake" : "take_begin", viewer());
+                assertTrue(what + r, r.optBoolean("ok"));
+                assertOpen(what);
+                PowerManager.WakeLock hold = ShadowPowerManager.getLatestWakeLock();
+                assertTrue(what, hold.isHeld() && "DroidPod:Control".equals(shadowOf(hold).getTag()));
+                assertTrue(call("take_end", viewer()).getBoolean("ok"));
+            }
+        }
+        assertEquals("no swipe was needed", 0, swipes());
+    }
+
+    /** What keeps agents out of an app does not keep the owner out. */
+    @Test
+    public void theOwnersPhoneIsSwipedOpenWhateverIsUnderTheLockScreen() throws Exception {
+        bankInFront(true);
+        openToAll(false);
+        dark();
+        whenSwiped = () -> keyguard.setKeyguardLocked(false);
+        assertTrue(callWith(Android.REFUSES, "take_begin", viewer()).optBoolean("ok"));
+        assertOpen("swiped");
+        assertEquals(1, swipes());
+    }
+
+    @Test
+    public void aPhoneThatWantsAPinIsNeitherWokenNorOpenedForTheOwner() throws Exception {
+        for (boolean sim : new boolean[] {false, true}) {
+            for (boolean on : new boolean[] {false, true}) {
+                String what = "SIM " + sim + ", display on " + on;
+                if (sim) {
+                    openToAll(false);
+                    keyguard.setIsKeyguardSecure(true);
+                } else {
+                    lockedWithPin();
+                }
+                dark();
+                power().setIsInteractive(on);
+                String code = on ? "device_locked" : "screen_off";
+                assertTrue(what, call("take_begin", viewer()).getBoolean("ok"));
+                assertRefused(call("take_frame", viewer()), code, true);
+                JSONObject r = call("take_wake", viewer());
+                assertTrue(what + r, r.optBoolean("credential_required") && !r.optBoolean("ok"));
+                assertLeftAlone(what);
+                assertEquals(what, on, a.service.isScreenOn());
+                assertTrue(call("take_end", viewer()).getBoolean("ok"));
+                keyguard.setIsKeyguardSecure(false);
+            }
+        }
+    }
+
+    @Test
+    public void onlyTheViewerInControlCanWakeThePhone() throws Exception {
+        openToAll(false);
+        dark();
+        assertEquals("owner_control", call("take_wake", viewer()).optString("error_code"));
+        call("take_watch", new JSONObject());
+        assertLeftAlone("nobody is in control");
+
+        inControlInTheDark();
+        assertLeftAlone("a claim that only undoes another");
+        for (JSONObject p : new JSONObject[] {new JSONObject(), viewer().put("session", "two"), viewer().put("_caller_id", "agent")}) {
+            assertEquals(p.toString(), "owner_control", call("take_wake", p).optString("error_code"));
+        }
+        for (String action : new String[] {"take_frame", "take_watch", "take_input"}) call(action, viewer());
+        assertLeftAlone("no wake of the viewer");
+        pause();
+        for (String action : new String[] {"take_wake", "take_begin"}) {
+            assertEquals(action, "paused", call(action, viewer()).optString("error_code"));
+        }
+        assertLeftAlone("paused");
+    }
+
+    /** An activity that Android brings up late must not open the phone that the owner has just shut. */
+    @Test
+    public void whatStopsTheOwnersSessionStopsTheOpeningToo() throws Exception {
+        boolean[] revoke = {false};
+        whenAsked = () -> {
+            if (revoke[0]) TakeControl.freeze();
+            else pause();
+            ActivityController<LockScreenActivity> c = Robolectric.buildActivity(LockScreenActivity.class).setup();
+            assertTrue("it asked Android", c.get().isFinishing());
+            c.destroy();
+        };
+        for (int i = 0; i < 2; i++) {
+            revoke[0] = i == 1;
+            TestApp.prefs().edit().putBoolean(Prefs.KEY_PAUSED, false).commit();
+            openToAll(false);
+            inControlInTheDark();
+            JSONObject r = callWith(Android.NEVER_SHOWS_IT, "take_wake", viewer());
+            assertEquals(r.toString(), revoke[0] ? "owner_control" : "paused", r.optString("error_code"));
+            assertTrue("it was opened", LockScreen.isShowing(app));
+            assertEquals("it was swiped", 0, swipes());
+        }
+    }
+
+    @Test
+    public void aPinThatComesDueMeanwhileStopsTheOwnersWake() throws Exception {
+        openToAll(true);
+        inControlInTheDark();
+        whenAsked = () -> keyguard.setIsDeviceLocked(true);
+        assertRefused(callWith(Android.NEVER_SHOWS_IT, "take_wake", viewer()), "device_locked", true);
+        assertEquals("it was swiped", 0, swipes());
+    }
+
+    /** A swipe on a call answers or declines it. */
+    @Test
+    public void theOwnersWakeNeverSwipesACall() throws Exception {
+        openToAll(false);
+        a.app("Incoming call", Node.of("com.android.dialer", "View", 0, 0, 320, 470));
+        inControlInTheDark();
+        assertRefused(callWith(Android.REFUSES, "take_wake", viewer()), "device_locked", false);
+        assertEquals("it was swiped", 0, swipes());
+    }
+
+    @Test
+    public void theOwnerLearnsThatTheScreenStaysOff() throws Exception {
+        wakes = false;
+        openToAll(false);
+        dark();
+        assertTrue("control must not depend on it", callWith(Android.OPENS, "take_begin", viewer()).optBoolean("ok"));
+        ShadowPowerManager.clearWakeLocks();
+        assertEquals("wake_failed", callWith(Android.OPENS, "take_wake", viewer()).optString("error_code"));
+        assertNull("nothing can show it", shadowOf(app).peekNextStartedActivity());
+    }
+
+    /** tsfunnel gives up on a late answer, and must not find the phone opened after that. */
+    @Test
+    public void nothingIsOpenedWithoutTheTimeForIt() throws Exception {
+        openToAll(false);
+        assertTrue(call("take_begin", viewer().put("keep_dark", true)).getBoolean("ok"));
+        for (String action : new String[] {"take_wake", "take_begin"}) {
+            JSONObject r = rpc.dispatch(action, viewer(), SystemClock.uptimeMillis() + 7000, "", 0);
+            if (action.equals("take_wake")) assertRefused(r, "device_locked", false);
+            else assertTrue(r.toString(), r.getBoolean("ok"));
+            assertLeftAlone(action);
+        }
+    }
+
+    /** Android's own question is on the screen. The owner answers it at the phone. */
+    @Test
+    public void theOwnersWakeWaitsForACaptureConsent() throws Exception {
+        openToAll(false);
+        inControlInTheDark();
+        long consent = LegacyScreenCapture.beginConsent();
+        try {
+            assertEquals("protected_ui", call("take_wake", viewer()).optString("error_code"));
+            assertLeftAlone("consent pending");
+        } finally {
+            LegacyScreenCapture.cancelConsent(consent);
+        }
     }
 }

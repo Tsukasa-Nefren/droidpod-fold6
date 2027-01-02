@@ -221,7 +221,9 @@ func (a *App) serveTakeStream(w http.ResponseWriter, r *http.Request, owner stri
 				wait = 200 * time.Millisecond
 			default:
 				wait = time.Second
-				data = map[string]any{"error": code, "path": path}
+				record := takeError(data, code)
+				record["path"] = path
+				data = record
 			}
 		default:
 			return

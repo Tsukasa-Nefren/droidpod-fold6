@@ -122,7 +122,9 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   an address bar that is scrolled away or belongs to another browser gives no sign. So never sign in to the
   owner pages in a browser on the DroidPod phone.
 - **[Take Control](setup.md#take-control).** A signed-in owner can explicitly
-  take over an unlocked phone from a separate browser. A remembered owner
+  take over the phone from a separate browser. That turns the display on and opens
+  a lock screen only where Android asks for no PIN, pattern or password; a phone
+  that does stays dark and locked. A remembered owner
   session grants this ability too. Signing in directly on `/take` with a pairing
   code or passkey starts a 30-day owner session for both Take Control and script
   approvals. Using it does not extend the expiry. Anyone can ask for a passkey
