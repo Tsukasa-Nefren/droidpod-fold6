@@ -819,8 +819,8 @@ final class ScreenTree {
         return sure ? UNTOLD : MAYBE_UNTOLD;
     }
 
-    /** Whether the web pages of this window say nothing but what is in their fields, in view or not. */
-    private static boolean isWordless(AccessibilityNodeInfo root, long deadline) {
+    /** Whether the web pages at or below root say nothing but what is in their fields, in view or not. */
+    static boolean isWordless(AccessibilityNodeInfo root, long deadline) {
         ArrayDeque<AccessibilityNodeInfo> left = new ArrayDeque<>();
         left.push(root);
         for (int seen = 0; seen < WORDLESS && !left.isEmpty(); seen++) {

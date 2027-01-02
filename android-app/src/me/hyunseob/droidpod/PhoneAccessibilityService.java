@@ -6261,6 +6261,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean row;
         /** It came by a web page, and by a large part of one with nothing in it: see {@link #untold}. */
         boolean page, hollow;
+        /** The largest web page it came by that has Chromium's mark, and whether it came by anything else that has one. */
+        AccessibilityNodeInfo doc;
+        boolean tells;
+        private long docArea;
         private Rect window;
 
         Look(long limit) {
@@ -6281,7 +6285,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (window == null && scope != null) scope.getBoundsInScreen(window = new Rect());
             Rect b = new Rect();
             Walked end = walked(scope, n -> {
-                page = page || isBrowserView(n);
+                boolean view = isBrowserView(n);
+                page |= view;
+                if (view && WebScroll.isPage(n)) {
+                    n.getBoundsInScreen(b);
+                    long area = (long) b.width() * b.height();
+                    if (doc == null || area > docArea) {
+                        doc = n;
+                        docArea = area;
+                    }
+                } else if (!tells) tells = TouchPoint.ofChrome(n);
                 if (!hollow && ScreenTree.isEmptyBox(n)) {
                     n.getBoundsInScreen(b);
                     hollow = ScreenTree.isLargePart(b, window);
@@ -7507,31 +7520,66 @@ public class PhoneAccessibilityService extends AccessibilityService {
             + " So it may be there all the same. Take a phone_screenshot; if that shows text, reload the page and read it again."
             + " A reload can lose what was typed on the page.";
 
-    /** {@link ScreenTree#untold}, which costs a tree: only for a window in which look came by such a part. */
-    private int untold(Look look, AccessibilityNodeInfo root) {
-        return look == null || !look.hollow || root == null ? ScreenTree.TOLD
+    /**
+     * {@link ScreenTree#untold}, which costs a tree: only for a window in which look came by such a part. A page without any part costs none.
+     *
+     * @param going what a wait has seen of the thing that is to go, or null
+     */
+    private int untold(Look look, AccessibilityNodeInfo root, Going going) {
+        if (look == null || root == null) return ScreenTree.TOLD;
+        if (look.doc != null && !look.tells) return untoldPage(look.doc, root, going);
+        return !look.hollow ? ScreenTree.TOLD
                 : ScreenTree.untold(root, now() + CAPTURE_BUDGET_MS, pkg -> OwnPages.isBrowser(getPackageManager(), pkg));
+    }
+
+    /**
+     * The same for a page of which the browser tells nothing but the page itself, as Samsung Internet does at times with one that it
+     * draws in full. It has nothing else for a page that is empty either, or that gets its content yet. But an empty tab is no longer than
+     * the view and has no title, and a page that loads is another one than before, unless the wait saw one with the same title. A page with
+     * another title than that is not the one that the thing was on.
+     */
+    private int untoldPage(AccessibilityNodeInfo page, AccessibilityNodeInfo root, Going going) {
+        if (!takesUpWindow(page, root)) return ScreenTree.TOLD;
+        String title = str(page.getText());
+        boolean tab = title.isEmpty() && !page.isScrollable() || title.equals(EMPTY_TAB), known = going != null && going.seen;
+        boolean sure = !tab && (known ? going.isOn(title, root) : ScreenTree.loading(root)[0] == 0)
+                && ScreenTree.isWordless(page, now() + CAPTURE_BUDGET_MS) && OwnPages.isBrowser(getPackageManager(), str(root.getPackageName()));
+        return sure ? ScreenTree.UNTOLD : ScreenTree.MAYBE_UNTOLD;
+    }
+
+    private static final String EMPTY_TAB = "about:blank";
+
+    /** Whether page takes up most of what the keyboard leaves of its window; an advertisement does not. */
+    private boolean takesUpWindow(AccessibilityNodeInfo page, AccessibilityNodeInfo root) {
+        Rect b = new Rect();
+        page.getBoundsInScreen(b);
+        long area = (long) b.width() * b.height();
+        if (area >= halfArea(root)) return true;
+        Rect keys = imeBounds(windowsSafe()), own = keys == null ? null : windowBounds(root.getWindowId());
+        if (own == null) return false;
+        long all = (long) own.width() * own.height();
+        return own.intersect(keys) && area * 2 >= all - (long) own.width() * own.height();
     }
 
     /** The same for an answer that is there already: an app that is slow by now changes nothing in it. */
     private int untoldAfter(Look look, AccessibilityNodeInfo root) {
         try {
-            return untold(look, root);
+            return untold(look, root, null);
         } catch (Ask.AppSlow e) {
             return ScreenTree.TOLD;
         }
     }
 
     /** {@link #LEFT_OUT_HINT} when a browser is sure to have left text out of its page, which is not gone then; else null. */
-    private String leftOut(Look look, AccessibilityNodeInfo root) {
-        return untold(look, root) == ScreenTree.UNTOLD ? LEFT_OUT_HINT : null;
+    private String leftOut(Look look, AccessibilityNodeInfo root, Going going) {
+        return untold(look, root, going) == ScreenTree.UNTOLD ? LEFT_OUT_HINT : null;
     }
 
     /** Why what is called gone may be there all the same: the page tells nothing, or there may be more on it than it tells. Or null. */
     private String whyUnread(Look look, AccessibilityNodeInfo root) {
         try {
             return look == null || !look.page || root == null ? null : showsEmptyPage(root) ? STILL_BLANK_HINT
-                    : untold(look, root) == ScreenTree.TOLD ? null : LEFT_OUT_HINT;
+                    : untold(look, root, null) == ScreenTree.TOLD ? null : LEFT_OUT_HINT;
         } catch (Ask.AppSlow e) {
             return null;
         }
@@ -15626,6 +15674,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         private AccessibilityNodeInfo last;
         private boolean inPage;
         private int window;
+        /** The title of the web page that was there with it, or null. */
+        private String page;
 
         /**
          * After each look.
@@ -15633,9 +15683,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
          * @param there it, or null when it was not found
          * @param clean whether that says that it is away: all of the screen was looked through
          * @param looked whether anybody looked for it
+         * @param look what that look came by, or null
          */
-        void saw(AccessibilityNodeInfo there, boolean clean, boolean looked) {
+        void saw(AccessibilityNodeInfo there, boolean clean, boolean looked, Look look) {
             if (there != null) {
+                page = look == null || look.doc == null ? null : str(look.doc.getText());
                 seen = true;
                 cameBack |= since != 0;
                 if (!there.equals(last)) inPage = isInPage(there);
@@ -15644,6 +15696,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             if (there != null || !looked) since = 0;
             else if (since == 0 && clean) since = now();
+        }
+
+        /** Whether the page with this title in root's window is the one it was on, as far as anybody can tell. */
+        boolean isOn(String title, AccessibilityNodeInfo root) {
+            return title.equals(page) && window == root.getWindowId();
         }
 
         /** Whether it may come back to the screen that root is of. Nothing does when its window has closed or another one is in front. */
@@ -15750,7 +15807,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // Why what is to go can be in the rest of a long text, or null. Another look at the same text gets no more of it.
         String rest = null;
         // What is to go was seen in a part of the app that is no web page, as the browser's own bar: then the page says nothing of it.
-        boolean inApp = false;
+        // Nor does it of what has an app's own id: a page gives its parts none with the name of an app.
+        boolean inApp = gone && sel != null && sel.resId != null && sel.resId.contains(":id/");
         // What the last look came by.
         Look last = null;
         AccessibilityNodeInfo seen = null;
@@ -15823,7 +15881,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 // Near its end a wait looks only as long as it has left, which says nothing about the app.
                 slow = !present && look.cut && now() - from >= STALL_MS;
                 if (!present) part = unreadPart(look.many, look.gone);
-                if (gone && !present && !look.cut && part == null && !inApp) part = leftOut(last, root);
+                if (gone && !present && !look.cut && part == null && !inApp) part = leftOut(last, root, going);
                 // One that ended for that has not seen what the look before it did not see either.
                 boolean early = !present && look.cut && !slow;
                 if (early && part == null) part = before;
@@ -15838,14 +15896,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 present = s.match != null;
                 slow = !present && s.cut;
                 if (!present) part = s.part;
-                if (gone && !present && !slow && part == null && !inApp) part = leftOut(last, root);
+                if (gone && !present && !slow && part == null && !inApp) part = leftOut(last, root, going);
                 if (gone) rest = restOfText(s.goesOn, false);
                 if (gone && (slow || part != null || rest != null)) ok = false;
             }
             if (gone) {
                 if (present) inApp = !isWebContentNode(s.match);
                 if (present) ok = false;
-                going.saw(s == null ? null : s.match, ok, s != null);
+                going.saw(s == null ? null : s.match, ok, s != null, last);
                 s = null;
             } else if ((sel != null || text != null) && !present) {
                 absent = ok;
@@ -15856,12 +15914,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 last = there.look;
                 slow = there.match == null && there.cut;
                 if (there.match != null) inApp = !isWebContentNode(there.match);
-                else part = there.part != null || slow || inApp ? there.part : leftOut(last, root);
+                else part = there.part != null || slow || inApp ? there.part : leftOut(last, root, going);
                 rest = restOfText(there.goesOn, false);
                 if (there.match != null || slow || part != null || rest != null) ok = false;
-                going.saw(there.match, ok, true);
+                going.saw(there.match, ok, true, last);
             } else if (textGone != null) {
-                going.saw(null, false, false);
+                going.saw(null, false, false, null);
             }
             // An event makes a look fall into the middle of a change: a list is being filled anew, or the app in front has no
             // content yet and Android names the one beside it. What an early look sees there is there. That something is gone,
