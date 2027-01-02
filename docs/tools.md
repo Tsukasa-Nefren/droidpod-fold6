@@ -88,8 +88,10 @@ because another agent on your login waits.
 
 During direct control, all clients receive only a minimal `owner_control: true`
 status. Other tool calls return `owner_control`, including scripts and notification
-reads. Files and notification webhooks stop too. If a call was interrupted, its
-outcome can be unknown. Never replay it automatically. After the owner returns
+reads. Files and notification webhooks stop too. An answer that the owner overtakes
+comes without what it read, and its `outcome` is what became of the call: `sent`
+when its inputs had been sent by then, `unknown` when it was interrupted and they
+may have been. Never replay either automatically. After the owner returns
 control, read a fresh screen before proceeding. Return restores existing grants
 and gives the requesting client its normal short screen lease. Control can
 return automatically after five minutes without input. Verify that the

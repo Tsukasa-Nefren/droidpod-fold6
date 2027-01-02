@@ -191,9 +191,35 @@ func stoppedAtTheDoor(answer map[string]any) bool {
 	return got == ownerStatus || got == text(ownerBusy(nil, true)) || got == text(ownerBusy(nil, false))
 }
 
-// The previous action might have reached Android. Never suggest resending it.
-func takeInterrupted(id any) map[string]any {
-	return errorResult(id, true, &phoneError{outcomeUnknown, "owner_control", "Interrupted by the owner. Wait for explicit return and inspect the phone before continuing."})
+// takeInterrupted stands in for the answer to a call that was let in before the
+// owner took control. What the call read stays here. What became of it is told
+// as "Recent activity" on the phone has it, which reads the same answer
+// (callOutcome): an input that was sent is never called unknown or not sent,
+// and nothing is called sent that may not have been.
+func takeInterrupted(answer map[string]any) map[string]any {
+	was := map[string]any{}
+	answerFields(answer, &was)
+	outcome, mutating := was["outcome"].(string)
+	const since = "The owner has taken control since. Wait for explicit return, then observe the phone again. "
+	msg := "Interrupted by the owner. Wait for explicit return, then observe the phone again."
+	switch result, _, _ := callOutcome(answer); result {
+	case outcomeUnknown: // never suggest to send it again
+		msg = "Interrupted by the owner. Wait for explicit return and inspect the phone before continuing."
+	case outcomeNotSent:
+		return ownerBusy(answer["id"], true)
+	case outcomeSent:
+		msg = since + "This call was done by then and its inputs were sent: do not repeat them. Only the rest of its answer is held back."
+	case activitySentFailed:
+		msg = since + "This call sent inputs before that: do not repeat them. Not all of it was done."
+	case activityOK:
+		msg = since + "This call was done by then. Only its answer is held back."
+	}
+	m := errorFields(mutating, &phoneError{outcome, "owner_control", msg})
+	keepCounts(m, was)
+	if ok, has := was["ok"].(bool); has {
+		m["ok"] = ok
+	}
+	return textResult(answer["id"], marshalResult(m), true)
 }
 
 // A request is only an invitation. Without an authenticated confirmation it
