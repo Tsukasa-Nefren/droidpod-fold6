@@ -107,6 +107,9 @@ DroidPod gives whoever holds a token the ability to operate your phone. Treat it
   function's options) is converted within fixed limits (depth 16, 4,096 entries, 64 KiB per string,
   256 KiB in all) without running any script code: getters and proxies are skipped. One regular-expression
   search is cut off after 1 second.
+  The engine works out calculations between constants before a script runs, when no time limit or stop can
+  end it. A script with more of that than takes a moment is refused first, with `script_syntax_error`, and
+  nothing runs. This does not cover code that a script evaluates itself.
 - **Owner approval page.** `/approve/<id>` (one pending script request) is served on the same listener.
   Signing in takes the pairing code, under the same lockout as pairing; a browser that approves a client
   with the code is signed in only if the owner ticks *Remember this browser* (off by default; never tick
