@@ -865,14 +865,28 @@ When an app does not answer in time, only a part of its screen can be read. The 
 an input answers `not_sent` / `app_slow` rather than `no_match` or a guess at the only match, `phone_wait` adds
 `app_slow: true` to `matched: false`, and `find()` fails with `app_slow` or, with matches, adds `truncated` and `app_slow`.
 Other reasons why `find()` cannot see all of a screen only add `truncated`, and a `hint` when nothing matched: more than 2,000 nodes,
-a part that did not come although the search was repeated, an app or a web page that has nothing to read so far, a very long
+a part that did not come although the search was repeated, an app or a web page that has nothing to read so far, a web page that the browser left text out of, a very long
 text of which Android gives only the start, or one for which a `text_regex` was too slow. `count: 0` then does not say that it is not there, and `exists()` throws `partly_read`.
-`phone_wait` adds the same `truncated` and `hint` to `matched: false` for the first two of these: with `gone` or `text_gone` what
+`phone_wait` adds the same `truncated` and `hint` to `matched: false` for the first two of these and for text that was left out: with `gone` or `text_gone` what
 nobody could look at is not gone, and `waitGone()` throws `partly_read`. With these it does so for a very long text as well, when
 what should go can be in the rest of that. Such a wait lasts for all of its `timeout_ms`, also when it is gone: wait for something
 that appears instead, or name the `res_id` or `class` of what should go.
 `phone_scroll` with `until_text` (with `found: false`) and `phone_read_list` add `app_slow: true` when they may have missed
 something, and the note of a tree says that parts are missing.
+
+Chrome and Samsung Internet at times show a web page and leave its text out of what they tell: the tree has large parts with nothing in
+them, and input fields. Neither a longer wait nor scrolling brings the text back, and a reload mostly does, but it can lose what was typed.
+DroidPod never reloads by itself: a `hint` asks for a look at the picture first. What these tools answer depends on whether something else
+can look like that:
+
+- In a browser, an empty list half as high again as the window, or a page without a word, in view or not, that has both an empty list and
+  another empty part: text was left out. `phone_wait` with `gone` or `text_gone` stays at `matched: false` until the page tells more or the time is up, and adds
+  `truncated` and the `hint`. So do a wait for a text and `find()` with `count: 0`; `exists()` and `waitGone()` throw `partly_read`.
+- Any other large empty part: a list without results, a canvas, a map or a game without a text for old browsers, a picture that is marked as
+  a decoration, a page that is still loading and a page in an app that is no browser have the same one. The answer is the one without it
+  (`matched: true`, `count: 0`), with the `hint`.
+
+`no_match` of a click has the `hint` in both cases.
 
 An app that gives no answer at all for five seconds ends the call with `app_slow`, also one beside the app that is meant: it could
 be a protected one, so nothing is sent and no picture is taken. What went out before stays `sent` and a wait

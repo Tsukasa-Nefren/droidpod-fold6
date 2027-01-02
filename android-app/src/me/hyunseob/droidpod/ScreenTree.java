@@ -738,6 +738,17 @@ final class ScreenTree {
         return b.intersect(view) && b.width() * 2 >= view.width() && b.height() * 8 >= view.height();
     }
 
+    /** What Chromium calls a part of a page that holds others: a list of its own accord, and most of the rest. */
+    private static boolean isBox(String cls) {
+        return cls.equals("View") || cls.equals("ListView");
+    }
+
+    /** Whether n is a part of a web page that holds nothing and says nothing. Most often it is too small to matter. */
+    static boolean isEmptyBox(AccessibilityNodeInfo n) {
+        return n.getChildCount() == 0 && isBox(shortClass(n.getClassName())) && str(n.getText()).isEmpty()
+                && str(n.getContentDescription()).isEmpty() && TouchPoint.ofChrome(n);
+    }
+
     /**
      * Keeps the large parts of a web page that have nothing in them, unless something else says what is there. A browser at
      * times leaves the text of such a part out of what it tells, and the lines around it look complete.
@@ -745,7 +756,7 @@ final class ScreenTree {
     private static void markUnread(N top, List<N> flat) {
         int left = 3;
         for (N n : flat) {
-            if (left == 0 || !n.cls.equals("View") || !n.kids.isEmpty() || n.labeled() || n.offscreen || n.hidden || n.node == null
+            if (left == 0 || !isBox(n.cls) || !n.kids.isEmpty() || n.labeled() || n.offscreen || n.hidden || n.node == null
                     || !TouchPoint.ofChrome(n.node) || n.node.getChildCount() > 0 || !isLargePart(new Rect(n.b), top.b)) continue;
             List<Rect> on = new ArrayList<>();
             for (N o : flat) {
@@ -762,6 +773,70 @@ final class ScreenTree {
             n.keep = n.unread = true;
             left--;
         }
+    }
+
+    /** What {@link #untold} finds: all there is, as far as anybody can tell; a part that is empty, a picture or left out; a part that is left out. */
+    static final int TOLD = 0, MAYBE_UNTOLD = 1, UNTOLD = 2;
+
+    /** Empty parts of a page that are no text left out, by Chromium's names: what shows a picture or a page of its own, and bars with a logo. */
+    private static final Set<String> NO_TEXTS = new HashSet<>(Arrays.asList("figure", "image", "canvas", "video", "audio", "iframe",
+            "iframePresentational", "embeddedObject", "pluginObject", "application", "graphicsDocument", "link", "button", "banner",
+            "navigation", "contentInfo", "splitter"));
+    /** A page that says nothing in so many nodes says nothing. Ordinary ones begin with a menu or a heading. */
+    private static final int WORDLESS = 300;
+
+    /**
+     * Whether a browser left a large part of its page out of what it tells. Chromium's tree has the same empty part for a canvas without
+     * a text for old browsers, for a picture that says it is a decoration, however long, and for a section that the page still fills. An
+     * empty list is a list without anything in it, but that one is not higher than the window. So only what none of these explains is sure:
+     * an empty list half as high again as that, or a page without a word that has both an empty list and another empty part, as it was seen in
+     * Samsung Internet and Chrome. A page that is loading gets its text yet, and an app lays clear pages over its own views.
+     *
+     * @param browser whether the app with this package name is a browser
+     */
+    static int untold(AccessibilityNodeInfo root, long deadline, Predicate<String> browser) {
+        boolean[] truncated = new boolean[2];
+        N top = buildTree(root, deadline, truncated, new int[1]);
+        if (truncated[0]) return MAYBE_UNTOLD;
+        if (!holdsMore(top, false)) return TOLD;
+        List<N> flat = new ArrayList<>();
+        flatten(top, flat);
+        markUnread(top, flat);
+        boolean some = false, high = false, list = false, other = false;
+        for (N n : flat) {
+            if (!n.inPage || n.offscreen || !isEmptyBox(n.node) || NO_TEXTS.contains(TouchPoint.role(n.node))) continue;
+            boolean isList = n.cls.equals("ListView");
+            some |= n.unread;
+            high |= n.unread && isList && (Visibility.bottom(n.node, n.b) - Visibility.top(n.node, n.b)) * 2L > top.b.height() * 3L;
+            // At least some lines.
+            if (n.b.width() * 2 < top.b.width() || n.b.height() * 16 < top.b.height()) continue;
+            list |= isList;
+            other |= !isList;
+        }
+        if (!some) return TOLD;
+        boolean sure = (high || list && other && isWordless(root, deadline)) && browser.test(String.valueOf(root.getPackageName()))
+                && loading(root)[0] == 0;
+        return sure ? UNTOLD : MAYBE_UNTOLD;
+    }
+
+    /** Whether the web pages of this window say nothing but what is in their fields, in view or not. */
+    private static boolean isWordless(AccessibilityNodeInfo root, long deadline) {
+        ArrayDeque<AccessibilityNodeInfo> left = new ArrayDeque<>();
+        left.push(root);
+        for (int seen = 0; seen < WORDLESS && !left.isEmpty(); seen++) {
+            if (SystemClock.uptimeMillis() > deadline) return false;
+            AccessibilityNodeInfo n = left.pop();
+            if (TouchPoint.ofChrome(n) && !WebScroll.isPage(n)) {
+                if (n.isEditable()) continue;
+                if (!String.join("", PhoneAccessibilityService.shownText(n)).isEmpty()) return false;
+            }
+            for (int i = n.getChildCount() - 1; i >= 0; i--) {
+                AccessibilityNodeInfo k = Ask.child(n, i);
+                if (k == null || PhoneAccessibilityService.isProtectedNode(k)) return false;
+                left.push(k);
+            }
+        }
+        return true;
     }
 
     /**

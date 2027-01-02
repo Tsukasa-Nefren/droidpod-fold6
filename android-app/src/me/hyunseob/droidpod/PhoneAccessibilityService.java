@@ -6259,6 +6259,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean noFields, onlyWhole;
         /** There is a row that has what the selector asks for besides words, see {@link #canBeRow}. */
         boolean row;
+        /** It came by a web page, and by a large part of one with nothing in it: see {@link #untold}. */
+        boolean page, hollow;
+        private Rect window;
 
         Look(long limit) {
             this.limit = limit;
@@ -6274,7 +6277,17 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
 
         void walk(AccessibilityNodeInfo scope, Visitor v) {
-            Walked end = walked(scope, v, limit, null);
+            // The first walk of every search goes through the whole window.
+            if (window == null && scope != null) scope.getBoundsInScreen(window = new Rect());
+            Rect b = new Rect();
+            Walked end = walked(scope, n -> {
+                page = page || isBrowserView(n);
+                if (!hollow && ScreenTree.isEmptyBox(n)) {
+                    n.getBoundsInScreen(b);
+                    hollow = ScreenTree.isLargePart(b, window);
+                }
+                return v.visit(n);
+            }, limit, null);
             cut |= end == Walked.LATE;
             many |= end == Walked.MANY;
             gone |= end == Walked.GONE;
@@ -7191,6 +7204,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 Generation last = latestOf(root.getWindowId());
                 if (hint == null && showsEmptyPage(root)) hint = blankPageHint(last);
                 if (hint == null && drawsUntoldPage(root)) hint = LATE_PAGE_HINT;
+                if (hint == null && untoldAfter(look, root) != ScreenTree.TOLD) hint = LEFT_OUT_HINT;
                 if (hint == null) hint = where.hint;
                 // An input since then, sent without asking for a tree, may have changed all of it.
                 if (hint == null && last != null && last.unchanged && last.allInputs == InputPauseGuard.inputs(-1, "")) hint = UNCHANGED_BEFORE_HINT;
@@ -7393,8 +7407,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // Of one match (exists) only whether it is there is asked.
             NotSeen where = max > 1 ? notSeen(root, sel, false, true, PAST_EDGE_FIND_MS) : NotSeen.NOTHING;
             String part = unreadPart(look, root, gaveUp);
+            int untold = part == null ? untoldAfter(look, root) : ScreenTree.TOLD;
+            if (untold == ScreenTree.UNTOLD) part = LEFT_OUT_HINT;
             if (part != null) out.put("truncated", true);
-            out.put("hint", where.after(part));
+            // An empty list and a picture have such a part as well: then the answer stays, and only the hint says it.
+            out.put("hint", where.after(untold == ScreenTree.TOLD ? part : LEFT_OUT_HINT));
         }
         long half = halfArea(root);
         JSONArray matches = new JSONArray();
@@ -7468,6 +7485,41 @@ public class PhoneAccessibilityService extends AccessibilityService {
             return showsEmptyPage(root) ? STILL_BLANK_HINT : null;
         } catch (Ask.AppSlow e) {
             return null; // the search was over by then
+        }
+    }
+
+    // What was typed can be a whole letter, so the reload is for the one who knows what is on the page.
+    private static final String LEFT_OUT_HINT = "A large part of the web page has nothing to read in it: empty, a picture, or text that the browser left out."
+            + " So it may be there all the same. Take a phone_screenshot; if that shows text, reload the page and read it again."
+            + " A reload can lose what was typed on the page.";
+
+    /** {@link ScreenTree#untold}, which costs a tree: only for a window in which look came by such a part. */
+    private int untold(Look look, AccessibilityNodeInfo root) {
+        return look == null || !look.hollow || root == null ? ScreenTree.TOLD
+                : ScreenTree.untold(root, now() + CAPTURE_BUDGET_MS, pkg -> OwnPages.isBrowser(getPackageManager(), pkg));
+    }
+
+    /** The same for an answer that is there already: an app that is slow by now changes nothing in it. */
+    private int untoldAfter(Look look, AccessibilityNodeInfo root) {
+        try {
+            return untold(look, root);
+        } catch (Ask.AppSlow e) {
+            return ScreenTree.TOLD;
+        }
+    }
+
+    /** {@link #LEFT_OUT_HINT} when a browser is sure to have left text out of its page, which is not gone then; else null. */
+    private String leftOut(Look look, AccessibilityNodeInfo root) {
+        return untold(look, root) == ScreenTree.UNTOLD ? LEFT_OUT_HINT : null;
+    }
+
+    /** Why what is called gone may be there all the same: the page tells nothing, or there may be more on it than it tells. Or null. */
+    private String whyUnread(Look look, AccessibilityNodeInfo root) {
+        try {
+            return look == null || !look.page || root == null ? null : showsEmptyPage(root) ? STILL_BLANK_HINT
+                    : untold(look, root) == ScreenTree.TOLD ? null : LEFT_OUT_HINT;
+        } catch (Ask.AppSlow e) {
+            return null;
         }
     }
 
@@ -11767,6 +11819,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
         String part;
         /** It was not found, and can be in the rest of a text of which Android gave only the start. */
         boolean goesOn;
+        Look look;
     }
 
     private static Scan scan(AccessibilityNodeInfo root, String needle, boolean exact) {
@@ -11823,6 +11876,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             return true;
         });
+        s.look = look;
         s.cut = look.cut;
         s.part = unreadPart(look.many, look.gone);
         s.goesOn &= s.match == null;
@@ -15617,6 +15671,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean renewed = false;
         // Why what is to go can be in the rest of a long text, or null. Another look at the same text gets no more of it.
         String rest = null;
+        // What is to go was seen in a part of the app that is no web page, as the browser's own bar: then the page says nothing of it.
+        boolean inApp = false;
+        // What the last look came by.
+        Look last = null;
         AccessibilityNodeInfo seen = null;
         // Whether this look was due, and not brought forward by an event. Only such a one ends a wait in vain.
         boolean isDue = true;
@@ -15678,10 +15736,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     look.onlyWhole = exact;
                 }
                 s = selectorScan(root, sel, exact, fieldsCount, look);
+                last = look;
                 present = s.match != null;
                 // Near its end a wait looks only as long as it has left, which says nothing about the app.
                 slow = !present && look.cut && now() - from >= STALL_MS;
                 if (!present) part = unreadPart(look.many, look.gone);
+                if (gone && !present && !look.cut && part == null && !inApp) part = leftOut(last, root);
                 // One that ended for that has not seen what the look before it did not see either.
                 boolean early = !present && look.cut && !slow;
                 if (early && part == null) part = before;
@@ -15692,13 +15752,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 if (gone && !present && (look.cut || part != null || rest != null)) ok = false;
             } else if (ok && text != null) {
                 s = scan(root, text, exact);
+                last = s.look;
                 present = s.match != null;
                 slow = !present && s.cut;
                 if (!present) part = s.part;
+                if (gone && !present && !slow && part == null && !inApp) part = leftOut(last, root);
                 if (gone) rest = restOfText(s.goesOn, false);
                 if (gone && (slow || part != null || rest != null)) ok = false;
             }
             if (gone) {
+                if (present) inApp = !isWebContentNode(s.match);
                 if (present) ok = false;
                 s = null;
             } else if ((sel != null || text != null) && !present) {
@@ -15707,8 +15770,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             if (ok && textGone != null) {
                 Scan there = scan(root, textGone, exact);
+                last = there.look;
                 slow = there.match == null && there.cut;
-                if (there.match == null) part = there.part;
+                if (there.match != null) inApp = !isWebContentNode(there.match);
+                else part = there.part != null || slow || inApp ? there.part : leftOut(last, root);
                 rest = restOfText(there.goesOn, false);
                 if (there.match != null || slow || part != null || rest != null) ok = false;
             }
@@ -15769,11 +15834,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
         out.put("matched", matched);
         if (!matched) out.put("budget_exhausted", true);
         if (part == null) part = rest;
+        // While a wait is for something to come, this changes nothing, so only the answer asks for it.
+        int untold = absent && !slow && part == null ? untoldAfter(last, seen) : ScreenTree.TOLD;
+        if (untold == ScreenTree.UNTOLD) part = LEFT_OUT_HINT;
         if (!matched && part != null && !slow) out.put("truncated", true);
         if (slow) out.put("app_slow", true);
         else if (absent) {
             NotSeen where = notSeen(seen, sel != null ? sel : new Selector(text, null, null, null, null, null, null, null), exact, fieldsCount, PAST_EDGE_MS);
             out.put("hint", where.sure() || timeout == 0 || !lacksPage(seen) ? where.after(part) : isBlankPage(seen) ? STILL_BLANK_HINT : NEVER_PAGE_HINT);
+            if (!out.has("hint") && untold != ScreenTree.TOLD) out.put("hint", LEFT_OUT_HINT);
         }
         else if (!matched && part != null) out.put("hint", part);
         else if (matched && (gone || textGone != null)) out.put("hint", behindLock(seen));
@@ -15781,6 +15850,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             out.put("hint", "The app shows a window, but another app is in front, as when a timer rings. Wait for something in it, with"
                     + " the app as window instead of package: {\"window\":\"" + pkg + "\",\"clickable\":true}.");
         }
+        if (matched && (gone || textGone != null) && !inApp && !out.has("hint")) out.put("hint", whyUnread(last, seen));
         out.put("waited_ms", now() - start);
         if (gone) out.put("gone", matched);
         if (matched) Ask.result(out);
