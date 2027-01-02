@@ -8,6 +8,7 @@ final class EditorTextTest {
         sameField();
         shows();
         inserted();
+        own();
         place();
         isAll();
         start();
@@ -91,6 +92,14 @@ final class EditorTextTest {
             {"const a = 1; x", " x", " foo(", "const a = 1; x foo(", ") foo( x", "false"},
             {"", "", "foo(", "foo(", ")foo(", "false"},
             {"", "foo(\nfoo(", "foo(", "foo(", ")foo(foo(\nfoo(", "false"},
+            // All of the text, with the cursor moved to its end or a space of another kind.
+            {"let a;\nif (a) {", "", "\nfoo(", "let a;\nif (a) {\nfoo()", "", "false"},
+            {"let a;\nif (a) {", "", " foo(", "let a;\nif (a) {\u00a0foo(", ")", "false"},
+            {"let a;\nif (a) {", "", "\nb();", "let a;\nif (a) {\n    b();", "", "false"},
+            {"let a;\nif (a) {", "", "\nb();\n", "let a;\nif (a) {\nb();\n\u00a0", "", "true"},
+            {"let a;\nif (a) {", "", "\nfoo()", "let a;\nif (a) {\nfoo()", "", "true"},
+            {"let a;", "", " thank", "let a; thank", " you all", "null"},
+            {"let a;\nfoo(bar", ")", "(", "let a;\nfoo(bar(", "))", "false"},
             // One word. What the editor added is not to be seen there.
             {"", "", "\n// one\n// two", "two", "", "null"},
             {"const", "", "\n// one\n// two", "two", "", "null"},
@@ -113,6 +122,33 @@ final class EditorTextTest {
             Boolean is = EditorText.inserted(l[0], l[2], l[1], l[3], l[4], EditorText.around(l[0], l[2], l[1]), l[0] + l[1]);
             Check.eq(l[5], "" + is, String.join("|", l));
         }
+    }
+
+    private static void own() {
+        String rest = "\n--\nBen Miller, Mill Lane 12, and all the others of the house";
+        String[][] shown = {
+            // before the cursor, typed, behind it, what shows now, what showed before
+            {"a\nb", " foo(", "", "a\nb foo(", "a\nb", "NONE"},
+            {"a\nb", " foo(", "", "a\nb foo()", "a\nb", "MARKS"},
+            {"a\nb", " <p>", "", "a\nb <p></p>", "a\nb", "MARKS"},
+            {"a\nb", " foo(", "", "a\nb foo( bar", "a\nb", "WORDS"},
+            {"a\nb", " foo(", "", "a\nb foo(\n2 words", "a\nb\n2 words", "NONE"},
+            {"a\nb", " foo(", "", "a\nb foo()\n2 words", "a\nb\n2 words", "MARKS"},
+            {"a(", "b(", ")", "a(b()", "a()", "NONE"},
+            {"a(", "b(", ")", "a(b())", "a()", "MARKS"},
+            {"a", " foo(", rest, "a foo(" + rest + " more", "a" + rest, "NONE"},
+            {"a", " foo(", rest, "a foo()" + rest, "a" + rest, "MARKS"},
+            {"a", " foo", rest, "a foo bar" + rest, "a" + rest, "WORDS"},
+            {"a\nb", " foo(", "", "a\nb", "a\nb", "UNSEEN"},
+            {"", "((", "", "((", "", "NONE"},
+            {"(", "(", "", "(((", "(", "NONE"}, // one more of the same: there is no telling
+            {"", "", "", "", "", "UNSEEN"},
+        };
+        String line = "word ".repeat(40) + "(";
+        Check.eq("MARKS", "" + EditorText.own("if (x) {", "\n" + line, "", "  " + line, "\n" + line), "the indent of the only line there is");
+        Check.eq("UNSEEN", "" + EditorText.own("if (x) {", "\n" + line, "", line, "\n" + line), "the same without one: the rest is not to be seen");
+        Check.eq("MARKS", "" + EditorText.own("if (x) {", "\n" + line, "", line, ")\n" + line), "the copy has no bracket");
+        for (String[] l : shown) Check.eq(l[5], "" + EditorText.added(l[0], l[1], l[2], l[3], l[4]), String.join("|", l));
     }
 
     private static void shows() {
