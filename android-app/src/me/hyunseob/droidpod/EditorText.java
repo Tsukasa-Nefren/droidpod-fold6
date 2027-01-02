@@ -246,23 +246,30 @@ final class EditorText {
     /** @param most how much of shown stands before the cursor: a text that begins behind it is a copy */
     private static Own added(String before, String text, String after, CharSequence shown, CharSequence was, int most) {
         String a = bare(after), all = bare(shown), ahead = bare(tail(before)), typed = ahead + bare(text);
-        List<String> rests = new ArrayList<>(List.of(a));
+        List<String> rests = new ArrayList<>(List.of(a)), ends = new ArrayList<>();
         // The tree can show more behind the text than the keyboard gets.
         String old = was == null ? "" : bare(was);
-        for (int i = old.indexOf(ahead + a); i >= 0 && i < old.length(); i = old.indexOf(ahead + a, i + 1)) rests.add(old.substring(i + ahead.length()));
+        for (int i = old.indexOf(ahead + a); i >= 0 && i < old.length(); i = old.indexOf(ahead + a, i + 1)) {
+            String r = old.substring(i + ahead.length());
+            // An empty field fits anywhere, and can have shown what belongs into it. All of that goes with the first letter.
+            (i > 0 && ahead.isEmpty() && a.isEmpty() && isClosing(r, bare(text), a) ? ends : rests).add(r);
+        }
         String end = typed.substring(Math.max(0, typed.length() - 3 * PROOF));
         Own own = Own.UNSEEN;
         for (int i = all.indexOf(end); i >= 0 && i < all.length() && i <= most; i = all.indexOf(end, i + 1)) {
             String rest = all.substring(i + end.length()), added = null;
-            if (a.length() >= PROOF && rest.startsWith(head(a))) return Own.NONE;
+            if (a.length() >= PROOF && rest.startsWith(head(a)) || i + end.length() > typed.length() && ends.contains(rest)) return Own.NONE;
             for (String r : rests) {
                 if (rest.equals(r)) return Own.NONE;
-                // Where a long text goes on, what comes at its end is not about this place.
+                // Where a long text goes on, what comes at its end is not about this place. Nor is what the field shows further down.
                 String is = r.length() >= PROOF && rest.contains(head(r)) ? rest.substring(0, rest.indexOf(head(r)))
-                        : rest.endsWith(r) ? rest.substring(0, rest.length() - r.length()) : rest.startsWith(r) ? rest.substring(r.length()) : null;
+                        : rest.endsWith(r) ? rest.substring(0, rest.length() - r.length())
+                        : !rest.startsWith(r) ? null : r.equals(a) ? rest.substring(r.length()) : "";
                 if (is != null && (added == null || is.length() < added.length())) added = is;
             }
-            if (added != null) own = isClosing(added, bare(text), a) ? Own.MARKS : Own.WORDS;
+            // Right behind the text stands what stood there, whatever has changed after that, such as the number of a line.
+            if ("".equals(added)) return Own.NONE;
+            if (added != null) own = isClosing(added, bare(text), a) && (!ends.contains(rest) || closes(rest, bare(text))) ? Own.MARKS : Own.WORDS;
         }
         return own;
     }
@@ -275,7 +282,22 @@ final class EditorText {
         return copy.isEmpty() || i > 0 && (text.endsWith(copy) || (text + after).endsWith(copy)) || added.matches("</[^<>]*>");
     }
 
-    /** Whether a line of text that begins in text has more space in front of it in shown, which ends like all of the three. */
+    /** Whether marks, see {@link #isClosing}, closes what text has left open. */
+    private static boolean closes(String marks, String text) {
+        if (marks.matches("</[^<>]*>")) return text.contains("<" + marks.substring(2, marks.length() - 1));
+        char c = marks.charAt(0);
+        int pair = "()[]{}<>".indexOf(c);
+        return pair < 0 ? "\"'`".indexOf(c) >= 0 && count(text, c) % 2 == 1 : pair % 2 == 1 && count(text, "()[]{}<>".charAt(pair - 1)) > count(text, c);
+    }
+
+    private static long count(String s, char c) {
+        return s.chars().filter(x -> x == c).count();
+    }
+
+    /**
+     * Whether a line has more space in front of it in shown, which ends like all of the three: one that begins in text, or the one
+     * that text begins, when nothing but space stood there before.
+     */
     private static boolean isIndented(String before, String text, String after, String shown) {
         String all = before + text + after;
         int from = before.length(), to = from + text.length();
@@ -288,17 +310,33 @@ final class EditorText {
                 if (!line && (shown.charAt(i - 1) == ' ' || shown.charAt(i - 1) == '\t')) space++;
             }
             line |= i == 0; // an editor for code gives one line alone
-            boolean ended = false;
+            boolean ended = false, first = j >= from && j < to;
             for (; j > 0 && !counts(all.charAt(j - 1)); j--) {
                 if (all.charAt(j - 1) == '\n') {
-                    typed |= !ended && j > from && j <= to;
+                    typed |= !ended && (first || j > from && j <= to);
                     ended = true;
                 }
                 if (!ended && !noWidth(all.charAt(j - 1))) given++;
             }
+            typed |= i == 0 && j == 0 && !ended && first;
             if (line && typed && space > given) return true;
             if (i == 0 || j <= from || shown.charAt(i - 1) != all.charAt(j - 1)) return false;
         }
+    }
+
+    /**
+     * What an editor for code has put in of its own with a text at the end of its document, by all of that, which ends with text. What
+     * stood before it nobody has seen but for its last line.
+     *
+     * @param before what the editor gave before the cursor then
+     * @param lines it is known to give all of the line, and not only the word at the cursor
+     * @return {@link Own#UNSEEN} when more space stands in front of text than was seen, and may have been there
+     */
+    static Own atEnd(String before, String text, String document, boolean lines) {
+        String ahead = document.substring(0, document.length() - text.length());
+        String line = before.substring(before.lastIndexOf('\n') + 1), is = ahead.substring(ahead.lastIndexOf('\n') + 1);
+        if (!blank(line) || !blank(is) || !isIndented(line, text, "", is + text)) return Own.NONE;
+        return lines || !line.isEmpty() ? Own.MARKS : Own.UNSEEN;
     }
 
     /** Whether behind is what follows the cursor in its line, and then the end of what stood there before the editor made one line of it. */

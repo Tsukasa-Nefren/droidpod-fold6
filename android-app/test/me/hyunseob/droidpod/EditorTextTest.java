@@ -143,11 +143,47 @@ final class EditorTextTest {
             {"", "((", "", "((", "", "NONE"},
             {"(", "(", "", "(((", "(", "NONE"}, // one more of the same: there is no telling
             {"", "", "", "", "", "UNSEEN"},
+            // What the field shows further down changes with the text.
+            {"a\nb", " foo(", "", "a\nb foo(" + rest + "6", "a\nb" + rest + "1", "NONE"},
+            {"a\nb", " foo(", "", "a\nb foo()" + rest + "6", "a\nb" + rest + "1", "MARKS"},
+            {"a\nb", " foo(", "", "a\nb foo(\nSaved *", "a\nb\nSaved", "NONE"},
+            {"a\nb", " foo(", "", "a\nb foo(\nLine 10", "a\nb\nLine 1", "NONE"},
+            {"a\nb", " foo(", "", "a\nb foo(\nLine 6", "a\nb\nLine 1", "WORDS"},
+            {"a(", "(", ")", "a(())", "a()", "MARKS"},
+            // An empty field that showed what belongs into it.
+            {"", "foo(", "", "foo()", "Write (optional)", "MARKS"},
+            {"", "foo(", "", "foo(", "Write (optional)", "NONE"},
+            {"", "foo(", "", "foo(", "", "NONE"},
+            {"", "<b>", "", "<b></b>", "such as <b>x</b>", "MARKS"},
+            {"", "say \"hi", "", "say \"hi\"", "Say \"something\"", "MARKS"},
+            {"", "foo", "", "foo*", "Name*", "WORDS"}, // it may have stood there all the time
+            {"", "foo()", "", "foo())", "(optional)", "WORDS"},
+            {"", "foo(", "", "foo(\n(none)", "\n(none)", "NONE"},
+            {"", "foo(", "", "foo()\n(none)", "\n(none)", "MARKS"},
+            {"", "foo(", "", "foo( Send (beta)", "Write Send (beta)", "NONE"},
+            {"", "foo(", "", "1 foo()", "1 )", "NONE"},
         };
         String line = "word ".repeat(40) + "(";
         Check.eq("MARKS", "" + EditorText.own("if (x) {", "\n" + line, "", "  " + line, "\n" + line), "the indent of the only line there is");
         Check.eq("UNSEEN", "" + EditorText.own("if (x) {", "\n" + line, "", line, "\n" + line), "the same without one: the rest is not to be seen");
         Check.eq("MARKS", "" + EditorText.own("if (x) {", "\n" + line, "", line, ")\n" + line), "the copy has no bracket");
+        String[][] indents = {
+            // before the cursor, typed, what stands before the cursor now
+            {"", "foo();", "  foo();", "MARKS"}, {"", "foo();", "\tfoo();", "MARKS"}, {"  ", "foo();", "    foo();", "MARKS"}, {"{\n", "foo();", "{\n  foo();", "MARKS"},
+            {"{\n  ", "foo();\nbar();", "{\n    foo();\nbar();", "MARKS"}, {"{\n", " foo();", "{\n  foo();", "MARKS"},
+            {"", "foo();", "foo();", "NONE"}, {"  ", "foo();", "  foo();", "NONE"}, {"  ", "foo();", "foo();", "NONE"}, {"{\n", "  foo();", "{\n  foo();", "NONE"},
+            {"  ", "foo();", "\u00a0 foo();", "NONE"}, {"{\n\n  ", "foo();", "{\n  foo();", "NONE"},
+            // The line was there before, and how it stands is not about the text.
+            {"b", " foo", "  b foo", "NONE"}, {"{\nb", " foo", "{\n  b foo", "NONE"}, {"", "foo", "{\n  foo", "NONE"}, {"b", "  ", "b    ", "NONE"},
+        };
+        for (String[] l : indents) Check.eq(l[3], "" + EditorText.own(l[0], l[1], "", l[2], ""), String.join("|", l));
+        String two = "foo();\nbar();";
+        Check.eq("MARKS", "" + EditorText.atEnd("", two, "{\n  " + two, true), "the keyboard gets lines: the space is new");
+        Check.eq("UNSEEN", "" + EditorText.atEnd("", two, "{\n  " + two, false), "it may get one word only: the space may be older");
+        Check.eq("MARKS", "" + EditorText.atEnd("  ", two, "{\n    " + two, false), "a space was there, and now there are more");
+        for (String[] l : new String[][] {{"", "{\n"}, {"", ""}, {"  ", "{\n  "}, {"  ", "{\n"}, {"b ", "{\n  let b "}, {"b", "{\n  b"}, {"{\n", "{\n"}}) {
+            Check.eq("NONE", "" + EditorText.atEnd(l[0], two, l[1] + two, true), String.join("|", l));
+        }
         for (String[] l : shown) Check.eq(l[5], "" + EditorText.added(l[0], l[1], l[2], l[3], l[4]), String.join("|", l));
     }
 

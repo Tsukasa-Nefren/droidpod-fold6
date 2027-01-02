@@ -875,7 +875,7 @@ a part that did not come although the search was repeated, an app or a web page 
 text of which Android gives only the start, or one for which a `text_regex` was too slow. `count: 0` then does not say that it is not there, and `exists()` throws `partly_read`.
 `phone_wait` adds the same `truncated` and `hint` to `matched: false` for the first two of these and for text that was left out: with `gone` or `text_gone` what
 nobody could look at is not gone, and `waitGone()` throws `partly_read`. With these it does so for a very long text as well, when
-what should go can be in the rest of that. Such a wait lasts for all of its `timeout_ms`, also when it is gone: wait for something
+what should go can be in the rest of that, or of the text of the node that `within` names. Such a wait lasts for all of its `timeout_ms`, also when it is gone: wait for something
 that appears instead, or name the `res_id` or `class` of what should go.
 `phone_scroll` with `until_text` (with `found: false`) and `phone_read_list` add `app_slow: true` when they may have missed
 something, and the note of a tree says that parts are missing.
@@ -1257,9 +1257,9 @@ the answer of a `phone_update` whose access ended while it asked GitHub.
   only what differs is selected: the lines, links and formatting that `text` keeps stay as they are. The
   10,000 characters are no limit then. `value_matches` compares the end of the new text and what is around it,
   without counting spaces (`null` when only blank text was typed), and there is no `value_before`. It is `false` when the
-  page has put in something of its own with the text, such as a closing bracket, quote or tag, or an indent: the text is in
-  there all the same, so do not type it again. It is `null` when words stand behind the text that were not there before,
-  since a page can also only suggest them. If that does
+  page has put in something of its own with the text, such as a closing bracket, quote or tag, or an indent (also when `text` took the place of all that
+  was in the field): the text is in there all the same, so do not type it again. It is `null` when words stand behind the text that were not there before,
+  since a page can also only suggest them, and when more space stands in front of it than the keyboard had seen there. If that does
   not work, nothing is typed (`append_unsupported`, `replace_unsupported`, with a `hint`); the same goes for a
   line break alone, which would press Enter. `replace` searches the lines the page has loaded; where blank lines
   may be missing in the tree, name a part of one line. Typing without either still overwrites the whole field.

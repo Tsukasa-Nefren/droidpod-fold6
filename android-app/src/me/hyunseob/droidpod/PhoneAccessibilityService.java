@@ -6486,7 +6486,12 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return collectMatches(root, sel, new Look(now() + CAPTURE_BUDGET_MS));
     }
 
-    private List<Hit> collectMatches(AccessibilityNodeInfo root, Selector sel, final Look look) throws BridgeException {
+    private List<Hit> collectMatches(AccessibilityNodeInfo root, Selector sel, Look look) throws BridgeException {
+        return collectMatches(root, sel, look, h -> true);
+    }
+
+    /** @param counts what the caller takes of what sel matches, not of its within: anything else is as good as no match, so the search goes on */
+    private List<Hit> collectMatches(AccessibilityNodeInfo root, Selector sel, final Look look, Predicate<Hit> counts) throws BridgeException {
         List<AccessibilityNodeInfo> scopes = new ArrayList<>();
         List<Hit> containers = null;
         if (sel.within != null) {
@@ -6500,9 +6505,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
             scopes.add(root);
         }
         look.row = false;
-        List<Hit> hits = matchInside(scopes, sel, sel.within != null, look);
+        List<Hit> hits = only(counts, matchInside(scopes, sel, sel.within != null, look));
         if (!hits.isEmpty()) return hits;
-        if (sel.within == null) return matchFolded(scopes, sel, false, look);
+        if (sel.within == null) return only(counts, matchFolded(scopes, sel, false, look));
         // A list row rarely labels itself: the label is a sibling of the
         // button inside a plain row container. When nothing matched inside
         // the nodes within named, look inside the rows that hold them.
@@ -6512,17 +6517,24 @@ public class PhoneAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo row = rowContainer(h.node);
             if (row != null && !rows.contains(row)) rows.add(row);
         }
-        if (!rows.isEmpty()) hits = matchInside(rows, sel, true, look);
-        if (hits.isEmpty()) hits = matchFolded(scopes, sel, true, look);
-        if (hits.isEmpty()) hits = matchFolded(rows, sel, true, look);
+        if (!rows.isEmpty()) hits = only(counts, matchInside(rows, sel, true, look));
+        if (hits.isEmpty()) hits = only(counts, matchFolded(scopes, sel, true, look));
+        if (hits.isEmpty()) hits = only(counts, matchFolded(rows, sel, true, look));
         if (!hits.isEmpty()) return hits;
         // Last, so that a row's label never wins over the button in its row.
         long half = halfArea(root);
         for (Hit h : containers) {
             int q = rate(h.node, sel, half);
             if (q != Selector.NONE) hits.add(new Hit(h.node, q));
+            else noteCut(h.node, sel, half, look);
         }
+        only(counts, hits);
         return hits.size() == 1 ? hits : new ArrayList<>();
+    }
+
+    private static List<Hit> only(Predicate<Hit> counts, List<Hit> hits) {
+        hits.removeIf(counts.negate());
+        return hits;
     }
 
     /**
@@ -6564,13 +6576,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     if (skipScope && n.equals(scope)) return true;
                     int q = rate(n, sel, half);
                     if (q != Selector.NONE && !out.containsKey(n)) out.put(n, new Hit(n, q));
-                    if (q == Selector.NONE && sel.words() && n.getText() != null && LongText.mayBeCut(n.getText())) {
-                        look.textCut = true;
-                        if (look.awaited != null) {
-                            look.goesOn |= canGoOn(n, sel, half, look);
-                            cutLabel[0] = true;
-                        }
-                    }
+                    if (q == Selector.NONE) cutLabel[0] |= noteCut(n, sel, half, look);
                     if (pair && !look.row) look.row = canBeRow(n, sel);
                     return true;
                 });
@@ -6581,6 +6587,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         // It can be a label of such a row, whatever it is itself.
         look.goesOn |= cutLabel[0] && look.row;
         return new ArrayList<>(out.values());
+    }
+
+    /** Notes in look when Android gave only the start of the text of n, in which sel does not find its words; whether that is so. */
+    private static boolean noteCut(AccessibilityNodeInfo n, Selector sel, long half, Look look) {
+        if (!sel.words() || n.getText() == null || !LongText.mayBeCut(n.getText())) return false;
+        look.textCut = true;
+        if (look.awaited != null) look.goesOn |= canGoOn(n, sel, half, look);
+        return true;
     }
 
     /** Whether n, of whose text Android gave only the start, can be what sel asks for by what comes after that. */
@@ -10361,6 +10375,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return given == EditorText.Own.UNSEEN || shown == EditorText.Own.NONE ? shown : given;
     }
 
+    /** The same when text was typed over all there was: it is all there has to be then, and only an indent does not show in that. */
+    private static EditorText.Own marksIn(ImeEditor e) {
+        return e != null && e.own() == EditorText.Own.MARKS ? EditorText.Own.MARKS : EditorText.Own.UNSEEN;
+    }
+
     private static BridgeException onlyDeleted(BridgeException why) {
         return BridgeException.unknown(why.code, "The old text is deleted, and the new one did not go in: " + why.getMessage());
     }
@@ -11091,9 +11110,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
                         arrived = arrived || inTree || active != null && (text.isEmpty() || !active.unsure()) && (over ? active.holds(text, valueBefore) : active.shows(around[0], seen ? around[1] : null));
                         boolean told = seen || (replace == null && text.isEmpty());
                         boolean is = arrived || now() >= end && !EditorText.same(value, valueBefore);
-                        own = is && inWeb && !over ? ownIn(active, around, text, value, valueBefore) : EditorText.Own.UNSEEN;
+                        own = !is || !inWeb ? EditorText.Own.UNSEEN : over ? marksIn(active) : ownIn(active, around, text, value, valueBefore);
                         matches = arrived && told && own != EditorText.Own.MARKS && own != EditorText.Own.WORDS;
                         endUnseen = arrived && !told;
+                        if (active != null && active.unclear()) {
+                            tooLittle = endUnseen = true;
+                            matches = false;
+                        }
                         // The tree follows the editor a moment later, word by word in a note.
                         if (arrived && !inTree && (!still || value.equals(valueBefore)) && !LongText.mayBeCut(value) && now() < end) {
                             sleep(50);
@@ -15548,14 +15571,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             throws BridgeException {
         Scan s = new Scan();
         if (root == null) return s;
-        List<Hit> hits = collectMatches(root, sel, look);
-        if (hits == null) return s;
-        List<Hit> pool = new ArrayList<>();
-        for (Hit h : hits) {
-            if (!fieldsCount && h.node.isEditable()) continue;
-            if (exact && h.quality != Selector.EXACT) continue;
-            pool.add(h);
-        }
+        List<Hit> pool = collectMatches(root, sel, look, h -> (fieldsCount || !h.node.isEditable()) && (!exact || h.quality == Selector.EXACT));
+        if (pool == null) return s;
         List<AccessibilityNodeInfo> nodes = new ArrayList<>();
         for (Hit h : bestQuality(pool)) nodes.add(h.node);
         if (nodes.isEmpty()) return s;

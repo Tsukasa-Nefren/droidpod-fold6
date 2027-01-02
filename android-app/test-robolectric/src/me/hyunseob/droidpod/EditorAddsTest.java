@@ -1,6 +1,7 @@
 package me.hyunseob.droidpod;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -38,12 +39,30 @@ public class EditorAddsTest {
         String text;
         int start, end;
         boolean deafLater, deaf;
+        /** The keyboard gets only the line of the cursor, or only the word there, until something is selected; the tree shows the same. */
+        boolean line, word;
+        /** What shows in place of an empty text, and is none to the keyboard; and what becomes of the lines below once something is typed. */
+        String advice, belowThen;
         final List<String> typed = new ArrayList<>();
 
         public SurroundingText read(int limit) {
-            return deaf ? null : new SurroundingText(text, start, end, 0);
+            if (deaf) return null;
+            if (!line && !word) return new SurroundingText(text, start, end, 0);
+            int a = start, z = end;
+            while (a > 0 && inside(text.charAt(a - 1))) a--;
+            while (z < text.length() && inside(text.charAt(z))) z++;
+            return new SurroundingText(text.substring(a, z), start - a, end - a, 0);
         }
-        public void selectAll() { }
+        private boolean inside(char c) {
+            return word ? " ,.;\n".indexOf(c) < 0 : c != '\n';
+        }
+        public void selectAll() {
+            if (!line && !word) selectAllByKey();
+        }
+        private void selectAllByKey() {
+            start = 0;
+            end = text.length();
+        }
         public void select(int s, int e) {
             start = s;
             end = e;
@@ -53,15 +72,22 @@ public class EditorAddsTest {
             String in = instead == null ? s : instead;
             text = text.substring(0, start) + in + adds + text.substring(end);
             start = end = start + in.length();
+            if (belowThen != null) below = belowThen;
             show();
             deaf = deafLater;
         }
         public void submit(int action) { }
         public void sendKey(KeyEvent e) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getKeyCode() == KeyEvent.KEYCODE_MOVE_END) start = end = text.length();
+            if (e.getAction() != KeyEvent.ACTION_DOWN) return;
+            if (e.getKeyCode() == KeyEvent.KEYCODE_MOVE_END) start = end = text.length();
+            if (e.getKeyCode() == KeyEvent.KEYCODE_A && e.isCtrlPressed()) selectAllByKey();
+            if (e.getKeyCode() != KeyEvent.KEYCODE_DEL) return;
+            text = text.substring(0, start) + text.substring(end);
+            end = start;
+            show();
         }
         void show() {
-            field.text(text + below);
+            field.text(advice != null && text.isEmpty() ? advice : line || word ? "" + read(0).getText() : text + below);
         }
     }
 
@@ -193,6 +219,113 @@ public class EditorAddsTest {
                     assertEquals(how + String.join("|", c[0], "" + c[1], c[2]) + r, true, r.opt("value_matches"));
                 }
             }
+        }
+    }
+
+    /** What a field shows below its text can change with it, such as the place of the cursor: nothing of that stands behind the text. */
+    @Test public void aStatusLineThatGoesOnIsNotFromTheEditor() throws Exception {
+        String status = "\n0 problems | UTF-8 | LF | TypeScript | Spaces: 2 | Ln 5, Col ";
+        for (String how : new String[] {"append", "at_cursor"}) {
+            for (boolean adds : new boolean[] {false, true}) {
+                for (String[] c : new String[][] {{status + 1, status + 6}, {status + 9, status + 10}, {"\nSaved", "\nSaved *"}}) {
+                    Editor e = editor(true, CODE, CODE.length());
+                    e.below = c[0];
+                    e.belowThen = c[1];
+                    e.adds = adds ? ")" : "";
+                    e.deafLater = true;
+                    e.show();
+                    if (adds && c[1].endsWith("*")) {
+                        // Too little stays the same to tell what of it is from where.
+                        assertFalse(Boolean.TRUE.equals(type(text(" foo(", how)).opt("value_matches")));
+                    } else if (adds) {
+                        added(text(" foo(", how), CODE + " foo()");
+                    } else {
+                        JSONObject r = type(text(" foo(", how));
+                        assertEquals(how + r, true, r.opt("value_matches"));
+                        assertFalse(how + r, r.optString("hint").contains("added"));
+                    }
+                }
+            }
+        }
+    }
+
+    /** All of the text is written anew, and the editor puts an indent in. */
+    @Test public void anIndentInATextThatReplacesAllIsNoMatch() throws Exception {
+        for (boolean parts : new boolean[] {false, true}) {
+            for (String[] c : new String[][] {{"if (a) {\nfoo();\n}", "if (a) {\n  foo();\n}"}, {"a {\nb: c\n}", "a {\n\tb: c\n}"}, {"foo(", "foo()"}}) {
+                Editor e = editor(parts, CODE, CODE.length());
+                e.instead = c[1];
+                added(new JSONObject().put("text", c[0]), c[1]);
+                // As it was given, with spaces of another kind, and without a blank line.
+                for (String is : new String[] {c[0], c[0].replace(' ', '\u00a0'), c[0].replace("{\n", "{\n\n")}) {
+                    e = editor(parts, CODE, CODE.length());
+                    e.instead = is;
+                    JSONObject r = type(new JSONObject().put("text", c[0]));
+                    assertEquals(is + r, true, r.opt("value_matches"));
+                }
+            }
+        }
+    }
+
+    /** An empty editor can show what belongs into it. That is gone with the first letter, and so is the bracket at its end. */
+    @Test public void aBracketOfThePlaceholderIsNotTheOneBehindTheText() throws Exception {
+        for (String advice : new String[] {"Write a script (optional)", "e.g. foo()", "{ \"name\": \"value\" }"}) {
+            for (String how : new String[] {"append", "at_cursor"}) {
+                String typed = advice.endsWith(")") ? "foo(" : "{", closes = advice.endsWith(")") ? ")" : "}";
+                Editor e = editor(true, "", 0);
+                e.advice = advice;
+                e.adds = closes;
+                e.show();
+                added(text(typed, how), typed + closes);
+                // Nothing is added, and what shows below the empty editor stays there.
+                for (String below : new String[] {"", "\n(none)"}) {
+                    e = editor(true, "", 0);
+                    e.below = below;
+                    if (below.isEmpty()) e.advice = advice;
+                    e.show();
+                    JSONObject r = type(text(typed, how));
+                    assertEquals(advice + how + below + r, true, r.opt("value_matches"));
+                }
+            }
+        }
+    }
+
+    /** Monaco with format on type: the text goes into the blank line at the end, and the editor moves it to the right. The keyboard gets one line only. */
+    @Test public void anIndentOfTheFirstLineIsNoMatch() throws Exception {
+        for (boolean line : new boolean[] {true, false}) {
+            for (String blank : new String[] {"", "  "}) {
+                for (String text : new String[] {"foo();", "foo();\nlet a = 2;", "return 1;\n}"}) {
+                    String doc = CODE + "\n" + blank;
+                    Editor e = editor(false, doc, 3);
+                    e.line = line;
+                    e.instead = "  " + text;
+                    e.show();
+                    JSONObject r = type(text(text, "append"));
+                    String told = line + "|" + blank + "|" + text + r;
+                    // With "}" alone in sight the keyboard may just as well get no more than the word there.
+                    boolean unclear = line && blank.isEmpty() && text.endsWith("}");
+                    assertEquals(told, unclear ? JSONObject.NULL : false, r.opt("value_matches"));
+                    assertTrue(told, r.getString("hint").contains("Do not type it again"));
+                    e = editor(false, doc, 3);
+                    e.line = line;
+                    e.show();
+                    r = type(text(text, "append"));
+                    assertEquals(told + r, true, r.opt("value_matches"));
+                }
+            }
+        }
+    }
+
+    /** The keyboard gets the word at the cursor alone: the spaces in front of the text can have been there all the time. */
+    @Test public void spacesThatNobodySawBeforeAreNoIndent() throws Exception {
+        for (String blank : new String[] {"", "    "}) {
+            String doc = CODE + "\n" + blank;
+            Editor e = editor(false, doc, 3);
+            e.word = true;
+            e.show();
+            JSONObject r = type(text("return 1;\n}", "append"));
+            assertEquals(blank + r, blank.isEmpty() ? true : JSONObject.NULL, r.opt("value_matches"));
+            assertTrue(blank + r, blank.isEmpty() || r.getString("hint").contains("Do not type it again"));
         }
     }
 }
