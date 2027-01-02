@@ -1192,6 +1192,10 @@ func (s *scriptRun) install() error {
 			}
 			if m, _ := res["matched"].(bool); !m {
 				s.throwIfSlow("waitGone", res)
+				// As in exists: nobody saw it go, and nobody saw it still there.
+				if res["truncated"] == true {
+					s.throw("waitGone", "partly_read", "", "only part of the screen was read, and it is not in that part", res)
+				}
 				s.throw("waitGone", "wait_timeout", "", "the condition still held within timeout_ms", res)
 				return goja.Undefined()
 			}

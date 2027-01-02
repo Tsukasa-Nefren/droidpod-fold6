@@ -78,6 +78,7 @@ public class WebPageScrollTest {
         TestApp.reset();
         A11y.reset();
         Live.rows.clear();
+        Live.slow = 0;
         sayLater(null, 0);
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
         ticking = true;
@@ -108,12 +109,15 @@ public class WebPageScrollTest {
     public static final class Live extends ShadowAccessibilityNodeInfo {
         static final Map<String, Node> rows = new HashMap<>();
         static final java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+        /** So many milliseconds the browser takes to tell of one node. */
+        static volatile int slow;
         @RealObject private AccessibilityNodeInfo copy;
 
         @Implementation
         @Override
         protected AccessibilityNodeInfo getChild(int index) {
             asked.incrementAndGet();
+            if (slow > 0) ShadowSystemClock.advanceBy(Duration.ofMillis(slow));
             return super.getChild(index);
         }
 
@@ -977,6 +981,30 @@ public class WebPageScrollTest {
             r = p.scroll("{\"direction\":\"down\",\"until_text\":\"Row 77\"" + tree + "}");
             assertTrue(r.toString(), r.getBoolean("reached_end") && !r.getBoolean("found"));
             assertFalse("of the other list nothing is said: " + r, r.optString("hint").contains("further"));
+        }
+    }
+
+    /** What lies the other way on a page too long to be looked through is not said to be missing, unless the scroll came from there. */
+    @Test
+    public void aLongPageIsNotSaidToHaveNothingTheOtherWay() throws Exception {
+        int up = android.R.id.accessibilityActionScrollUp, down = android.R.id.accessibilityActionScrollDown;
+        for (boolean fromEnd : new boolean[] {false, true}) {
+            Page p = new Page(30);
+            p.standAt(p.known = fromEnd ? p.length() - VIEW : 400);
+            // The page tells at its end that it goes no further down, and at its start no further up.
+            if (fromEnd) for (int id : new int[] {down, android.R.id.accessibilityActionPageDown}) p.page.info.removeAction(new AccessibilityAction(id, null));
+            p.then = () -> {
+                p.page.info.addAction(new AccessibilityAction(down, null));
+                if (p.offset > 0) return;
+                p.page.info.removeAction(new AccessibilityAction(up, null));
+                Live.slow = 6;
+            };
+            JSONObject r = p.scroll("{\"until_text\":\"Nowhere\",\"direction\":\"up\",\"max_scrolls\":30,\"return_tree\":false}");
+            Live.slow = 0;
+            assertTrue(fromEnd + r.toString() + p.did + p.offset, r.optBoolean("reached_end") && !r.getBoolean("found"));
+            String hint = r.optString("hint");
+            if (fromEnd) assertEquals(r.toString(), "", hint);
+            else assertTrue(r.toString(), hint.startsWith("Not all that lies the other way was looked through") && hint.contains("scroll down with until_text"));
         }
     }
 

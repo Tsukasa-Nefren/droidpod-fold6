@@ -302,6 +302,30 @@ func TestExistsDoesNotDenyWhatWasNotAllRead(t *testing.T) {
 	}
 }
 
+// The same for waitGone: nobody saw it go, and nobody saw it still there.
+func TestWaitGoneTellsWhatWasNotAllReadFromWhatIsStillThere(t *testing.T) {
+	answers := map[string]map[string]any{
+		"Gone":  {"matched": true, "gone": true},
+		"There": {"matched": false, "gone": false, "budget_exhausted": true},
+		"Part":  {"matched": false, "gone": false, "budget_exhausted": true, "truncated": true, "hint": "The page holds more."},
+	}
+	app, _ := newScriptApp(t, func(req bridgeRequest) any {
+		if req.Action != "wait" {
+			return nil
+		}
+		text, _ := req.Params["text"].(string)
+		return answers[text]
+	})
+	out := runTestScript(t, app, fullCaller, `
+		return ["Gone", "There", "Part"].map(function (t) {
+			try { return String(waitGone(t)); } catch (e) { return [e.code, e.call, e.result.matched].join("/") + (e.code === "partly_read" ? "/" + e.hint : ""); }
+		}).join("; ");
+	`, nil)
+	if want := "true; wait_timeout/waitGone/false; partly_read/waitGone/false/The page holds more."; out["result"] != want {
+		t.Errorf("result = %v (%v)\n     want %s", out["result"], out["error"], want)
+	}
+}
+
 // On a dark phone nothing can be looked for, and nothing a script reads there says that it is missing.
 func TestScriptTellsADarkScreenFromAMissingNode(t *testing.T) {
 	app, b := newScriptApp(t, func(req bridgeRequest) any {
