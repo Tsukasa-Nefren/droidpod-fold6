@@ -6748,7 +6748,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
     private String plainHint(AccessibilityNodeInfo root, Selector sel) {
         if (!sel.words() || sel.within != null || isProtectedNode(root)) return null;
         Past past = past(root, sel.ofControls(), false, false, PAST_EDGE_FIND_MS);
-        return past == null ? null : "This is plain text. A control that fits is further " + past.dir
+        return past == null || past.node == null ? null : "This is plain text. A control that fits is further " + past.dir
                 + ", off the screen, or in a part there that is closed. If nothing happened, scroll " + past.dir
                 + " and repeat the call with \"clickable\":true.";
     }
@@ -6840,23 +6840,54 @@ public class PhoneAccessibilityService extends AccessibilityService {
 
     /**
      * Where sel can still be after a search of the screen did not find it: behind the lock screen, or further up or
-     * down. A browser lists all of a page and a plain scroll view all that is in it, marked as not visible. Null when
+     * down. A browser lists all of a page and a plain scroll view all that is in it, marked as not visible. Nothing when
      * there is nothing to say; what lies past the edge of something that does not scroll, or that has come to its end
      * that way, is a closed menu or sheet. One that still scrolls can hold such a sheet too, and nothing tells the two apart.
+     * When not all of that could be looked through, this says so: it is not the same as nothing there.
      * With a within only what that names is looked through, when it is the one thing that scrolls.
      *
      * @param fields whether an input field counts
      */
-    private String notSeen(AccessibilityNodeInfo root, Selector sel, boolean exact, boolean fields, int maxMs) {
+    private NotSeen notSeen(AccessibilityNodeInfo root, Selector sel, boolean exact, boolean fields, int maxMs) {
         String locked = behindLock(root);
-        if (locked != null || root == null || isProtectedNode(root)) return locked;
-        if (sel.within != null && (root = onlyScroller(root, sel.within, maxMs)) == null) return null;
+        if (locked != null) return new NotSeen(locked, null);
+        if (root == null || isProtectedNode(root)) return NotSeen.NOTHING;
+        if (sel.within != null && (root = onlyScroller(root, sel.within, maxMs)) == null) return NotSeen.NOTHING;
         Past past = past(root, sel, exact, fields, maxMs);
-        return past == null ? null : "It is further " + past.dir + ", off the screen, or in a part there that is closed: scroll "
-                + past.dir + (past.node.isEditable() ? "." : ", with until_text to stop at it."); // which passes over fields
+        if (past == null) return NotSeen.NOTHING;
+        if (past.node == null) {
+            return new NotSeen("It is not on the screen, and not all that lies further " + past.dir + " was looked through, so it may be there: scroll "
+                    + past.dir + (Boolean.TRUE.equals(sel.editable) || !sel.words() && sel.desc == null ? "." : ", with until_text to stop at it."), past.dir);
+        }
+        return new NotSeen("It is further " + past.dir + ", off the screen, or in a part there that is closed: scroll "
+                + past.dir + (past.node.isEditable() ? "." : ", with until_text to stop at it."), null); // which passes over fields
     }
 
-    /** Something past the edge of what scrolls, and which way it lies. */
+    /** What {@link #notSeen} has to say. */
+    private static final class NotSeen {
+        static final NotSeen NOTHING = new NotSeen(null, null);
+        /** Or null. */
+        final String hint;
+        /** The ways in which not all was read, when the hint only says that it may lie there; else null. */
+        final String unread;
+
+        NotSeen(String hint, String unread) {
+            this.hint = hint;
+            this.unread = unread;
+        }
+
+        /** It is known where it is. */
+        boolean sure() {
+            return hint != null && unread == null;
+        }
+
+        /** The hint, but for one that only leaves it open what is known besides comes first. */
+        String after(String known) {
+            return sure() || known == null ? hint : known;
+        }
+    }
+
+    /** Something past the edge of what scrolls, and which way it lies. Without a node: nothing was found, but not all that lies that way was read. */
     private static final class Past {
         final AccessibilityNodeInfo node;
         final String dir;
@@ -6867,7 +6898,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         }
     }
 
-    /** The first thing sel names past the edge of something that still scrolls that way, for {@link #notSeen}; or null. */
+    /**
+     * The first thing sel names past the edge of something that still scrolls that way, for {@link #notSeen}. Null only when
+     * all of it was looked through; see {@link Past} for when the time ran out or a part did not come.
+     */
     private Past past(AccessibilityNodeInfo root, Selector sel, boolean exact, boolean fields, int maxMs) {
         long limit = now() + maxMs;
         ArrayDeque<AccessibilityNodeInfo> stack = new ArrayDeque<>();
@@ -6879,10 +6913,14 @@ public class PhoneAccessibilityService extends AccessibilityService {
         areas.push(new Rect());
         Rect b = new Rect();
         NodeBlocks nodes = new NodeBlocks();
+        // The ways in which something was left unread: up, down.
+        boolean[] left = new boolean[2];
+        AccessibilityNodeInfo at = null;
+        Rect area = null;
         try {
             while (!stack.isEmpty() && now() < limit) {
-                AccessibilityNodeInfo n = stack.pop();
-                Rect area = areas.pop();
+                AccessibilityNodeInfo n = at = stack.pop();
+                area = areas.pop();
                 if (n == root || n.isVisibleToUser()) {
                     if (n.isScrollable() || keyboard && isOuterPage(n)) {
                         n.getBoundsInScreen(area = new Rect());
@@ -6890,26 +6928,63 @@ public class PhoneAccessibilityService extends AccessibilityService {
                     }
                 } else if (!area.isEmpty() && (fields || !n.isEditable())) {
                     n.getBoundsInScreen(b);
-                    boolean below = b.top >= area.bottom, above = !below && b.bottom <= area.top && (b.bottom != 0 || b.top != 0);
-                    if ((below || above) && rate(n, sel, 0) >= (exact ? Selector.EXACT : Selector.PARTIAL)) {
-                        String dir = below ? "down" : "up";
-                        AccessibilityNodeInfo scroller = scrollers.get(area);
-                        if (hasAnyScrollAction(scroller) && !hasAction(scroller, specificScrollAction(dir))
-                                && !hasAction(scroller, genericScrollAction(dir))) continue; // nothing more comes from there
+                    String dir = wayTo(b, area);
+                    if (dir != null && rate(n, sel, 0) >= (exact ? Selector.EXACT : Selector.PARTIAL)) {
+                        if (!goesOn(scrollers.get(area), dir)) continue; // nothing more comes from there
                         return new Past(n, dir);
                     }
                 }
                 for (int i = n.getChildCount() - 1; i >= 0; i--) {
                     AccessibilityNodeInfo c = nodes.child(n, i);
+                    if (c == null && !area.isEmpty()) noteLeft(n, area, scrollers.get(area), left);
                     if (c == null || isProtectedNode(c)) continue;
                     stack.push(c);
                     areas.push(area);
                 }
+                at = null;
             }
         } catch (Selector.RegexTimeout | Ask.AppSlow e) {
-            // The search on the screen has had its say.
+            // The search on the screen has had its say. Only this is not known: what is in the node it stopped at, and after it.
+            if (at != null) noteLeft(at, area, scrollers.get(area), left);
         }
-        return null;
+        while (!stack.isEmpty() && !(left[0] && left[1])) {
+            AccessibilityNodeInfo n = stack.pop();
+            noteLeft(n, area = areas.pop(), scrollers.get(area), left);
+        }
+        return !left[0] && !left[1] ? null : new Past(null, !left[0] ? "down" : !left[1] ? "up" : "up or down");
+    }
+
+    /** Which way something with the bounds b lies past the edge of area; null when it does not. */
+    private static String wayTo(Rect b, Rect area) {
+        return b.top >= area.bottom ? "down" : b.bottom <= area.top && (b.bottom != 0 || b.top != 0) ? "up" : null;
+    }
+
+    /** Whether scroller can still go that way, as far as it says. */
+    private static boolean goesOn(AccessibilityNodeInfo scroller, String dir) {
+        return !hasAnyScrollAction(scroller) || hasAction(scroller, specificScrollAction(dir)) || hasAction(scroller, genericScrollAction(dir));
+    }
+
+    /**
+     * Notes the ways in which n, which {@link #past} did not come to, could have led to something.
+     *
+     * @param area the place of scroller, which n is in; empty when nothing around it scrolls, and scroller is null then
+     */
+    private static void noteLeft(AccessibilityNodeInfo n, Rect area, AccessibilityNodeInfo scroller, boolean[] left) {
+        boolean shows = n.isVisibleToUser();
+        // A closed part of a screen that stays where it is, or a label on the screen, which the search there has read.
+        if (shows ? n.getChildCount() == 0 : scroller == null) return;
+        if (shows && n.isScrollable()) scroller = n;
+        // What only goes sideways can hold a list that goes down.
+        if (shows && scroller != null && !goesOn(scroller, "up") && !goesOn(scroller, "down")) scroller = null;
+        String way = null;
+        if (n.getChildCount() == 0) {
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            if ((way = wayTo(b, area)) == null) return;
+        }
+        // What is in a frame can lie elsewhere than the frame.
+        left[0] |= !"down".equals(way) && (scroller == null || goesOn(scroller, "up"));
+        left[1] |= !"up".equals(way) && (scroller == null || goesOn(scroller, "down"));
     }
 
     /** What sel names on the screen, when that is a single node and one that scrolls; else null. */
@@ -7067,11 +7142,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             }
             if (instead == null) {
                 String hint = timeForAnother() ? wrongKey(root, sel, editable) : null;
-                if (hint == null && timeForAnother()) hint = notSeen(root, sel, false, editable, PAST_EDGE_MS);
+                NotSeen where = hint == null && timeForAnother() ? notSeen(root, sel, false, editable, PAST_EDGE_MS) : NotSeen.NOTHING;
+                if (where.sure()) hint = where.hint;
                 if (hint == null && targetWin == null) hint = inFrontHint(root);
                 Generation last = latestOf(root.getWindowId());
                 if (hint == null && showsEmptyPage(root)) hint = blankPageHint(last);
                 if (hint == null && drawsUntoldPage(root)) hint = LATE_PAGE_HINT;
+                if (hint == null) hint = where.hint;
                 // An input since then, sent without asking for a tree, may have changed all of it.
                 if (hint == null && last != null && last.unchanged && last.allInputs == InputPauseGuard.inputs(-1, "")) hint = UNCHANGED_BEFORE_HINT;
                 throw noMatch(sel, editable ? "no input field does" : null).put("hint", hint);
@@ -7269,9 +7346,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
             requireLitWindows();
             if (look.cut) throw appSlow(sel, false);
             // Of one match (exists) only whether it is there is asked.
-            String where = max > 1 ? notSeen(root, sel, false, true, PAST_EDGE_FIND_MS) : null, part = unreadPart(look, root, sel);
+            NotSeen where = max > 1 ? notSeen(root, sel, false, true, PAST_EDGE_FIND_MS) : NotSeen.NOTHING;
+            String part = unreadPart(look, root, sel);
             if (part != null) out.put("truncated", true);
-            out.put("hint", where != null ? where : part);
+            out.put("hint", where.after(part));
         }
         long half = halfArea(root);
         JSONArray matches = new JSONArray();
@@ -7323,10 +7401,15 @@ public class PhoneAccessibilityService extends AccessibilityService {
         return out;
     }
 
+    private static String unreadPart(boolean many, boolean gone) {
+        return many ? "The page holds more than one search looks at, so it may be there all the same: scroll towards it, or take a phone_screenshot."
+                : gone ? "A part of the screen did not come, as when it changes while it is read: look again in a moment, or take a phone_screenshot." : null;
+    }
+
     /** Why what a search did not find may be there all the same; null when it got to see everything. */
     private String unreadPart(Look look, AccessibilityNodeInfo root, Selector sel) {
-        if (look.many) return "The page holds more than one search looks at, so it may be there all the same: scroll towards it, or take a phone_screenshot.";
-        if (look.gone) return "A part of the screen did not come, as when it changes while it is read: look again in a moment, or take a phone_screenshot.";
+        String part = unreadPart(look.many, look.gone);
+        if (part != null) return part;
         if (look.textCut) return "Android hands over only the start of a very long text here, and it is not in that.";
         if (sel.gaveUp()) return "text_regex was too slow for all of a very long text here, and it is not in the start of that: use a simpler one, or text.";
         try {
@@ -11207,6 +11290,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
     }
 
+    private static String oppositeOf(String dir) {
+        return "up".equals(dir) ? "down" : "down".equals(dir) ? "up" : "left".equals(dir) ? "right" : "left";
+    }
+
     private static boolean hasAnyScrollAction(AccessibilityNodeInfo n) {
         for (AccessibilityAction a : n.getActionList()) {
             int id = a.getId();
@@ -11530,6 +11617,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
         int fingerprint = 17;
         /** The time ran out: see {@link Look#cut}. */
         boolean cut;
+        /** What of the screen the search did not get to see besides, see {@link #unreadPart(boolean, boolean)}; or null. */
+        String part;
     }
 
     private static Scan scan(AccessibilityNodeInfo root, String needle, boolean exact) {
@@ -11585,11 +11674,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
             return true;
         });
         s.cut = look.cut;
+        s.part = unreadPart(look.many, look.gone);
         // No node says it: it can be all labels of a row in one, as a tree shows them.
         if (s.match != null || s.cut || !Selector.joinsLabels(q)) return s;
         look = new Look(now() + CAPTURE_BUDGET_MS);
         List<ScreenTree.N> rows = look.foldedRows(root);
         s.cut = look.cut;
+        if (s.part == null) s.part = unreadPart(look.many, look.gone);
         for (ScreenTree.N n : rows) {
             String label = ScreenTree.label(n);
             int rated = Selector.rate(Selector.norm(label), q);
@@ -12206,6 +12297,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 : settleMode == SettleMode.NORMAL && !hasAnyScrollAction(node)
                 || settleMode != SettleMode.NONE && showsOutermost(node, dir));
         boolean settledAfterScroll = false;
+        // All of the list that is not on the screen lies that way, as far as it says: a scroll to its end passes all of it.
+        boolean fromStart = node != null && hasAnyScrollAction(node) && !goesOn(node, oppositeOf(dir));
         // The last scroll moved nothing although the container offers more that way.
         boolean stuck = false;
         boolean shown = false;
@@ -12406,8 +12499,10 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean atEnd = reachedEnd;
         if (blank) reachedEnd = false;
         // The list that was scrolled can have it the other way. Only said: whoever asked knows whether that is the one.
-        String otherWay = untilText == null || found || partly || !reachedEnd || node == null || !Ask.refresh(node) ? null
+        NotSeen where = untilText == null || found || partly || !reachedEnd || node == null || !Ask.refresh(node) ? NotSeen.NOTHING
                 : notSeen(node, new Selector(untilText, null, null, null, null, null, null, null), exact, false, PAST_EDGE_MS);
+        String otherWay = where.sure() ? where.hint : where.unread == null || !where.unread.contains(oppositeOf(dir)) || fromStart && !skipped ? null
+                : "Not all that lies the other way was looked through: if the text may be there, scroll " + oppositeOf(dir) + " with until_text.";
 
         // It is there, but may lie under a bar of its page or show a few lines of itself at the edge.
         boolean covered = false;
@@ -15244,6 +15339,9 @@ public class PhoneAccessibilityService extends AccessibilityService {
         boolean back = false;
         // It lacked what is to be there, not only something else the call asks for.
         boolean absent;
+        // What it did not see of the screen without finding it there, or null; and whether it was one more for that.
+        String part;
+        boolean renewed = false;
         AccessibilityNodeInfo seen = null;
         // Whether this look was due, and not brought forward by an event. Only such a one ends a wait in vain.
         boolean isDue = true;
@@ -15256,6 +15354,7 @@ public class PhoneAccessibilityService extends AccessibilityService {
             // Before the look: what happens during it may need another one.
             long events = uiEvents;
             slow = absent = false;
+            part = null;
             // The one look more goes on from what the app has answered.
             if (!extra) refreshCache();
             if (InputPauseGuard.blocked(this)) throw BridgeException.guarded("paused", "DroidPod was paused on the phone.");
@@ -15298,14 +15397,16 @@ public class PhoneAccessibilityService extends AccessibilityService {
                 present = s.match != null;
                 // Near its end a wait looks only as long as it has left, which says nothing about the app.
                 slow = !present && look.cut && now() - from >= STALL_MS;
-                // A scan that ran out of time saw only part of the screen: that
+                if (!present) part = unreadPart(look.many, look.gone);
+                // A scan that ran out of time saw only part of the screen, or a part did not come: that
                 // is no proof the match is gone.
-                if (gone && !present && look.cut) ok = false;
+                if (gone && !present && (look.cut || part != null)) ok = false;
             } else if (ok && text != null) {
                 s = scan(root, text, exact);
                 present = s.match != null;
                 slow = !present && s.cut;
-                if (gone && slow) ok = false;
+                if (!present) part = s.part;
+                if (gone && (slow || part != null)) ok = false;
             }
             if (gone) {
                 if (present) ok = false;
@@ -15317,7 +15418,8 @@ public class PhoneAccessibilityService extends AccessibilityService {
             if (ok && textGone != null) {
                 Scan there = scan(root, textGone, exact);
                 slow = there.match == null && there.cut;
-                if (there.match != null || slow) ok = false;
+                if (there.match == null) part = there.part;
+                if (there.match != null || slow || part != null) ok = false;
             }
             // An event makes a look fall into the middle of a change: a list is being filled anew, or the app in front has no
             // content yet and Android names the one beside it. What an early look sees there is there. That something is gone,
@@ -15339,6 +15441,11 @@ public class PhoneAccessibilityService extends AccessibilityService {
             requireLitWindows();
             if (slow && !extra && now() >= end && deadline - TREE_RESERVE_MS - now() > UNANSWERED_MS) {
                 extra = isDue = true;
+                continue;
+            }
+            // As find does: mostly the screen changed while it was read, and the next look gets all of it.
+            if (part != null && !slow && !renewed && now() >= end && deadline - TREE_RESERVE_MS - now() > UNANSWERED_MS) {
+                renewed = isDue = true;
                 continue;
             }
             if (isDue && (extra || now() >= end || onlyGone && missing != null && now() - missingSince >= STAYS_AWAY_MS)) {
@@ -15363,11 +15470,13 @@ public class PhoneAccessibilityService extends AccessibilityService {
         JSONObject out = new JSONObject();
         out.put("matched", matched);
         if (!matched) out.put("budget_exhausted", true);
+        if (!matched && part != null && !slow) out.put("truncated", true);
         if (slow) out.put("app_slow", true);
         else if (absent) {
-            String where = notSeen(seen, sel != null ? sel : new Selector(text, null, null, null, null, null, null, null), exact, fieldsCount, PAST_EDGE_MS);
-            out.put("hint", where != null || timeout == 0 || !lacksPage(seen) ? where : isBlankPage(seen) ? STILL_BLANK_HINT : NEVER_PAGE_HINT);
+            NotSeen where = notSeen(seen, sel != null ? sel : new Selector(text, null, null, null, null, null, null, null), exact, fieldsCount, PAST_EDGE_MS);
+            out.put("hint", where.sure() || timeout == 0 || !lacksPage(seen) ? where.after(part) : isBlankPage(seen) ? STILL_BLANK_HINT : NEVER_PAGE_HINT);
         }
+        else if (!matched && part != null) out.put("hint", part);
         else if (matched && (gone || textGone != null)) out.put("hint", behindLock(seen));
         else if (!matched && pkg != null && !hasWindowParam(p) && !pkg.equals(foregroundPackage()) && showsWindow(pkg)) {
             out.put("hint", "The app shows a window, but another app is in front, as when a timer rings. Wait for something in it, with"

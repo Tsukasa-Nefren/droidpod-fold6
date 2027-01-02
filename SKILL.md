@@ -100,7 +100,7 @@ Scripts have no default deadline or input count limit. Set a positive `timeout_m
 | `scroll(dir\|opts, opts)` | String direction or options object (`until_text`, `node_id`, or `x1,y1,x2,y2`). |
 | `drag(opts)` / `pinch(scale\|opts, opts)` / `key(name, opts)` | Same as `phone_drag`, `phone_pinch` (no `return_screenshot`) and `phone_key`. |
 | `wait(text\|sel, opts)` | Defaults to `return_tree:false` (unlike `phone_wait`'s `true`) and throws `wait_timeout` on timeout. `{gone:true}` waits for the match to disappear. |
-| `exists(sel, opts)` / `waitGone(sel, opts)` | `exists` is a boolean `find` (`max:1`) that throws `partly_read` when it found nothing and not all of the screen could be read; `waitGone` waits until the selector no longer matches (`gone:true`, `timeout_ms`), throwing `wait_timeout`. |
+| `exists(sel, opts)` / `waitGone(sel, opts)` | `exists` is a boolean `find` (`max:1`) that throws `partly_read` when it found nothing and not all of the screen could be read; `waitGone` waits until the selector no longer matches (`gone:true`, `timeout_ms`), throwing `wait_timeout`, or `partly_read` as `exists` does. |
 | `pixel(x, y, opts)` / `pixels(opts)` | `phone_get_pixels`: one `{x, y, hex, r, g, b, a}` (string `#RRGGBB`, `[r,g,b]` or `{r,g,b}` colors for matching) or a points/region grid. |
 | `matchPixel(x, y, color, opts)` / `waitPixel(x, y, color, opts)` | `matchPixel` compares with `tolerance` (default 16); `waitPixel` polls every `interval_ms` (default 200, slower when Android limits captures) up to `timeout_ms` (default 5000, max 10000), `present:false` waits until it stops matching, throws `wait_timeout`. |
 | `ocr(opts)` | `phone_ocr` (`window`, `region`, `coord_space`). |

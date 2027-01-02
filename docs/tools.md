@@ -846,8 +846,10 @@ the `package` in front.
 When nothing on the screen matches, the `hint` of a click, `phone_wait` and `find()` says if the text is further up or down the
 page (`phone_scroll` with `until_text` goes there) or in a closed part of it that lies there, such as a sheet, or if the lock
 screen hides the app. With `within` it says so of a list that is named itself, and `phone_scroll` with `until_text` when it has come
-to the end of its list and the text lies the other way (in the `error` of `reached_end`). A click without `window` also says if a question of Android's (a permission, which app to use) or the
-notification shade is in front of the app, and so does `stale_node`. It says nothing when that is not known: many apps list only the rows on the screen.
+to the end of its list and the text lies the other way (in the `error` of `reached_end`). Of a page too long to be looked
+through in that moment it says that not all of it was: the text may be there then. `find()` with `max: 1`, as `exists()` asks,
+looks at the screen only and says nothing of the rest. A click without `window` also says if a question of Android's (a permission, which app to use) or the
+notification shade is in front of the app, and so does `stale_node`. It says nothing of what Android does not tell: many apps list only the rows on the screen.
 When a single key makes a click match nothing, the `hint` of `no_match` names it: a wrong `class`, words given as
 `desc` that are the text, a text that is on another node than the `res_id`, or the case of `text_regex`. It never clicks such a near match by itself.
 When an app does not answer in time, only a part of its screen can be read. The search is then repeated once; after that
@@ -856,6 +858,8 @@ an input answers `not_sent` / `app_slow` rather than `no_match` or a guess at th
 Other reasons why `find()` cannot see all of a screen only add `truncated`, and a `hint` when nothing matched: more than 2,000 nodes,
 a part that did not come although the search was repeated, an app or a web page that has nothing to read so far, a very long
 text of which Android gives only the start, or one for which a `text_regex` was too slow. `count: 0` then does not say that it is not there, and `exists()` throws `partly_read`.
+`phone_wait` adds the same `truncated` and `hint` to `matched: false` for the first two of these: with `gone` or `text_gone` what
+nobody could look at is not gone, and `waitGone()` throws `partly_read`.
 `phone_scroll` with `until_text` (with `found: false`) and `phone_read_list` add `app_slow: true` when they may have missed
 something, and the note of a tree says that parts are missing.
 
@@ -1004,7 +1008,7 @@ return {total: total, count: items.length};
 | `globalAction(name, opts)`, `openApp(app, opts)`, `openUrl(url, opts)`, `apps(query)` | As the tools of the same name (`opts` accepts e.g. `{return_tree: false, settle: "fast"}`) |
 | `blackScreen(action)` | As `phone_black_screen`: `blackScreen("on")`, `blackScreen("off")` |
 | `notifications(opts)`, `replyNotification(opts)`, `notificationAction(opts)`, `readList(opts)` | As the tools of the same name. In a script for one `window`, `notificationAction` opens no app (`needs_screen`) |
-| `exists(sel, opts)`, `waitGone(sel, opts)` | Boolean `find` (`max:1`; it throws `screen_off` in the dark, and `partly_read` when it found nothing and not all of the screen could be read) and wait for a match to disappear (`gone:true`); `waitGone` throws `wait_timeout` |
+| `exists(sel, opts)`, `waitGone(sel, opts)` | Boolean `find` (`max:1`; it throws `screen_off` in the dark, and `partly_read` when it found nothing and not all of the screen could be read) and wait for a match to disappear (`gone:true`); `waitGone` throws `wait_timeout`, and `partly_read` like `exists()` |
 | `pixel(x, y, opts)`, `pixels(opts)`, `matchPixel(x, y, color, opts)`, `waitPixel(x, y, color, opts)` | `phone_get_pixels` helpers for canvases/games: one color object, points/region grid, tolerance compare (default 16), and polling wait (`present:false` waits until it stops matching) |
 | `ocr(opts)`, `dismissAd(opts)` | `phone_ocr`; and an ad-close helper that clicks a close/skip candidate (`x`, `×`, `Close`, `Close ad`, `Skip`, `No thanks`, `Not now`, `Later`, `닫기`, `나중에`, `건너뛰기`, close ids) or taps the window's top-right corner, whatever is there (`{dismissed, method, attempts, match?}`; `dismissed: true` when what it clicked is gone, `null` when a corner tap changed the screen: check it) |
 | `sleep(ms)` | Integer from 0 to 5000 ms per call |

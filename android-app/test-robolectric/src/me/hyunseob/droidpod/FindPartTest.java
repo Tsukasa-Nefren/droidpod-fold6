@@ -5,12 +5,14 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.graphics.Rect;
+import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -39,6 +41,7 @@ public class FindPartTest {
         A11y.reset();
         Holes.NODES.clear();
         Holes.closesWith = null;
+        Holes.restsAfter.set(0);
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
         SlowApps.startClock(); // find waits a second for an empty page
     }
@@ -54,12 +57,16 @@ public class FindPartTest {
         static final Set<AccessibilityNodeInfo> NODES = Collections.synchronizedSet(new HashSet<>());
         /** Asked for again, this node shows the screen as it is now: all of it. */
         static volatile AccessibilityNodeInfo closesWith;
+        /** After so many questions for what is in such a node the screen has come to rest, and they have answers; 0 for never. */
+        static final AtomicInteger restsAfter = new AtomicInteger();
         @RealObject private AccessibilityNodeInfo node;
 
         @Implementation
         @Override
         protected AccessibilityNodeInfo getChild(int index) {
-            return NODES.contains(node) ? null : super.getChild(index);
+            if (!NODES.contains(node)) return super.getChild(index);
+            if (restsAfter.get() > 0 && restsAfter.decrementAndGet() == 0) NODES.clear();
+            return null;
         }
 
         @Implementation(minSdk = 33)
@@ -168,6 +175,73 @@ public class FindPartTest {
         JSONObject some = find("{\"text\":\"Files\"}");
         assertEquals(some.toString(), 1, some.getInt("count"));
         assertTrue("there may be more of them: " + some, some.optBoolean("truncated"));
+    }
+
+    /** The same past the edge of the screen, where a page has most of what it holds. All of the screen itself was read. */
+    @Test
+    public void aPartBelowTheScreenThatDoesNotComeIsSaid() throws Exception {
+        Node far = view("LinearLayout", 470, 470).invisible().add(view("Button", 470, 470).text("Archive").invisible());
+        a.app("Files", screen(view("ScrollView", 40, 470).scroll().add(view("TextView", 40, 80).text("Files"), far)));
+        assertTrue(find("{\"text\":\"Archive\"}").getString("hint").startsWith("It is further down"));
+        isNotThere("{\"text\":\"Rename\"}");
+        Holes.NODES.add(far.info);
+        for (String text : new String[] {"Archive", "Rename"}) {
+            JSONObject r = find("{\"text\":\"" + text + "\"}");
+            assertEquals(r.toString(), 0, r.getInt("count"));
+            assertTrue(r.toString(), r.optString("hint").contains("was looked through, so it may be there"));
+            assertFalse(r.toString(), r.has("truncated"));
+        }
+    }
+
+    private JSONObject waitFor(String condition, int timeoutMs) throws Exception {
+        return a.service.waitFor(new JSONObject(condition).put("timeout_ms", timeoutMs).put("return_tree", false), SystemClock.uptimeMillis() + 20_000);
+    }
+
+    /** The ways to wait until Archive is gone: as a text, as a selector, in a container, and as what a row says in all. */
+    private static final String[] GONE = {"{\"text\":\"Archive\",\"gone\":true}", "{\"text_gone\":\"Archive\"}",
+            "{\"text_regex\":\"^Arch\",\"gone\":true}", "{\"class\":\"Button\",\"within\":\"Archive\",\"gone\":true}"};
+
+    /** What is in a part that did not come, or past the nodes one search looks at, is not gone: nobody has seen it go. */
+    @Test
+    public void whatWasNotReadIsNotGone() throws Exception {
+        for (String why : new String[] {"did not come", "more than one search looks at"}) {
+            a.clear();
+            if (why.startsWith("did")) {
+                Holes.NODES.add(list()[1].info);
+            } else {
+                Node root = screen();
+                for (int i = 0; i <= PhoneAccessibilityService.MAX_VISIT; i++) root.add(view("View", 40, 80));
+                a.app("Files", root.add(view("Button", 40, 80).text("Archive").click()));
+            }
+            for (String condition : GONE) {
+                for (int timeout : new int[] {0, 300}) {
+                    JSONObject r = waitFor(condition, timeout);
+                    assertFalse(condition + r, r.getBoolean("matched") || r.optBoolean("gone"));
+                    assertTrue(condition + r, r.optBoolean("truncated") && r.optString("hint").contains(why));
+                    assertFalse(r.toString(), r.has("app_slow"));
+                }
+            }
+            JSONObject r = waitFor("{\"text\":\"Archive\"}", 0);
+            assertFalse(r.toString(), r.getBoolean("matched"));
+            assertTrue("the same for what should come: " + r, r.optBoolean("truncated") && r.optString("hint").contains(why));
+        }
+    }
+
+    /** The screen changed while it was read: the next look gets all of it, also when the time for the wait is up. */
+    @Test
+    public void aWaitLooksAgainAtAScreenThatChanged() throws Exception {
+        for (String condition : GONE) {
+            for (boolean there : new boolean[] {true, false}) {
+                Node[] n = list();
+                if (!there) n[1].kids().get(0).text("Restore");
+                Holes.NODES.add(n[1].info);
+                Holes.restsAfter.set(2); // a walk asks once more by itself
+                JSONObject r = waitFor(condition, 0);
+                assertEquals(condition + r, !there, r.getBoolean("matched"));
+                assertFalse(condition + r, r.has("truncated") || r.has("hint"));
+                a.clear();
+            }
+        }
     }
 
     /** What a page that has nothing to read shows, as a game does or one that still loads, nobody knows. An advertisement is no page. */
