@@ -31,6 +31,8 @@ final class TakeControl {
             "take_begin", "take_frame", "take_watch", "take_input", "take_end", "take_idle_end")));
     private static final String BLOCKED = "take_blocked";
     private static final String PRIVATE_SINCE = "take_private_since";
+    /** When a return by itself ended that time. It counts once tsfunnel has confirmed the return. */
+    private static final String PRIVATE_UNTIL = "take_private_until";
     private static final String PRIVATE_INTERVALS = "take_private_intervals";
     private static final int INTERVAL_LIMIT = 32;
     private static final ReentrantReadWriteLock gate = new ReentrantReadWriteLock(true);
@@ -170,9 +172,10 @@ final class TakeControl {
             times.remove(1);
         }
         long start = sp.getLong(PRIVATE_SINCE, 0);
-        long end = System.currentTimeMillis();
+        // The confirmation can come much later than the return. What was copied in between is not the owner's.
+        long end = sp.getLong(PRIVATE_UNTIL, System.currentTimeMillis());
         times.put(Math.min(start, end)).put(Math.max(start, end));
-        edit.remove(PRIVATE_SINCE).putString(PRIVATE_INTERVALS, times.toString());
+        edit.remove(PRIVATE_SINCE).remove(PRIVATE_UNTIL).putString(PRIVATE_INTERVALS, times.toString());
     }
 
     // Only the thread holding the authenticated viewer's exclusive operation
@@ -266,6 +269,8 @@ final class TakeControl {
                 check(ctx, start);
                 if (SystemClock.uptimeMillis() >= deadline) throw busy();
                 if (begin) return transition(ctx, session, start, false);
+                // The owner's return came and its answer got lost, so tsfunnel still keeps the agents out.
+                if (idleEnd && !blocked(ctx)) return new JSONObject().put("ok", true);
                 if (!blocked(ctx) || !viewer.equals(session) || generation != start) throw denied();
                 PhoneAccessibilityService ax = PhoneAccessibilityService.instance;
                 if (ax == null) {
@@ -422,9 +427,9 @@ final class TakeControl {
         boolean shown = batch.pictureAt >= screenAt;
         // No screen has layout -1, so an input that names such a picture is refused as stale.
         if (!shown || batch.pictureAt < layoutAt) layout = -1;
-        // This one aims nothing. It only says when to stop waiting for a visible result.
-        boolean showsInput = batch.pictureAt >= inputAt
-                || SystemClock.uptimeMillis() - inputAt >= VideoTiming.SETTLE_MS;
+        // The same holds for an input: the viewer sends nothing but taps until it has its result, and an app can show
+        // another page without an event. On a still screen the display is made to draw once more (see poll).
+        boolean showsInput = batch.pictureAt >= inputAt;
         Frame frame = frames.peekLast();
         if (frame == null || !frame.covers(ax, shot, layout, shown)) {
             frame = new Frame(ax, shot, layout, shown);
@@ -552,7 +557,9 @@ final class TakeControl {
         SharedPreferences sp = prefs(ctx);
         SharedPreferences.Editor edit = sp.edit().putBoolean(BLOCKED, active);
         if (active && !sp.contains(PRIVATE_SINCE)) edit.putLong(PRIVATE_SINCE, System.currentTimeMillis());
-        if (!active && !idle && sp.contains(PRIVATE_SINCE)) recordInterval(sp, edit);
+        if (active) edit.remove(PRIVATE_UNTIL); // one that was not confirmed goes on
+        else if (idle) edit.putLong(PRIVATE_UNTIL, System.currentTimeMillis());
+        else if (sp.contains(PRIVATE_SINCE)) recordInterval(sp, edit);
         boolean saved = edit.commit();
         if (active) OwnerVideo.stop();
         handoff = new Object();

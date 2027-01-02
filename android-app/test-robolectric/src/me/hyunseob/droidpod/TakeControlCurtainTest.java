@@ -4,6 +4,9 @@ import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.KeyguardManager;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -488,5 +491,58 @@ public class TakeControlCurtainTest {
                 AccessibilityEvent.WINDOWS_CHANGE_BOUNDS));
         service.onAccessibilityEvent(bounds);
         assertNotEquals(layout, service.ownerLayout());
+    }
+
+    // ------------------------------------------------------------ the return by itself
+
+    private JSONObject returnByItself() throws Exception {
+        FutureTask<JSONObject> task = new FutureTask<>(() -> rpc.dispatch("take_idle_end", new JSONObject().put("session", "one")
+                .put("valid_until_ms", System.currentTimeMillis() + 60000), SystemClock.uptimeMillis() + 15000, "", 0));
+        Thread phone = new Thread(task);
+        phone.start();
+        for (int i = 0; i < 2000 && !task.isDone(); i++) {
+            idle();
+            if (i == 5 && !service.isScreenOn()) display(true); // as Android does when it is woken
+            Thread.sleep(2);
+            ShadowSystemClock.advanceBy(TestClock.step(phone, 5, 1));
+        }
+        return task.get(1, TimeUnit.SECONDS);
+    }
+
+    /** Five minutes without an input, in whatever app the owner was and whoever had covered the phone: agents get it back. */
+    @Test public void theReturnByItselfWorksBehindABlackScreenToo() throws Exception {
+        ComponentName home = new ComponentName("test.home", "test.home.Main");
+        shadowOf(service.getPackageManager()).addActivityIfNotPresent(home);
+        IntentFilter filter = new IntentFilter(Intent.ACTION_MAIN);
+        filter.addCategory(Intent.CATEGORY_HOME);
+        filter.addCategory(Intent.CATEGORY_DEFAULT);
+        shadowOf(service.getPackageManager()).addIntentFilterForActivity(home, filter);
+        for (String app : new String[] {"com.example.app", SECRET, BridgeService.PACKAGE}) {
+            for (boolean byAgent : new boolean[] {false, true}) {
+                for (boolean off : new boolean[] {false, true}) {
+                    String what = app + ", by agent " + byAgent + ", display off " + off;
+                    front("com.example.app", RED);
+                    cover(byAgent);
+                    take();
+                    front("test.home", RED);
+                    A11y launcher = windows;
+                    service.onHome = () -> {
+                        windows = launcher;
+                        publish();
+                    };
+                    front(app, BLUE);
+                    assertTrue(what, frame().has("base64"));
+                    if (off) display(false);
+                    JSONObject back = returnByItself();
+                    assertTrue(what + back, back.optBoolean("ok"));
+                    assertFalse(what, TakeControl.blocked(service));
+                    assertNotNull(what, service.blackScreen);
+                    assertEquals(what, byAgent, service.blackScreen.byAgent);
+                    shows(RED, pixel(agent("screenshot"), 100, 300));
+                    service.dismissBlackScreen(service.blackScreen);
+                    idle();
+                }
+            }
+        }
     }
 }

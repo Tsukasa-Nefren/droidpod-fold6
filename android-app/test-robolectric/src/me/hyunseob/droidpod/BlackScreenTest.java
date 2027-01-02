@@ -73,6 +73,15 @@ public class BlackScreenTest {
         /** The black screen of the other edition is up, which this service does not hold. */
         boolean otherCovers;
         private final List<Integer> drawn = new ArrayList<>();
+        /** What the Home key does, where a test needs it. */
+        Runnable onHome;
+
+        @Override boolean sendGlobal(int action) {
+            if (onHome == null) return super.sendGlobal(action);
+            assertEquals(GLOBAL_ACTION_HOME, action);
+            onHome.run();
+            return true;
+        }
 
         // Robolectric does not publish the ViewRoot touch region to accessibility.
         @Override boolean curtainIsOpen(int... starts) {

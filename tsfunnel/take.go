@@ -25,6 +25,7 @@ type takeControl struct {
 	viewer, owner         string
 	until                 time.Time
 	idle                  *takeIdle
+	orphan                bool // A claim that failed closed the barrier, and it is not open again yet.
 	sequence              uint64
 	lastFrame, lastDigest string // no pixels are retained
 	// Commands can wait for the current local capture, never for another input or a network write.
@@ -47,6 +48,11 @@ const (
 	takeRequestTTL = 10 * time.Minute
 	takeHeartbeat  = 15 * time.Second
 	takeIdleLimit  = 5 * time.Minute
+	// takeAnswerRoom is what a claim keeps of its time for the phone's answer.
+	takeAnswerRoom = 500 * time.Millisecond
+	// How long until a failed claim that could not be undone is undone again:
+	// twice as long each time.
+	takeUndoAgain, takeUndoAgainMax = 2 * time.Second, 30 * time.Second
 )
 
 func (t *takeControl) blocked() bool { return t.epoch.Load()&1 != 0 }
@@ -143,6 +149,7 @@ func (t *takeControl) interrupt() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.cancelIdleLocked()
+	t.orphan = false
 	t.freezeLocked()
 	t.endWatchLocked("server_paused")
 	clear(t.pending)
@@ -276,6 +283,7 @@ func (a *App) openTakeLocked() string {
 		return "save_failed"
 	}
 	t.cancelIdleLocked()
+	t.orphan = false
 	a.uses.usedByOwner()
 	t.freezeLocked()
 	t.request, t.client = "", rpcCaller{}
@@ -287,13 +295,48 @@ func (a *App) openTakeLocked() string {
 // an interruption, or when Android may still be blocked, the barrier stays
 // closed. A reconnect did not close it (blocked is false). The timer of the
 // last viewer still runs then, so Android has to know that viewer again.
+//
+// Android can be out of reach for longer than this waits, as behind an agent's
+// call that still runs there. Nobody else would open the barrier then, so this
+// is tried until Android has answered or somebody decides about the phone.
 func (a *App) undoClaim(ctx context.Context, generation uint64, told string, blocked bool) {
 	t := &a.take
 	t.mu.Lock()
-	interrupted, idle := t.generation != generation, t.idle
+	idle := t.idle
+	if t.orphan || t.generation != generation || !blocked && idle == nil {
+		t.mu.Unlock()
+		return // an earlier claim is still being undone, or nothing is left to undo
+	}
+	t.orphan = blocked
+	if blocked {
+		idle = nil
+	}
 	t.mu.Unlock()
-	if interrupted || !blocked && idle == nil {
-		return
+	if !a.undoneClaim(ctx, told, idle) {
+		a.undoClaimLater(idle, takeUndoAgain)
+	}
+}
+
+func (a *App) undoClaimLater(idle *takeIdle, wait time.Duration) {
+	time.AfterFunc(wait, func() {
+		a.take.op.Lock()
+		defer a.take.op.Unlock()
+		if !a.undoneClaim(context.Background(), "", idle) {
+			a.undoClaimLater(idle, min(2*wait, takeUndoAgainMax))
+		}
+	})
+}
+
+// undoneClaim is one try, and reports whether nothing is left to undo. idle is
+// the timer whose viewer Android has to know again, or nil to open the
+// barrier. The caller holds op.
+func (a *App) undoneClaim(ctx context.Context, told string, idle *takeIdle) bool {
+	t := &a.take
+	t.mu.Lock()
+	over := t.viewer != "" || idle == nil && !t.orphan || idle != nil && t.idle != idle
+	t.mu.Unlock()
+	if over {
+		return true
 	}
 	switch told {
 	case "busy", "bridge_unreachable", "bridge_unverified":
@@ -302,18 +345,16 @@ func (a *App) undoClaim(ctx context.Context, generation uint64, told string, blo
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		op, m := "release", takeMessage{}
-		if !blocked {
+		if idle != nil {
 			op, m.Session = "claim", idle.session
 		}
 		if _, failed := a.takeRPC(ctx, op, m); failed != "" {
-			return
+			return false
 		}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if blocked && t.generation == generation {
-		a.openTakeLocked()
-	}
+	return !t.orphan || a.openTakeLocked() == ""
 }
 
 func (a *App) controlTakeEnd(w http.ResponseWriter, r *http.Request) {
@@ -394,11 +435,41 @@ func (a *App) handleTakeAPI(w http.ResponseWriter, r *http.Request) {
 	writeControlJSON(w, 200, data)
 }
 
+// leaveViewer ends the viewer whose owner gives the phone back, its stream and
+// any capture under way. The five-minute timer stays until Android has the
+// phone back.
+func (a *App) leaveViewer(owner, session string) (left uint64, code string) {
+	t := &a.take
+	err := a.asOwner(owner, func() error {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.inspectLocked("", a.now())
+		switch {
+		case a.isPaused():
+			code = "server_paused"
+		case t.viewer == "" || session != t.viewer || owner != t.owner:
+			code = "disconnected"
+		default:
+			t.freezeLocked()
+			left = t.generation
+		}
+		return nil
+	})
+	if err != nil {
+		code = "unauthorized"
+	}
+	return left, code
+}
+
 // takeOperation checks the session twice. Never hold ownerGate across a
 // phone call: Revoke All must be able to interrupt an outstanding capture.
 func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage) (any, string) {
 	t := &a.take
 	arrived := time.Now()
+	var (
+		left uint64 // the generation that a return began with
+		code string
+	)
 	switch op {
 	case "status", "disconnect", "heartbeat":
 	case "input", "release":
@@ -408,6 +479,15 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 			return nil, "busy"
 		}
 		defer t.command.Unlock()
+		if op == "release" && m.idle == nil {
+			// From here on the page is no longer needed, and many owners close
+			// it at once. Android would have the phone back with them, while
+			// the agents stay out here for good.
+			if left, code = a.leaveViewer(owner, m.Session); code != "" {
+				return nil, code
+			}
+			ctx = context.WithoutCancel(ctx)
+		}
 		t.op.Lock()
 		defer t.op.Unlock()
 		if ctx.Err() != nil {
@@ -423,7 +503,6 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		drain      <-chan struct{}
 		generation uint64
 		answer     any
-		code       string
 		blocked    bool // by this claim
 	)
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
@@ -474,6 +553,11 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 				}
 				t.cancelIdleLocked()
 				t.freezeLocked()
+			} else if op == "release" {
+				if t.viewer != "" || t.generation != left {
+					code = "disconnected"
+					return nil
+				}
 			} else if t.viewer == "" || m.Session != t.viewer || owner != t.owner {
 				code = "disconnected"
 				return nil
@@ -579,7 +663,7 @@ func (a *App) takeOperation(ctx context.Context, op, owner string, m takeMessage
 		case "claim":
 			a.lease.clear()
 			clear(t.pending)
-			t.viewer, t.owner, t.sequence = m.Session, owner, 0
+			t.viewer, t.owner, t.sequence, t.orphan = m.Session, owner, 0, false
 			a.armIdleLocked()
 			answer = map[string]string{"session": m.Session, "client": t.client.displayName(), "stun": a.takeSTUN}
 		case "release":
@@ -731,7 +815,13 @@ func (a *App) takeRPC(ctx context.Context, op string, m takeMessage) (*takeFrame
 }
 
 func (a *App) takeAnswer(ctx context.Context, op, action string, args map[string]any, m takeMessage) (*takeFrame, string) {
-	raw, err := a.callPhoneRPC(ctx, action, args)
+	var budgetMs int64 // the usual one
+	if until, ok := ctx.Deadline(); ok && op == "claim" {
+		// Android waits for an agent's call that still runs there. It must not
+		// hand over the phone once nobody here waits for that any more.
+		budgetMs = max(1, (time.Until(until) - takeAnswerRoom).Milliseconds())
+	}
+	raw, err := a.callPhoneRPCBudget(ctx, action, args, rpcCaller{}, 0, budgetMs)
 	if err != nil {
 		if pe, ok := err.(*phoneError); ok {
 			if op == "input" && pe.Outcome == outcomeUnknown {
