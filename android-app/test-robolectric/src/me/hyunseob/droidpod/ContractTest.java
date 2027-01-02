@@ -2,15 +2,21 @@ package me.hyunseob.droidpod;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
+import android.content.Context;
+import android.content.res.Configuration;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -62,6 +68,27 @@ public class ContractTest {
         assertEquals("the actions the app treats as inputs (RpcDispatcher.MUTATING)", inputs, new TreeSet<>(mutating));
         assertEquals("the actions the app shows the control indicator for (RpcDispatcher.OVERLAY_ACTIONS)",
                 onScreen, new TreeSet<>(overlay));
+    }
+
+    /** Recent activity names what an agent called, in every language. */
+    @Test
+    public void everyToolHasANameInTheActivityLog() throws Exception {
+        for (String language : new String[] {"en", "ko", "es", "zh-CN"}) {
+            Configuration c = new Configuration(TestApp.app().getResources().getConfiguration());
+            c.setLocale(Locale.forLanguageTag(language));
+            Context ctx = TestApp.app().createConfigurationContext(c);
+            for (String[] row : rows("tool-actions.txt", 4)) {
+                JSONObject call = new JSONObject().put("kind", "call").put("tool", row[0]).put("result", "ok").put("count", 1);
+                String title = ActivityLog.title(ctx, ActivityLog.parse(
+                        new JSONObject().put("entries", new JSONArray().put(call))).get(0));
+                assertNotEquals(language + ": " + row[0], ctx.getString(R.string.activity_tool_unknown), title);
+            }
+            // The sign-in lets a browser do both, so both are named.
+            for (int id : new int[] {R.string.clients_owner_sessions, R.string.activity_event_owner_signed_in}) {
+                assertTrue(language, ctx.getString(id, 1).contains("Take Control"));
+                assertTrue(language, ctx.getString(id, 1).matches(".*(script|\uc2a4\ud06c\ub9bd\ud2b8|\u811a\u672c).*"));
+            }
+        }
     }
 
     @Test

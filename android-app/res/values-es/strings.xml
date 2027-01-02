@@ -347,7 +347,7 @@
     <string name="alert_bg_kill_title">Android detuvo DroidPod</string>
 
     <!-- Scripts & Owner Sessions -->
-    <string name="clients_owner_sessions">Navegadores con sesión iniciada para aprobar scripts: %1$d</string>
+    <string name="clients_owner_sessions">Navegadores con sesión iniciada para Take Control y aprobar scripts: %1$d</string>
     <string name="action_stop_scripts">Detener todos los scripts en ejecución</string>
     <string name="toast_scripts_stopping">Se ha solicitado detener todos los scripts en ejecución</string>
     <string name="toast_no_running_scripts">No hay scripts en ejecución</string>
@@ -428,6 +428,7 @@
     <string name="activity_tool_open_url">Abrió un enlace</string>
     <string name="activity_tool_share">Compartió un archivo o texto con una app</string>
     <string name="activity_tool_release">Terminó de usar la pantalla</string>
+    <string name="activity_tool_request_control">Te pidió que tomaras el control</string>
     <string name="activity_tool_reply_notification">Respondió a una notificación</string>
     <string name="activity_tool_notification_action">Usó una notificación</string>
     <string name="activity_tool_read_list">Leyó una lista</string>
@@ -441,7 +442,7 @@
     <string name="activity_event_pairing_failed">Código de emparejamiento incorrecto</string>
     <string name="activity_event_pairing_locked">Emparejamiento bloqueado por códigos incorrectos</string>
     <string name="activity_event_pairing_unlocked">Emparejamiento desbloqueado</string>
-    <string name="activity_event_owner_signed_in">Navegador autorizado para aprobar scripts</string>
+    <string name="activity_event_owner_signed_in">Navegador autorizado para Take Control y aprobar scripts</string>
     <string name="activity_event_client_revoked">Acceso de un cliente revocado</string>
     <string name="activity_event_all_revoked">Todos los accesos revocados</string>
     <string name="activity_event_paused">DroidPod en pausa</string>

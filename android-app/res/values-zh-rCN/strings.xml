@@ -153,7 +153,7 @@
     <string name="clients_none">尚未配对</string>
     <string name="clients_connected_count">已连接 %1$d 个</string>
     <string name="clients_connected_with_names">已连接 %1$d 个 · %2$s</string>
-    <string name="clients_owner_sessions">已登录脚本批准页面的浏览器：%1$d 个</string>
+    <string name="clients_owner_sessions">已登录 Take Control 和脚本批准的浏览器：%1$d 个</string>
     <string name="clients_paired_meta">配对于 %1$s · %2$s</string>
     <string name="action_revoke">撤销</string>
     <string name="action_revoking">正在撤销…</string>
@@ -422,6 +422,7 @@
     <string name="activity_tool_open_url">打开链接</string>
     <string name="activity_tool_share">将文件或文本分享给应用</string>
     <string name="activity_tool_release">结束使用屏幕</string>
+    <string name="activity_tool_request_control">请求你接管手机</string>
     <string name="activity_tool_reply_notification">回复通知</string>
     <string name="activity_tool_notification_action">操作通知</string>
     <string name="activity_tool_read_list">读取列表</string>
@@ -435,7 +436,7 @@
     <string name="activity_event_pairing_failed">配对码错误</string>
     <string name="activity_event_pairing_locked">因配对码多次错误，配对已锁定</string>
     <string name="activity_event_pairing_unlocked">配对已解锁</string>
-    <string name="activity_event_owner_signed_in">浏览器已登录以批准脚本</string>
+    <string name="activity_event_owner_signed_in">浏览器已登录，可使用 Take Control 和批准脚本</string>
     <string name="activity_event_client_revoked">已撤销客户端访问权限</string>
     <string name="activity_event_all_revoked">已撤销全部访问权限</string>
     <string name="activity_event_paused">DroidPod 已暂停</string>
